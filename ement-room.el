@@ -1473,9 +1473,8 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
   ;; colors to every member mentioned in a message, but that would probably not perform well.
 
   ;; NOTE: This function may be called by `ement-notify' functions even when the room has
-  ;; no buffer, and this function is designed to use events in a room buffer to more
-  ;; quickly find the data it needs, so, for now, if the room has no buffer, we return
-  ;; STRING unchanged.
+  ;; no buffer, in which case the room's displayname cache is likely to be empty, so, for
+  ;; now, if the room has no buffer, we return STRING unchanged.
   (pcase-let (((cl-struct ement-room (local (map buffer))) room))
     (if (buffer-live-p buffer)
         (save-match-data
@@ -1484,25 +1483,17 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
           ;; FIXME: Member names containing spaces aren't matched.  Can this even be fixed reasonably?
           (when (string-match (rx bos (group (1+ (not blank))) (or ":" ",") (1+ blank)) string)
             (when-let* ((member-name (match-string 1 string))
-                        ;; HACK: Since we don't currently keep a list of all
-                        ;; members in a room, we look to see if this displayname
-                        ;; has any mentions in the room so far.
-                        (user (save-match-data
-                                (with-current-buffer buffer
-                                  (save-excursion
-                                    (goto-char (point-min))
-                                    (cl-labels ((found-sender-p (ewoc-data)
-                                                  (when (ement-event-p ewoc-data)
-                                                    (equal member-name
-                                                           (gethash (ement-event-sender ewoc-data) (ement-room-displaynames room))))))
-                                      (cl-loop with regexp = (regexp-quote member-name)
-                                               while (re-search-forward regexp nil t)
-                                               ;; NOTE: I don't know why, but sometimes the regexp
-                                               ;; search ends on a non-event line, like a timestamp
-                                               ;; header, so for now we just try to handle that case.
-                                               for maybe-event = (ewoc-data (ewoc-locate ement-ewoc))
-                                               when (found-sender-p maybe-event)
-                                               return (ement-event-sender maybe-event)))))))
+                        ;; HACK: Since we don't currently keep a list of all members in a
+                        ;; room, we look for a user whose cached displayname in the room
+                        ;; matches (the cache being populated as events are formatted).
+                        ;; (This used to search the whole room buffer for a mention of the
+                        ;; name and locate its EWOC node, which was very expensive; the
+                        ;; hash table lookup finds the same users much more cheaply.)
+                        (user (cl-loop for user being the hash-keys
+                                       of (ement-room-displaynames room)
+                                       using (hash-values displayname)
+                                       when (equal member-name displayname)
+                                       return user))
                         (prism-color (or (ement-user-color user)
                                          (setf (ement-user-color user)
                                                (ement-room--user-color user)))))
@@ -2790,7 +2781,15 @@ data slot."
                 (map-elt (ement-room-local room) 'buffer) (current-buffer))
           (add-hook 'kill-buffer-hook
                     (lambda ()
-                      (setf (map-elt (ement-room-local room) 'buffer) nil))
+                      (setf (map-elt (ement-room-local room) 'buffer) nil)
+                      ;; Discard downloaded image data, which is only used for display
+                      ;; in the room buffer.  The events are also stored in the
+                      ;; session's events hash table, so were the data not discarded,
+                      ;; it would remain in memory for the life of the session.  (If a
+                      ;; new buffer is made for the room, images are downloaded again.)
+                      (dolist (event (ement-room-timeline room))
+                        (setf (ement-event-local event)
+                              (map-delete (ement-event-local event) 'image))))
                     nil 'local)
           (setq-local bookmark-make-record-function #'ement-room-bookmark-make-record)
           ;; Set initial header and footer.  (Do this before processing events, which

@@ -111,6 +111,15 @@ See also `ement-room-list-button-map'.")
   "List of colors used for timestamps.
 Set automatically when `ement-room-list-mode' is activated.")
 
+(defvar ement-room-list--update-timer nil
+  "Timer used to debounce automatic updates of the room list buffer.")
+
+(defvar-local ement-room-list--stale-p nil
+  "Whether the room list buffer is out-of-date.
+Set when the room list buffer would have been automatically
+updated but wasn't because it wasn't displayed in a window; then
+the buffer is updated when it is displayed again.")
+
 (defvar ement-room)
 (defvar ement-session)
 (defvar ement-sessions)
@@ -135,6 +144,15 @@ Set automatically when `ement-room-list-mode' is activated.")
 (defcustom ement-room-list-auto-update t
   "Automatically update the taxy-based room list buffer."
   :type 'boolean)
+
+(defcustom ement-room-list-auto-update-delay 1
+  "Seconds to wait before automatically updating the room list buffer.
+Updating the room list buffer requires rebuilding its taxy
+grouping of rooms, which can be relatively expensive.  This delay
+coalesces update triggers which arrive in quick succession
+\(e.g. rapid syncs, or switching rooms during a sync) into a
+single update."
+  :type 'number)
 
 (defcustom ement-room-list-avatars (display-images-p)
   "Show room avatars in the room list."
@@ -873,7 +891,10 @@ left."
               ement-room-list-timestamp-colors (ement-room-list--timestamp-colors))
   ;; The colors are derived from the theme's faces.
   (add-hook 'enable-theme-functions #'ement-room-list--update-timestamp-colors)
-  (add-hook 'disable-theme-functions #'ement-room-list--update-timestamp-colors))
+  (add-hook 'disable-theme-functions #'ement-room-list--update-timestamp-colors)
+  ;; When the buffer is displayed in a window again, update it if automatic updates were
+  ;; deferred while it was undisplayed.
+  (add-hook 'window-buffer-change-functions #'ement-room-list--refresh-if-stale nil 'local))
 
 (defun ement-room-list--update-timestamp-colors (&rest _)
   "Recompute timestamp colors in room list buffers, and redisplay visible ones.
@@ -900,15 +921,48 @@ Sets `ement-room-list-visibility-cache' to the value of
 ;;;###autoload
 (defun ement-room-list-auto-update (_session)
   "Automatically update the Taxy room list buffer.
-+Does so when variable `ement-room-list-auto-update' is non-nil.
-+To be called in `ement-sync-callback-hook'."
+Does so when variable `ement-room-list-auto-update' is non-nil.
+Updates are debounced according to option
+`ement-room-list-auto-update-delay', and if the room list buffer
+is not displayed in a window, updating is deferred until it is
+displayed again (updating requires rebuilding the taxy grouping
+of all rooms, which is too expensive to do for a buffer that
+isn't even visible).  To be called in `ement-sync-callback-hook'."
   (when (and ement-room-list-auto-update
              (buffer-live-p (get-buffer "*Ement Room List*")))
-    (with-current-buffer (get-buffer "*Ement Room List*")
-      (unless (region-active-p)
-        ;; Don't refresh the list if the region is active (e.g. if the user is trying to
-        ;; operate on multiple rooms).
-        (revert-buffer)))))
+    (if (get-buffer-window "*Ement Room List*" 'visible)
+        (unless ement-room-list--update-timer
+          (setf ement-room-list--update-timer
+                (run-with-timer ement-room-list-auto-update-delay nil
+                                #'ement-room-list--auto-update)))
+      ;; Buffer not displayed: defer the update (see
+      ;; `ement-room-list--refresh-if-stale').
+      (with-current-buffer (get-buffer "*Ement Room List*")
+        (setf ement-room-list--stale-p t)))))
+
+(defun ement-room-list--auto-update ()
+  "Update the room list buffer.
+To be called from `ement-room-list--update-timer', which see."
+  (setf ement-room-list--update-timer nil)
+  (when-let ((buffer (get-buffer "*Ement Room List*")))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (unless (region-active-p)
+          ;; Don't refresh the list if the region is active (e.g. if the user is trying to
+          ;; operate on multiple rooms).
+          (revert-buffer))))))
+
+(defun ement-room-list--refresh-if-stale (window)
+  "Update WINDOW's room list buffer if it is stale.
+That is, if automatic updates of the buffer were deferred because
+it was not displayed in a window.  To be called from the room
+list buffer's local value of `window-buffer-change-functions'."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (when ement-room-list--stale-p
+        (setf ement-room-list--stale-p nil)
+        (unless (region-active-p)
+          (revert-buffer))))))
 
 (defun ement-room-list--timestamp-colors ()
   "Return a vector of generated latest-timestamp colors for rooms.
