@@ -284,10 +284,16 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 + Byte-compiles without warnings on Emacs 31 (obsolete ~if-let~ / ~when-let~ replaced).
 
 *Additions*
++ Simplified sliding sync ([[https://github.com/matrix-org/matrix-spec-proposals/pull/4186][MSC4186]], in the unstable form Tuwunel and Synapse serve), used when the homeserver and the E2EE proxy support it; option ~ematrix-sync-protocol~.  Connecting is fast (no full initial sync); rooms with buffers are subscribed to and backfilled.
++ Unread and highlight counts of encrypted rooms are corrected by the E2EE proxy, which evaluates your push rules on the decrypted messages (the homeserver cannot see mentions in them).
++ End-to-end encryption is always on: encrypted rooms, attachments (and their thumbnails), cross-signing (~ematrix-e2ee-bootstrap~), emoji verification (~ematrix-e2ee-verify~), key backup; room keys are shared with invited members too, unless the room's history is for joined members only.
 + Spoilers: received spoilers are hidden until revealed, and Org compose buffers can send them with ~[[ematrix-spoiler:REASON][text]]~ links.  ([[https://github.com/alphapapa/ement.el/pull/357][ement.el#357]], by coopi.)
 + Option ~ematrix-room-list-auto-update-delay~: room list updates are debounced, and deferred while the list is not displayed.
 
 *Changes*
++ Edits only replace a message if valid per the spec (same sender and type, etc.), and in encrypted rooms only encrypted edits replace encrypted messages.
++ Syncs that fail because the network or the proxy is unavailable are retried with a growing delay.
++ Filling a gap in a room's timeline stops at messages already seen.
 + ~ematrix-connect~ only offers saved sessions that are not connected.
 + Mentions are detected from ~m.mentions~ when present, and names only match at word boundaries in the plain-text body.  ([[https://github.com/alphapapa/ement.el/pull/360][ement.el#360]], by Dzming Li.)
 + Device display name for new logins is ~ematrix: USER@HOST~.
