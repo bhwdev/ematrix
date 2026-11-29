@@ -228,6 +228,10 @@ impl HsState {
                 self.send_to_device(user, device, event_type, &req.json())
             }
             ("GET", ["sync"]) => self.sync(user, device, &req.query),
+            ("POST", ["logout"]) => {
+                self.tokens.retain(|_, (u, d)| !(u == user && d == device));
+                json_response(200, json!({}))
+            }
             ("POST", ["org.matrix.simplified_msc3575", "sync"]) => {
                 self.sliding_sync(user, device, &req.query, &req.json())
             }

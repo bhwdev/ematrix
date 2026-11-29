@@ -327,6 +327,17 @@ async fn handle(
             req.uri().path()
         ))),
         Route::Versions => intercept::handle_versions(&state, req).await,
+        Route::Logout => {
+            let ctx = optional_session(&state, token).await?;
+            let response = passthrough(&state, req).await?;
+            if response.status().is_success()
+                && let Some(ctx) = ctx
+            {
+                tracing::info!(user_id = %ctx.user_id, device_id = %ctx.device_id, "logged out");
+                state.sessions.remove(&ctx).await;
+            }
+            Ok(response)
+        }
         Route::PlaintextMedia { field } => {
             let ctx = required_session(&state, token).await?;
             intercept::handle_plaintext_media_put(&state, ctx, req, field).await

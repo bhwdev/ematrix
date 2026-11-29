@@ -60,6 +60,7 @@
 (require 'ematrix-lib)
 (require 'ematrix-e2ee)
 (require 'ematrix-sss)
+(require 'ematrix-account)
 (require 'ematrix-room)
 (require 'ematrix-notifications)
 (require 'ematrix-notify)

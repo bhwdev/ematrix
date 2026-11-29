@@ -3558,3 +3558,19 @@ async fn avatars_are_set_to_plaintext_media() {
         assert_eq!(h.hs.media(&named).bytes, picture, "{path}");
     }
 }
+
+#[tokio::test]
+async fn logging_out_drops_the_session() {
+    let h = Harness::start().await;
+    let alice = h.connect(ALICE, "ALICEDEVICE").await;
+    assert!(h.state.sessions.by_token(&alice).await.is_some());
+    h.request(
+        Method::POST,
+        "/_matrix/client/v3/logout",
+        Some(&alice),
+        Some(&json!({})),
+    )
+    .await;
+    assert_eq!(h.hs.requests_to("/logout").len(), 1);
+    assert!(h.state.sessions.by_token(&alice).await.is_none());
+}

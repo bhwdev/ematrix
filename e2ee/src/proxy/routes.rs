@@ -18,6 +18,9 @@ pub enum Route {
     UnsupportedSlidingSync,
     /// GET /versions: the proxy adds what it supports.
     Versions,
+    /// POST /logout or /logout/all: once the homeserver has logged the
+    /// token out, its session is dropped.
+    Logout,
     /// PUT of something that names media in the clear (a profile avatar,
     /// a room's m.room.avatar state): media the proxy encrypted is
     /// uploaded again in the clear first.  FIELD is the body's media field.
@@ -136,6 +139,11 @@ fn classify_exactly(method: &Method, path: &str) -> Route {
         ]
         | ["_matrix", "client", "v4" | "v5", "sync"] => Route::UnsupportedSlidingSync,
         ["_matrix", "client", "versions"] if method == Method::GET => Route::Versions,
+        ["_matrix", "client", _v, "logout"] | ["_matrix", "client", _v, "logout", "all"]
+            if method == Method::POST =>
+        {
+            Route::Logout
+        }
         ["_matrix", "client", _v, "profile", _user, "avatar_url"] if method == Method::PUT => {
             Route::PlaintextMedia {
                 field: "avatar_url",
