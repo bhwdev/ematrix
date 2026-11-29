@@ -60,6 +60,10 @@ struct StoredEvent {
 struct Room {
     encryption: Option<Value>,
     members: Vec<String>,
+    /// Users invited, not joined.
+    invited: Vec<String>,
+    /// m.room.history_visibility, if set.
+    history_visibility: Option<String>,
     timeline: Vec<StoredEvent>,
 }
 
@@ -317,7 +321,25 @@ impl HsState {
                 Some(content) => json_response(200, content.clone()),
                 None => matrix_error(404, "M_NOT_FOUND"),
             },
+            ("GET", ["state", "m.room.history_visibility"]) => match &room.history_visibility {
+                Some(visibility) => json_response(200, json!({ "history_visibility": visibility })),
+                None => matrix_error(404, "M_NOT_FOUND"),
+            },
             ("GET", ["state", ..]) => matrix_error(404, "M_NOT_FOUND"),
+            ("GET", ["members"]) => {
+                // Only `membership=invite` is asked for.
+                let chunk: Vec<Value> = room
+                    .invited
+                    .iter()
+                    .map(|user| {
+                        json!({
+                            "type": "m.room.member", "state_key": user, "sender": room.members[0],
+                            "content": { "membership": "invite" },
+                        })
+                    })
+                    .collect();
+                json_response(200, json!({ "chunk": chunk }))
+            }
             ("GET", ["joined_members"]) => {
                 let joined: serde_json::Map<String, Value> = room
                     .members
@@ -868,10 +890,28 @@ impl FakeHomeserver {
             Room {
                 encryption: encrypted.then(|| json!({ "algorithm": "m.megolm.v1.aes-sha2" })),
                 members: members.iter().map(|m| (*m).to_owned()).collect(),
+                invited: Vec::new(),
+                history_visibility: None,
                 timeline: Vec::new(),
             },
         );
         room_id
+    }
+
+    /// Invite USER into ROOM_ID (not joined yet).
+    pub fn invite(&self, room_id: &str, user: &str) {
+        let mut hs = self.lock();
+        hs.rooms
+            .get_mut(room_id)
+            .unwrap()
+            .invited
+            .push(user.to_owned());
+    }
+
+    /// Set ROOM_ID's history visibility.
+    pub fn set_history_visibility(&self, room_id: &str, visibility: &str) {
+        let mut hs = self.lock();
+        hs.rooms.get_mut(room_id).unwrap().history_visibility = Some(visibility.to_owned());
     }
 
     /// Append an event as if sent by some other client; returns its event ID.

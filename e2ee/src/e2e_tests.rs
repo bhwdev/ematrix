@@ -3310,3 +3310,44 @@ async fn sliding_sync_is_not_passed_through() {
         assert!(h.hs.requests_to("/v4/sync").is_empty());
     }
 }
+
+// --- Room keys for invited members ------------------------------------------
+
+/// The users a send shared its room key with.
+fn room_key_recipients(h: &Harness) -> Vec<String> {
+    h.hs.requests_to("/sendToDevice/m.room.encrypted/")
+        .iter()
+        .flat_map(|request| {
+            request.json()["messages"]
+                .as_object()
+                .map(|messages| messages.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn invited_members_get_the_room_key() {
+    let carol = format!("@carol:{SERVER_NAME}");
+    let (h, room, alice, _bob) = alice_and_bob(true).await;
+    // Carol has a device, and is invited.
+    h.connect(&carol, "CAROLDEVICE").await;
+    h.hs.invite(&room, &carol);
+    h.send_text(&alice, &room, "hello").await;
+    let recipients = room_key_recipients(&h);
+    assert!(recipients.contains(&BOB.to_owned()), "{recipients:?}");
+    assert!(recipients.contains(&carol), "{recipients:?}");
+}
+
+#[tokio::test]
+async fn invited_members_get_no_room_key_where_history_is_for_joined_members() {
+    let carol = format!("@carol:{SERVER_NAME}");
+    let (h, room, alice, _bob) = alice_and_bob(true).await;
+    h.connect(&carol, "CAROLDEVICE").await;
+    h.hs.invite(&room, &carol);
+    h.hs.set_history_visibility(&room, "joined");
+    h.send_text(&alice, &room, "hello").await;
+    let recipients = room_key_recipients(&h);
+    assert!(recipients.contains(&BOB.to_owned()), "{recipients:?}");
+    assert!(!recipients.contains(&carol), "{recipients:?}");
+}

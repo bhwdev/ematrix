@@ -105,7 +105,7 @@ async fn encrypt_content(
     event_type: &str,
     content: Value,
 ) -> anyhow::Result<Value> {
-    let members = rooms::joined_members(ctx, room_id).await?;
+    let members = rooms::key_recipients(ctx, room_id).await?;
 
     // Serialize the whole claim/share section per account: concurrent sends
     // must not race on session establishment.

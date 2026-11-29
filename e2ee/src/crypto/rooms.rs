@@ -23,6 +23,7 @@ const UNENCRYPTED_CACHE_TTL: Duration = Duration::from_secs(300);
 pub struct RoomTracker {
     history_visibility: RwLock<HashMap<OwnedRoomId, HistoryVisibility>>,
     members: RwLock<HashMap<OwnedRoomId, MemberCache>>,
+    invited: RwLock<HashMap<OwnedRoomId, MemberCache>>,
     /// Rooms confirmed to have no m.room.encryption state, and when (negative
     /// cache, invalidated when an encryption event shows up in sync, and
     /// after `UNENCRYPTED_CACHE_TTL`).
@@ -62,6 +63,23 @@ impl RoomTracker {
 
     pub async fn invalidate_members(&self, room_id: &RoomId) {
         self.members.write().await.remove(room_id);
+        self.invited.write().await.remove(room_id);
+    }
+
+    async fn cached_invited(&self, room_id: &RoomId) -> Option<Vec<OwnedUserId>> {
+        let map = self.invited.read().await;
+        let cache = map.get(room_id)?;
+        (cache.at.elapsed() < MEMBER_CACHE_TTL).then(|| cache.members.clone())
+    }
+
+    async fn cache_invited(&self, room_id: &RoomId, members: Vec<OwnedUserId>) {
+        self.invited.write().await.insert(
+            room_id.to_owned(),
+            MemberCache {
+                at: Instant::now(),
+                members,
+            },
+        );
     }
 
     pub async fn is_known_unencrypted(&self, room_id: &RoomId) -> bool {
@@ -179,6 +197,62 @@ pub async fn joined_members(
     }
     ctx.rooms.cache_members(room_id, members.clone()).await;
     Ok(members)
+}
+
+/// Who gets the room key of a message sent now: the joined members, and the
+/// invited ones unless the room's history is visible to joined members only
+/// (as matrix-sdk does), so that an invited user who joins can read what was
+/// said since the invite.  Invited members that cannot be listed are left
+/// out: that keeps nothing from those who should not read it.
+pub async fn key_recipients(
+    ctx: &AccountContext,
+    room_id: &RoomId,
+) -> anyhow::Result<Vec<OwnedUserId>> {
+    let mut members = joined_members(ctx, room_id).await?;
+    if history_visibility_or_fetch(ctx, room_id).await != HistoryVisibility::Joined {
+        match invited_members(ctx, room_id).await {
+            Ok(invited) => {
+                for user in invited {
+                    if !members.contains(&user) {
+                        members.push(user);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(%room_id, error = %e, "could not list invited members"),
+        }
+    }
+    Ok(members)
+}
+
+/// The users invited into a room, cached like the joined ones.
+async fn invited_members(
+    ctx: &AccountContext,
+    room_id: &RoomId,
+) -> anyhow::Result<Vec<OwnedUserId>> {
+    if let Some(invited) = ctx.rooms.cached_invited(room_id).await {
+        return Ok(invited);
+    }
+    let path = format!(
+        "/_matrix/client/v3/rooms/{}/members?membership=invite",
+        crate::crypto::machine::enc(room_id.as_str())
+    );
+    let (status, body) = ctx
+        .upstream
+        .json_request(reqwest::Method::GET, &path, &ctx.token, None)
+        .await?;
+    if !status.is_success() {
+        anyhow::bail!("members failed: {status} {body}");
+    }
+    let invited: Vec<OwnedUserId> = body
+        .get("chunk")
+        .and_then(|chunk| chunk.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|event| event["content"]["membership"] == "invite")
+        .filter_map(|event| event["state_key"].as_str()?.parse().ok())
+        .collect();
+    ctx.rooms.cache_invited(room_id, invited.clone()).await;
+    Ok(invited)
 }
 
 /// History visibility for room key sharing; tracked from sync, fetched on
