@@ -161,6 +161,22 @@
         (kill-buffer list-buffer-name)
         (kill-buffer " *ement-test-other*")))))
 
+(ert-deftest ement-room-list-timestamp-colors-follow-theme ()
+  "Enabling a theme recomputes room list timestamp colors (PR #346)."
+  (let ((buffer (generate-new-buffer " *ement-room-list-theme-test*"))
+        (ement-sessions nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (ement-room-list-mode)
+          (setq-local ement-room-list-timestamp-colors 'stale)
+          (custom-declare-theme 'ement-test-theme nil)
+          (put 'ement-test-theme 'theme-settings nil)
+          (unwind-protect
+              (enable-theme 'ement-test-theme)
+            (disable-theme 'ement-test-theme))
+          (should (vectorp ement-room-list-timestamp-colors)))
+      (kill-buffer buffer))))
+
 (provide 'ement-tests)
 
 ;;; ement-tests.el ends here

@@ -198,6 +198,18 @@ call `pop-to-buffer'."
                  #'pop-to-buffer #'pop-to-buffer-same-window)
              (current-buffer))))
 
+(defun ement-tabulated-room-list--update-timestamp-colors (&rest _)
+  "Recompute timestamp colors in tabulated room list buffers.
+For `enable-theme-functions' and `disable-theme-functions'."
+  (dolist (buffer (buffer-list))
+    (when (eq 'ement-tabulated-room-list-mode (buffer-local-value 'major-mode buffer))
+      (with-current-buffer buffer
+        (setf ement-tabulated-room-list-timestamp-colors
+              (ement-tabulated-room-list--timestamp-colors))
+        (when (get-buffer-window buffer 'visible)
+          (with-demoted-errors "Ement: Error redisplaying room list: %S"
+            (revert-buffer)))))))
+
 (defun ement-tabulated-room-list--timestamp-colors ()
   "Return a vector of generated latest-timestamp colors for rooms.
 Used in `ement-tabulated-room-list' and `ement-room-list'."
@@ -265,6 +277,9 @@ Used in `ement-tabulated-room-list' and `ement-room-list'."
         tabulated-list-sort-key '("Latest" . t)
         ement-tabulated-room-list-timestamp-colors (ement-tabulated-room-list--timestamp-colors))
   (add-hook 'tabulated-list-revert-hook #'ement-tabulated-room-list--set-entries nil 'local)
+  ;; The colors are derived from the theme's faces.
+  (add-hook 'enable-theme-functions #'ement-tabulated-room-list--update-timestamp-colors)
+  (add-hook 'disable-theme-functions #'ement-tabulated-room-list--update-timestamp-colors)
   (tabulated-list-init-header)
   (ement-tabulated-room-list--set-entries)
   (tabulated-list-revert))

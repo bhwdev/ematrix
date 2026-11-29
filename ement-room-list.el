@@ -870,7 +870,21 @@ left."
   :global nil
   (setq-local bookmark-make-record-function #'ement-room-list-bookmark-make-record
               revert-buffer-function #'ement-room-list-revert
-              ement-room-list-timestamp-colors (ement-room-list--timestamp-colors)))
+              ement-room-list-timestamp-colors (ement-room-list--timestamp-colors))
+  ;; The colors are derived from the theme's faces.
+  (add-hook 'enable-theme-functions #'ement-room-list--update-timestamp-colors)
+  (add-hook 'disable-theme-functions #'ement-room-list--update-timestamp-colors))
+
+(defun ement-room-list--update-timestamp-colors (&rest _)
+  "Recompute timestamp colors in room list buffers, and redisplay visible ones.
+For `enable-theme-functions' and `disable-theme-functions'."
+  (dolist (buffer (buffer-list))
+    (when (eq 'ement-room-list-mode (buffer-local-value 'major-mode buffer))
+      (with-current-buffer buffer
+        (setq-local ement-room-list-timestamp-colors (ement-room-list--timestamp-colors))
+        (when (and ement-sessions (get-buffer-window buffer 'visible))
+          (with-demoted-errors "Ement: Error redisplaying room list: %S"
+            (revert-buffer)))))))
 
 ;;;; Functions
 
