@@ -4618,6 +4618,83 @@ Format defaults to `ematrix-room-message-format-spec', which see."
                          'display `((margin right-margin) ,string))))))
       (buffer-string))))
 
+(defun ematrix-room--strip-reply-fallback (body formatted-body)
+  "Return (BODY . FORMATTED-BODY) of a reply without its fallback.
+Replies used to repeat the message replied to: as \"> \" lines
+at the beginning of BODY, and in an <mx-reply> element of
+FORMATTED-BODY.  The spec has dropped these fallbacks (MSC2781);
+the reply's quote is made from the message itself instead (see
+`ematrix-room--reply-quote')."
+  (cons (when body
+          (if (string-match (rx bos (+ "> " (* nonl) "\n") (* "\n")) body)
+              (substring body (match-end 0))
+            body))
+        (when formatted-body
+          (replace-regexp-in-string (rx "<mx-reply>" (*? anything) "</mx-reply>") ""
+                                    formatted-body))))
+
+(defvar ematrix-room--fetching-events nil
+  "IDs of events being fetched for reply quotes.")
+
+(defun ematrix-room--reply-quote (event session room)
+  "Return a quote of the message EVENT in ROOM on SESSION replies to, or nil.
+The quote is made from the message replied to, which is fetched
+when not seen yet (the reply's node is then redisplayed)."
+  (when-let* ((parent-id (map-nested-elt (ematrix-event-content event)
+                                         '(m.relates_to m.in_reply_to event_id))))
+    (let ((parent (gethash parent-id (ematrix-session-events session))))
+      (unless (or parent (not room) (member parent-id ematrix-room--fetching-events))
+        (push parent-id ematrix-room--fetching-events)
+        (ematrix-room--fetch-reply-parent parent-id event room session))
+      (propertize
+       (if parent
+           (format "↪ %s: %s"
+                   (ematrix--user-displayname-in room (ematrix-event-sender parent))
+                   (truncate-string-to-width
+                    (replace-regexp-in-string
+                     "\n" " " (or (car (ematrix-room--strip-reply-fallback
+                                        (alist-get 'body (ematrix-event-content parent)) nil))
+                                  (format "[%s]" (ematrix-event-type parent))))
+                    80 nil nil "…"))
+         "↪ [In reply to a message not loaded yet]")
+       'face 'ematrix-room-quote
+       'ematrix-reply-to parent-id
+       'help-echo "mouse-1, RET: go to the message replied to"
+       'mouse-face 'highlight
+       'keymap (let ((map (make-sparse-keymap)))
+                 (define-key map [mouse-1] #'ematrix-room-goto-reply-parent)
+                 (define-key map (kbd "RET") #'ematrix-room-goto-reply-parent)
+                 map)))))
+
+(defun ematrix-room--fetch-reply-parent (parent-id event room session)
+  "Fetch event PARENT-ID in ROOM on SESSION, which EVENT replies to.
+Then redisplay EVENT."
+  (ematrix-api session (format "rooms/%s/event/%s" (url-hexify-string (ematrix-room-id room))
+                               (url-hexify-string parent-id))
+    :version "v3"
+    :then (lambda (data)
+            (setf ematrix-room--fetching-events (delete parent-id ematrix-room--fetching-events))
+            (let ((parent (ematrix--make-event data)))
+              (puthash parent-id parent (ematrix-session-events session))
+              (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
+                          ((buffer-live-p buffer)))
+                (with-current-buffer buffer
+                  (when-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                      (lambda (data) (eq data event)))))
+                    (ewoc-invalidate ematrix-ewoc node))))))
+    :else (lambda (_error)
+            (setf ematrix-room--fetching-events (delete parent-id ematrix-room--fetching-events)))))
+
+(defun ematrix-room-goto-reply-parent (&optional event)
+  "Go to the message replied to by the reply at point, or by EVENT.
+Load older messages until it is found, if need be."
+  (interactive (list (when (mouse-event-p last-input-event) last-input-event)))
+  (when event
+    (mouse-set-point event))
+  (let ((parent-id (or (get-text-property (point) 'ematrix-reply-to)
+                       (user-error "No reply at point"))))
+    (ematrix-room-find-event parent-id)))
+
 (cl-defun ematrix-room--format-message-body (event session &key (formatted-p t))
   "Return formatted body of \"m.room.message\" EVENT on SESSION.
 If FORMATTED-P, return the formatted body content, when available."
@@ -4630,8 +4707,11 @@ If FORMATTED-P, return the formatted body content, when available."
                      ('m.new_content (map ('body new-body) ('formatted_body new-formatted-body)
                                           ('format new-content-format))))
                 content)
-               (body (or new-body main-body))
-               (formatted-body (or new-formatted-body formatted-body))
+               (`(,body . ,formatted-body)
+                (if (map-nested-elt content '(m.relates_to m.in_reply_to))
+                    (ematrix-room--strip-reply-fallback (or new-body main-body)
+                                                        (or new-formatted-body formatted-body))
+                  (cons (or new-body main-body) (or new-formatted-body formatted-body))))
                (body (if (or (not formatted-p) (not formatted-body))
                          ;; Copy the string so as not to add face properties to the one in the struct.
                          (copy-sequence body)
@@ -4667,6 +4747,9 @@ If FORMATTED-P, return the formatted body content, when available."
                     "[message has no body content]"))))
     (when appendix
       (setf body (concat body " " appendix)))
+    (when-let* ((quote (ematrix-room--reply-quote event session
+                                                  (bound-and-true-p ematrix-room))))
+      (setf body (concat quote "\n" body)))
     (when (equal "m.replace" rel-type)
       ;; Message is an edit.
       (setf body (concat body " " (propertize "[edited]" 'face 'font-lock-comment-face))))

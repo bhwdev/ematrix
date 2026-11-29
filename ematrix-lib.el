@@ -1206,7 +1206,7 @@ e.g. `ematrix-room-send-org-filter')."
       (setf content (funcall filter content room)))
     (when replying-to-event
       (setf replying-to-event (ematrix--original-event-for replying-to-event session)
-            content (ematrix--add-reply content replying-to-event room)))
+            content (ematrix--add-reply content replying-to-event room session)))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially then :room room :session session
                              ;; Data is added when calling back.
@@ -1234,9 +1234,37 @@ itself will be used instead as the function argument."
                        'keymap button-map
                        'action callback)))))
 
-(defun ematrix--add-reply (data replying-to-event room)
-  "Return DATA adding reply data for REPLYING-TO-EVENT in ROOM.
-DATA is an unsent message event's data alist."
+(defcustom ematrix-send-reply-fallbacks nil
+  "Whether replies repeat the message replied to, for older clients.
+The spec has dropped these \"reply fallbacks\" (MSC2781): clients
+show the message replied to themselves."
+  :type 'boolean
+  :group 'ematrix)
+
+(cl-defun ematrix--add-reply (data replying-to-event room &optional session)
+  "Return DATA adding reply data for REPLYING-TO-EVENT in ROOM on SESSION.
+DATA is an unsent message event's data alist.  The reply mentions
+the sender of REPLYING-TO-EVENT (unless that is SESSION's user),
+and has a fallback only with `ematrix-send-reply-fallbacks'."
+  (unless ematrix-send-reply-fallbacks
+    (pcase-let* (((cl-struct ematrix-event (id replying-to-event-id)
+                             (sender (cl-struct ematrix-user (id sender-id))))
+                  replying-to-event))
+      (setf data (append (ematrix-alist "m.relates_to"
+                                        (ematrix-alist "m.in_reply_to"
+                                                       (ematrix-alist "event_id" replying-to-event-id)))
+                         data))
+      (setf (alist-get "m.mentions" data nil nil #'equal)
+            (ematrix-alist "user_ids"
+                           (vconcat
+                            (delete-dups
+                             (append (map-elt (alist-get "m.mentions" data nil nil #'equal)
+                                              "user_ids")
+                                     (unless (and session
+                                                  (equal sender-id (ematrix-user-id
+                                                                    (ematrix-session-user session))))
+                                       (list sender-id)))))))
+      (cl-return-from ematrix--add-reply data)))
   ;; SPEC: <https://matrix.org/docs/spec/client_server/r0.6.1#id351> "13.2.2.6.1  Rich replies"
   ;; FIXME: Rename DATA.
   (pcase-let* (((cl-struct ematrix-event (id replying-to-event-id)

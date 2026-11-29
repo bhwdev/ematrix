@@ -81,6 +81,66 @@
     (should (memq 'ematrix-room-message-text (plist-get face :inherit)))
     (should (equal "#123456" (plist-get face :foreground)))))
 
+;;;; Replies
+
+(ert-deftest ematrix-format-reply-fallbacks-are-stripped ()
+  (should (equal '("my reply" . "<b>my</b> reply")
+                 (ematrix-room--strip-reply-fallback
+                  "> <@bob:x> hi\n> there\n\nmy reply"
+                  "<mx-reply><blockquote>hi there</blockquote></mx-reply><b>my</b> reply")))
+  ;; A message that only starts with a quote is not a fallback without both.
+  (should (equal '("plain" . nil) (ematrix-room--strip-reply-fallback "plain" nil))))
+
+(ert-deftest ematrix-format-reply-quotes-the-message-replied-to ()
+  (let* ((session (ematrix-format-tests--session))
+         (bob (make-ematrix-user :id "@bob:example.org" :displayname "Bob"))
+         (room (make-ematrix-room :id "!r:example.org"))
+         (parent (make-ematrix-event :id "$parent" :type "m.room.message" :sender bob
+                                     :origin-server-ts 1
+                                     :content '((msgtype . "m.text") (body . "the question"))))
+         (reply (make-ematrix-event
+                 :id "$reply" :type "m.room.message" :sender bob :origin-server-ts 2
+                 :content '((msgtype . "m.text") (body . "> <@bob:example.org> the question\n\nthe answer")
+                            (m.relates_to (m.in_reply_to (event_id . "$parent")))))))
+    (puthash "$parent" parent (ematrix-session-events session))
+    (let ((ematrix-room room))
+      (should (equal "↪ Bob: the question\nthe answer"
+                     (substring-no-properties (ematrix-room--format-message-body reply session)))))
+    ;; Not seen yet: fetched (through the proxy, decrypted), once.
+    (remhash "$parent" (ematrix-session-events session))
+    (let ((ematrix-room room)
+          (ematrix-room--fetching-events nil)
+          (fetched 0))
+      (cl-letf (((symbol-function 'ematrix-api)
+                 (lambda (_session endpoint &rest _)
+                   (should (equal endpoint "rooms/%21r%3Aexample.org/event/%24parent"))
+                   (cl-incf fetched))))
+        (should (string-prefix-p "↪ [In reply to"
+                                 (ematrix-room--format-message-body reply session)))
+        (ematrix-room--format-message-body reply session)
+        (should (= 1 fetched))))))
+
+(ert-deftest ematrix-format-replies-send-no-fallback ()
+  (let* ((session (ematrix-format-tests--session))
+         (bob (make-ematrix-user :id "@bob:example.org" :displayname "Bob"))
+         (room (make-ematrix-room :id "!r:example.org"))
+         (parent (make-ematrix-event :id "$parent" :type "m.room.message" :sender bob
+                                     :content '((msgtype . "m.text") (body . "q"))))
+         (data (ematrix--add-reply (ematrix-alist "msgtype" "m.text" "body" "a")
+                                   parent room session)))
+    (should (equal "a" (alist-get "body" data nil nil #'equal)))
+    (should (equal "$parent" (map-nested-elt (alist-get "m.relates_to" data nil nil #'equal)
+                                             '("m.in_reply_to" "event_id"))))
+    (should (equal ["@bob:example.org"]
+                   (map-elt (alist-get "m.mentions" data nil nil #'equal) "user_ids")))
+    ;; A reply to oneself mentions nobody.
+    (let ((own (ematrix--add-reply (ematrix-alist "msgtype" "m.text" "body" "a")
+                                   (make-ematrix-event :id "$own" :type "m.room.message"
+                                                       :sender (ematrix-session-user session)
+                                                       :content '((body . "q")))
+                                   room session)))
+      (should (equal [] (map-elt (alist-get "m.mentions" own nil nil #'equal) "user_ids"))))))
+
 (provide 'ematrix-format-tests)
 
 ;;; ematrix-format-tests.el ends here
