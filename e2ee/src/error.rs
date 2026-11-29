@@ -14,6 +14,14 @@ pub enum ProxyError {
     Internal(#[from] anyhow::Error),
     #[error("{0}")]
     BadRequest(String),
+    /// A request the proxy will not serve (e.g. for a homeserver it does
+    /// not serve).
+    #[error("{0}")]
+    Forbidden(String),
+    /// An endpoint the proxy does not support (yet), which it must not pass
+    /// through either: the client is to fall back to another.
+    #[error("{0}")]
+    Unrecognized(String),
     #[error("{0}")]
     DeviceConflict(#[from] DeviceConflict),
     #[error("{0}")]
@@ -60,6 +68,15 @@ impl IntoResponse for ProxyError {
                     "error": "ematrix-e2ee: missing access token",
                 });
                 return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+            }
+            ProxyError::Forbidden(message) | ProxyError::Unrecognized(message) => {
+                let (status, errcode) = match &self {
+                    ProxyError::Forbidden(_) => (StatusCode::FORBIDDEN, "M_FORBIDDEN"),
+                    _ => (StatusCode::NOT_FOUND, "M_UNRECOGNIZED"),
+                };
+                tracing::warn!(%message, "request refused");
+                let body = serde_json::json!({"errcode": errcode, "error": message});
+                return (status, Json(body)).into_response();
             }
             ProxyError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ProxyError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,

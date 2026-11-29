@@ -72,16 +72,40 @@ impl SessionManager {
         conflict.into()
     }
 
-    pub async fn get(&self, token: &str) -> Option<Arc<AccountContext>> {
-        self.inner.read().await.get(token).cloned()
+    /// Sessions are keyed by homeserver and token: tokens are opaque
+    /// strings, which two homeservers might happen to share.
+    fn key(upstream: &Upstream, token: &str) -> String {
+        format!("{} {token}", upstream.base)
+    }
+
+    pub async fn get(&self, upstream: &Upstream, token: &str) -> Option<Arc<AccountContext>> {
+        self.inner
+            .read()
+            .await
+            .get(&Self::key(upstream, token))
+            .cloned()
+    }
+
+    /// The session of TOKEN, on whatever homeserver.
+    #[cfg(test)]
+    pub async fn by_token(&self, token: &str) -> Option<Arc<AccountContext>> {
+        self.inner
+            .read()
+            .await
+            .values()
+            .find(|ctx| ctx.token == token)
+            .cloned()
     }
 
     pub async fn list(&self) -> Vec<Arc<AccountContext>> {
         self.inner.read().await.values().cloned().collect()
     }
 
-    pub async fn remove(&self, token: &str) {
-        self.inner.write().await.remove(token);
+    pub async fn remove(&self, ctx: &AccountContext) {
+        self.inner
+            .write()
+            .await
+            .remove(&Self::key(&ctx.upstream, &ctx.token));
     }
 
     /// Look up the context for a token, initializing it via /account/whoami
@@ -93,7 +117,7 @@ impl SessionManager {
         upstream: &Upstream,
         token: &str,
     ) -> anyhow::Result<Arc<AccountContext>> {
-        if let Some(ctx) = self.get(token).await {
+        if let Some(ctx) = self.get(upstream, token).await {
             return Ok(ctx);
         }
 
@@ -165,7 +189,7 @@ impl SessionManager {
 
         let mut guard = self.inner.write().await;
         // Re-check under the write lock: two concurrent requests may race here.
-        if let Some(ctx) = guard.get(token) {
+        if let Some(ctx) = guard.get(&Self::key(upstream, token)) {
             return Ok(ctx.clone());
         }
 
@@ -228,7 +252,7 @@ impl SessionManager {
             repairs: crypto::repair::RepairQueue::default(),
             verifications: crypto::verify::VerificationLog::default(),
         });
-        guard.insert(token.to_owned(), ctx.clone());
+        guard.insert(Self::key(upstream, token), ctx.clone());
         drop(guard);
         // The user has a working session: earlier refusals are history.
         self.refused

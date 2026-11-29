@@ -40,12 +40,12 @@ pub async fn passthrough(state: &AppState, req: Request) -> Result<Response, Pro
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/");
-    let url = state.upstream.url(path_and_query);
+    let url = state.upstream().url(path_and_query);
 
     let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())
         .map_err(|_| ProxyError::BadRequest("unsupported method".into()))?;
 
-    let mut upstream_req = state.upstream.http.request(method, url);
+    let mut upstream_req = state.upstream().http.request(method, url);
     {
         // reqwest and axum both use the `http` crate, so headers convert 1:1.
         let mut headers = HeaderMap::new();

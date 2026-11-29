@@ -749,6 +749,7 @@ version = "0.1.0-pre"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "dirs",

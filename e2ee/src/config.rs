@@ -12,6 +12,7 @@ pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCA
 struct FileConfig {
     listen: Option<SocketAddr>,
     homeserver: Option<String>,
+    homeservers: Option<Vec<String>>,
     store_dir: Option<PathBuf>,
     log_level: Option<String>,
     store_passphrase: Option<String>,
@@ -41,7 +42,10 @@ impl FileConfig {
 #[derive(Debug)]
 pub struct Config {
     pub listen: SocketAddr,
-    pub homeserver: reqwest::Url,
+    /// Where requests that name no homeserver go (see `homeservers`).
+    pub homeserver: Option<reqwest::Url>,
+    /// Further homeservers served from the start.
+    pub homeservers: Vec<reqwest::Url>,
     pub store_dir: PathBuf,
     pub log_level: String,
     pub store_passphrase: Option<String>,
@@ -156,10 +160,18 @@ impl Config {
     pub fn load(args: &ServeArgs) -> anyhow::Result<Self> {
         let file = FileConfig::read(args.config.as_deref())?;
 
-        let homeserver = args.homeserver.clone().or(file.homeserver).context(
-            "no homeserver configured (set `homeserver` in config.toml or pass --homeserver)",
-        )?;
-        let homeserver = parse_homeserver(&homeserver)?;
+        let homeserver = args
+            .homeserver
+            .clone()
+            .or(file.homeserver)
+            .map(|url| parse_homeserver(&url))
+            .transpose()?;
+        let homeservers = file
+            .homeservers
+            .unwrap_or_default()
+            .iter()
+            .map(|url| parse_homeserver(url))
+            .collect::<anyhow::Result<Vec<_>>>()?;
 
         let store_dir = resolve_store_dir(args.store_dir.as_deref(), file.store_dir)?;
         if let Some(token) = &file.admin_token {
@@ -177,6 +189,7 @@ impl Config {
         Ok(Self {
             listen: args.listen.or(file.listen).unwrap_or(DEFAULT_LISTEN),
             homeserver,
+            homeservers,
             store_dir,
             log_level: args
                 .log_level
@@ -335,7 +348,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let args = args_for(&dir, r#"homeserver = "https://matrix.example.org""#);
         let config = Config::load(&args).unwrap();
-        assert_eq!(config.homeserver.as_str(), "https://matrix.example.org/");
+        assert_eq!(
+            config.homeserver.unwrap().as_str(),
+            "https://matrix.example.org/"
+        );
         // Loopback only unless the user says otherwise.
         assert_eq!(config.listen, "127.0.0.1:8009".parse().unwrap());
         assert_eq!(config.log_level, "info");
@@ -360,7 +376,10 @@ mod tests {
         );
         let config = Config::load(&args).unwrap();
         assert_eq!(config.listen, "127.0.0.1:9999".parse().unwrap());
-        assert_eq!(config.homeserver.as_str(), "https://matrix.example.org/");
+        assert_eq!(
+            config.homeserver.unwrap().as_str(),
+            "https://matrix.example.org/"
+        );
         assert_eq!(config.store_dir, PathBuf::from("/var/lib/ematrix"));
         assert_eq!(config.log_level, "ematrix_e2ee=debug");
         assert_eq!(config.store_passphrase.as_deref(), Some("hunter2"));
@@ -384,15 +403,30 @@ mod tests {
         args.log_level = Some("trace".to_owned());
         let config = Config::load(&args).unwrap();
         assert_eq!(config.listen, "127.0.0.1:1234".parse().unwrap());
-        assert_eq!(config.homeserver.host_str(), Some("cli.example.org"));
+        assert_eq!(
+            config.homeserver.unwrap().host_str(),
+            Some("cli.example.org")
+        );
         assert_eq!(config.store_dir, PathBuf::from("/tmp/cli-store"));
         assert_eq!(config.log_level, "trace");
     }
 
     #[test]
-    fn homeserver_is_required_and_validated() {
-        assert!(load_error("").contains("no homeserver configured"));
+    fn homeservers_are_optional_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::load(&args_for(&dir, "")).unwrap();
+        assert!(config.homeserver.is_none());
+        assert!(config.homeservers.is_empty());
+        let config = Config::load(&args_for(
+            &dir,
+            r#"homeservers = ["https://a.example.org", "http://127.0.0.1:8008"]"#,
+        ))
+        .unwrap();
+        assert_eq!(config.homeservers.len(), 2);
         assert!(load_error(r#"homeserver = "not a url""#).contains("not a valid URL"));
+        assert!(
+            load_error(r#"homeservers = ["http://matrix.example.org"]"#).contains("must be https")
+        );
         // A path would be silently dropped when requests are forwarded.
         assert!(
             load_error(r#"homeserver = "https://example.org/matrix""#)

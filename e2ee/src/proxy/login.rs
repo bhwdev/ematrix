@@ -31,9 +31,9 @@ pub async fn handle_login(state: &AppState, req: Request) -> Result<Response, Pr
     };
 
     let upstream_resp = state
-        .upstream
+        .upstream()
         .http
-        .post(state.upstream.url(&path_and_query))
+        .post(state.upstream().url(&path_and_query))
         .header(header::CONTENT_TYPE, "application/json")
         .body(upstream_body)
         .send()
@@ -51,7 +51,7 @@ pub async fn handle_login(state: &AppState, req: Request) -> Result<Response, Pr
                 }
                 if let Err(e) = state
                     .sessions
-                    .insert_from_login(&state.config, &state.upstream, &json)
+                    .insert_from_login(&state.config, state.upstream(), &json)
                     .await
                 {
                     // Crypto will be retried lazily via whoami on first sync.

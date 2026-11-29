@@ -81,7 +81,23 @@ fn age_secs(time: Option<SystemTime>) -> Option<u64> {
 
 /// GET /_ematrix/debug/check — every health check, proxy-wide and per session.
 pub async fn check(state: &AppState) -> Value {
-    let mut proxy = check_homeserver(state).await;
+    let mut proxy = Vec::new();
+    let served = state.homeservers.list();
+    if served.is_empty() {
+        proxy.push(Check::warn(
+            "homeserver",
+            "no homeserver served yet",
+            "connect with ematrix, which tells the proxy its homeserver",
+        ));
+    }
+    for homeserver in served {
+        if let Some(upstream) = state
+            .homeservers
+            .get(&homeserver.parse().expect("a served URL"))
+        {
+            proxy.extend(check_homeserver(&upstream).await);
+        }
+    }
     let sessions = state.sessions.list().await;
     let refused = state.sessions.refused();
     if !sessions.is_empty() {
@@ -131,7 +147,7 @@ pub async fn check(state: &AppState) -> Value {
 
     json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "homeserver": state.config.homeserver.as_str(),
+        "homeservers": state.homeservers.list(),
         "listen": state.config.listen.to_string(),
         "uptime_secs": state.started.elapsed().unwrap_or_default().as_secs(),
         "proxy": proxy,
@@ -141,13 +157,12 @@ pub async fn check(state: &AppState) -> Value {
 }
 
 /// Is the homeserver there, and do our clocks agree?
-async fn check_homeserver(state: &AppState) -> Vec<Check> {
-    let homeserver = &state.config.homeserver;
+async fn check_homeserver(upstream: &crate::upstream::Upstream) -> Vec<Check> {
+    let homeserver = &upstream.base;
     let started = Instant::now();
-    let response = state
-        .upstream
+    let response = upstream
         .http
-        .get(state.upstream.url("/_matrix/client/versions"))
+        .get(upstream.url("/_matrix/client/versions"))
         .timeout(Duration::from_secs(10))
         .send()
         .await;

@@ -134,9 +134,9 @@ pub async fn handle_sync(
     repair_ready.as_mut().enable();
 
     let upstream_request = state
-        .upstream
+        .upstream()
         .http
-        .get(state.upstream.url(&path_and_query))
+        .get(state.upstream().url(&path_and_query))
         .bearer_auth(&ctx.token)
         .send();
     let upstream_resp = match &since {
@@ -163,7 +163,7 @@ pub async fn handle_sync(
         // re-initializes cleanly (the on-disk stores are preserved).
         if is_unknown_token(status, &bytes) {
             tracing::info!(user_id = %ctx.user_id, "access token invalidated; evicting session");
-            state.sessions.remove(&ctx.token).await;
+            state.sessions.remove(&ctx).await;
         }
         return raw_response(status.as_u16(), content_type, bytes.to_vec());
     }

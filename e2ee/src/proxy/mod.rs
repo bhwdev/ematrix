@@ -15,6 +15,7 @@ use percent_encoding::percent_decode_str;
 use crate::config::Config;
 use crate::crypto::device::{DeviceConflict, DeviceUnchecked};
 use crate::error::ProxyError;
+use crate::homeservers::{Homeservers, Named};
 use crate::logbuf::LogBuffer;
 use crate::session::{AccountContext, SessionManager, TokenRejected};
 use crate::upstream::Upstream;
@@ -29,7 +30,12 @@ pub type LogControl = Arc<dyn Fn(&str) -> anyhow::Result<()> + Send + Sync>;
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
-    pub upstream: Upstream,
+    /// The homeserver of the request at hand (see `crate::homeservers`):
+    /// None outside requests, and for requests that name none where the
+    /// config names no default either (admin requests).
+    pub upstream: Option<Upstream>,
+    /// The homeservers served.
+    pub homeservers: Arc<Homeservers>,
     pub sessions: SessionManager,
     pub started: std::time::SystemTime,
     /// Recent log lines, for `ctl debug logs`.
@@ -47,7 +53,8 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(config: Arc<Config>) -> anyhow::Result<Self> {
-        let upstream = Upstream::new(config.homeserver.clone())?;
+        let homeservers = Arc::new(Homeservers::load(&config)?);
+        let upstream = homeservers.default();
         let admin_token = match &config.admin_token {
             Some(token) => token.as_str().into(),
             None => crate::secret::generate_token()?.into(),
@@ -56,12 +63,23 @@ impl AppState {
             reached_at: crate::config::connect_addr(config.listen),
             config,
             upstream,
+            homeservers,
             sessions: SessionManager::default(),
             started: std::time::SystemTime::now(),
             logs: Arc::default(),
             log_control: None,
             admin_token,
         })
+    }
+}
+
+impl AppState {
+    /// The homeserver of the request at hand. Only for handlers of
+    /// requests to a homeserver, which `handle` routes there only with one.
+    pub fn upstream(&self) -> &Upstream {
+        self.upstream
+            .as_ref()
+            .expect("a request to a homeserver has a homeserver")
     }
 }
 
@@ -149,7 +167,7 @@ fn bearer_token(req: &Request) -> Option<String> {
 async fn session(state: &AppState, token: &str) -> Result<Arc<AccountContext>, ProxyError> {
     let error = match state
         .sessions
-        .get_or_init(&state.config, &state.upstream, token)
+        .get_or_init(&state.config, state.upstream(), token)
         .await
     {
         Ok(ctx) => return Ok(ctx),
@@ -207,16 +225,50 @@ async fn required_session(
 /// percent-encoded ones, `%2e%2e`) and reads a backslash as a slash: routed
 /// as something else, `/rooms/R/send/T/x/../TXN` would pass through and
 /// arrive as a send, in the clear.
-fn path_reaches_upstream(upstream: &Upstream, path: &str) -> bool {
+fn path_reaches_upstream(path: &str) -> bool {
     let segments = |path: &str| -> Vec<Vec<u8>> {
         path.split('/')
             .map(|segment| percent_decode_str(segment).collect())
             .collect()
     };
-    segments(path) == segments(upstream.url(path).path())
+    let mut url: reqwest::Url = "https://homeserver.invalid/".parse().expect("a valid URL");
+    url.set_path(path);
+    segments(path) == segments(url.path())
 }
 
-async fn handle(State(state): State<AppState>, req: Request) -> Result<Response, ProxyError> {
+/// Take the homeserver a request names off its path (see
+/// `crate::homeservers`), and make it the state's upstream.
+fn select_homeserver(state: &mut AppState, req: &mut Request) -> Result<(), ProxyError> {
+    let (url, rest) = match crate::homeservers::named(req.uri().path()) {
+        Named::None => return Ok(()),
+        Named::Invalid(why) => {
+            return Err(ProxyError::BadRequest(format!(
+                "ematrix-e2ee: the path names no valid homeserver: {why}"
+            )));
+        }
+        Named::Homeserver(url, rest) => (url, rest.to_owned()),
+    };
+    let Some(upstream) = state.homeservers.get(&url) else {
+        return Err(ProxyError::Forbidden(format!(
+            "ematrix-e2ee: {url} is not a homeserver this proxy serves (add it with POST \
+             /_ematrix/homeservers)"
+        )));
+    };
+    let path_and_query = match req.uri().query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest,
+    };
+    *req.uri_mut() = path_and_query
+        .parse()
+        .map_err(|e| ProxyError::BadRequest(format!("ematrix-e2ee: invalid path: {e}")))?;
+    state.upstream = Some(upstream);
+    Ok(())
+}
+
+async fn handle(
+    State(mut state): State<AppState>,
+    mut req: Request,
+) -> Result<Response, ProxyError> {
     if let Some(host) = foreign_host(&req) {
         tracing::warn!(host, path = %req.uri().path(), "refused a request addressed to another host");
         let body = serde_json::json!({
@@ -227,7 +279,8 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
         });
         return Ok((StatusCode::FORBIDDEN, axum::Json(body)).into_response());
     }
-    if !path_reaches_upstream(&state.upstream, req.uri().path()) {
+    select_homeserver(&mut state, &mut req)?;
+    if !path_reaches_upstream(req.uri().path()) {
         tracing::warn!(path = %req.uri().path(), "refused a path the homeserver would read as another");
         return Err(ProxyError::BadRequest(format!(
             "ematrix-e2ee: the path {:?} has dot segments or backslashes, which would reach the \
@@ -240,6 +293,15 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
     // Token must be extracted before any await: holding &Request across an
     // await point would make this future non-Send.
     let token = bearer_token(&req);
+
+    if state.upstream.is_none() && !matches!(route, Route::Admin(_)) {
+        return Err(ProxyError::BadRequest(format!(
+            "ematrix-e2ee: {} names no homeserver, and the config has no default one: \
+             prefix it with {}BASE64URL(HOMESERVER-URL)",
+            req.uri().path(),
+            crate::homeservers::PREFIX
+        )));
+    }
 
     match route {
         Route::Admin(sub) => crate::admin::handle(&state, &sub, req).await,
@@ -254,6 +316,11 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
             let ctx = required_session(&state, token).await?;
             crate::crypto::sync::handle_sync(&state, ctx, req).await
         }
+        Route::SlidingSync => Err(ProxyError::Unrecognized(format!(
+            "ematrix-e2ee does not support sliding sync yet ({}): passed through, its to-device \
+             events, room keys among them, would be lost to the proxy; use /v3/sync",
+            req.uri().path()
+        ))),
         route @ (Route::Messages { .. }
         | Route::Context { .. }
         | Route::RoomEvent { .. }
@@ -283,7 +350,14 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
             let ctx = if authenticated {
                 optional_session(&state, token).await?
             } else {
-                state.sessions.list().await.into_iter().next()
+                // A session on the same homeserver.
+                let base = &state.upstream().base;
+                state
+                    .sessions
+                    .list()
+                    .await
+                    .into_iter()
+                    .find(|ctx| &ctx.upstream.base == base)
             };
             match ctx {
                 Some(ctx) => {
@@ -374,7 +448,6 @@ mod tests {
 
     #[test]
     fn paths_reach_the_homeserver_as_routed() {
-        let upstream = Upstream::new("https://matrix.example.org".parse().unwrap()).unwrap();
         for path in [
             "/",
             "/_matrix/client/r0/sync",
@@ -385,7 +458,7 @@ mod tests {
             "/_matrix/client/r0/rooms/!a%3Ab/send/m.room.message/a.b",
             "/_ematrix/status",
         ] {
-            assert!(path_reaches_upstream(&upstream, path), "{path}");
+            assert!(path_reaches_upstream(path), "{path}");
         }
         for path in [
             "/_matrix/client/r0/rooms/!a%3Ab/send/m.room.message/x/../1",
@@ -396,7 +469,7 @@ mod tests {
             "/_matrix/client/r0/x/../sync",
             "/_matrix/client/r0/rooms/!a%3Ab/send\\m.room.message\\1",
         ] {
-            assert!(!path_reaches_upstream(&upstream, path), "{path}");
+            assert!(!path_reaches_upstream(path), "{path}");
         }
     }
 

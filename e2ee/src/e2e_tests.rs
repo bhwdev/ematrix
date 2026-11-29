@@ -642,7 +642,7 @@ async fn login_initializes_session_and_publishes_keys() {
     // ... the password went upstream verbatim ...
     assert_eq!(h.hs.requests_to("/login")[0].json(), body);
     // ... and the device is set up before ematrix's first sync.
-    assert!(h.state.sessions.get("login-token").await.is_some());
+    assert!(h.state.sessions.by_token("login-token").await.is_some());
     wait_until("device keys are uploaded", || {
         h.hs.has_device_keys(ALICE, "LOGINDEVICE")
     })
@@ -688,7 +688,7 @@ async fn store_survives_proxy_restart() {
     let identity_before = first
         .state
         .sessions
-        .get(&bob)
+        .by_token(&bob)
         .await
         .unwrap()
         .olm
@@ -713,7 +713,7 @@ async fn store_survives_proxy_restart() {
     let identity_after = second
         .state
         .sessions
-        .get(&bob)
+        .by_token(&bob)
         .await
         .unwrap()
         .olm
@@ -758,7 +758,7 @@ async fn ematrix_login(h: &Harness, user: &str, assigned: &str) -> (String, Stri
 
 /// Sign a device out from another client, and let the proxy find out.
 async fn sign_out_elsewhere(h: &Harness, user: &str, device: &str, token: &str) {
-    let session = std::sync::Arc::downgrade(&h.state.sessions.get(token).await.unwrap());
+    let session = std::sync::Arc::downgrade(&h.state.sessions.by_token(token).await.unwrap());
     h.hs.delete_device(user, device);
     let (status, _) = h.get(token, "/_matrix/client/r0/sync").await;
     assert_eq!(status, 401);
@@ -1342,7 +1342,7 @@ async fn encrypted_state_and_redactions_are_not_believed() {
 /// encrypted message. A homeserver that writes the marker on a plaintext
 /// event does not get it to ematrix.
 #[tokio::test]
-async fn markers_the_homeserver_forges_do_not_reach_ement() {
+async fn markers_the_homeserver_forges_do_not_reach_ematrix() {
     let (h, room, _alice, bob) = alice_and_bob(true).await;
     let original = h.send_text(&bob, &room, "what bob said").await;
     let forged = h.hs.inject_event(
@@ -1414,7 +1414,7 @@ async fn admin_status_and_session_selection() {
     h.connect(ALICE, "ALICEDEVICE").await;
     let (status, body) = h.request(Method::GET, "/_ematrix/status", None, None).await;
     assert_eq!(status, 200);
-    assert_eq!(body["homeserver"], h.hs.url.as_str());
+    assert_eq!(body["homeservers"][0], h.hs.url.as_str());
     let session = &body["sessions"][0];
     assert_eq!(session["user_id"], ALICE);
     assert_eq!(session["device_id"], "ALICEDEVICE");
@@ -2025,12 +2025,12 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
         .await;
     assert_eq!(status, 200, "bootstrap: {report}");
     let token_two = two.connect(BOB, "DEVICETWO").await;
-    let _ement = [
+    let _ematrix = [
         one.keep_syncing(&token_one).await,
         two.keep_syncing(&token_two).await,
     ];
-    let ctx_one = one.state.sessions.get(&token_one).await.unwrap();
-    let ctx_two = two.state.sessions.get(&token_two).await.unwrap();
+    let ctx_one = one.state.sessions.by_token(&token_one).await.unwrap();
+    let ctx_two = two.state.sessions.by_token(&token_two).await.unwrap();
     wait_for("DEVICEONE learns about DEVICETWO", async || {
         let device = ctx_one.olm.get_device(bob, "DEVICETWO".into(), None).await;
         device.unwrap().is_some()
@@ -2190,7 +2190,7 @@ async fn sas_verification_between_own_devices() {
     }
     let bob = <&UserId>::try_from(BOB).unwrap();
     let trusts = async |proxy: &Harness, token: &str, other: &str| {
-        let ctx = proxy.state.sessions.get(token).await.unwrap();
+        let ctx = proxy.state.sessions.by_token(token).await.unwrap();
         let device = ctx.olm.get_device(bob, other.into(), None).await.unwrap();
         device.is_some_and(|device| device.is_verified())
     };
@@ -2243,7 +2243,7 @@ async fn to_device_events_seen_on_several_syncs_are_processed_once() {
         let events = h.sync_timeline(&bob, &room).await;
         assert_decrypted_text(&events[0], "once");
     }
-    let stats = h.state.sessions.get(&bob).await.unwrap().sync.stats();
+    let stats = h.state.sessions.by_token(&bob).await.unwrap().sync.stats();
     assert_eq!(stats.to_device_events, 1);
     assert_eq!(stats.to_device_duplicates, 2);
     assert_eq!(stats.room_keys_received, 1);
@@ -2464,7 +2464,7 @@ async fn placeholders_in_history_and_other_rooms_are_repaired_too() {
     // Placeholders in the notifications buffer are not room timeline
     // entries; they are not tracked (and not double-counted).
     h.get(&bob, "/_matrix/client/r0/notifications").await;
-    let ctx = h.state.sessions.get(&bob).await.unwrap();
+    let ctx = h.state.sessions.by_token(&bob).await.unwrap();
     assert_eq!(ctx.repairs.pending().len(), 2);
 
     // The keys arrive with the next sync, which repairs both rooms at once.
@@ -2533,7 +2533,7 @@ async fn two_devices() -> (Harness, Harness, [SyncLoop; 2]) {
     ];
     let bob = <&UserId>::try_from(BOB).unwrap();
     wait_for("DEVICEONE learns about DEVICETWO", async || {
-        let ctx = one.state.sessions.get(&token_one).await.unwrap();
+        let ctx = one.state.sessions.by_token(&token_one).await.unwrap();
         let device = ctx.olm.get_device(bob, "DEVICETWO".into(), None).await;
         device.unwrap().is_some()
     })
@@ -2566,7 +2566,7 @@ async fn trusts(proxy: &Harness, other: &str) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn interactive_verification_runs_start_to_finish() {
-    let (one, two, _ement) = two_devices().await;
+    let (one, two, _ematrix) = two_devices().await;
     let mut ui_one = ScriptedUi::answering(Some(true));
     let mut ui_two = ScriptedUi::answering(Some(true));
 
@@ -2615,7 +2615,7 @@ async fn interactive_verification_runs_start_to_finish() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn interactive_verification_reports_a_mismatch() {
-    let (one, two, _ement) = two_devices().await;
+    let (one, two, _ematrix) = two_devices().await;
     // One user sees different emoji and says so.
     let mut ui_one = ScriptedUi::answering(Some(true));
     let mut ui_two = ScriptedUi::answering(Some(false));
@@ -2633,7 +2633,7 @@ async fn interactive_verification_reports_a_mismatch() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn interactive_verification_without_an_answer_cancels_quietly() {
-    let (one, two, _ement) = two_devices().await;
+    let (one, two, _ematrix) = two_devices().await;
     let mut ui_one = ScriptedUi::answering(Some(true));
     // Standard input is closed on this side (run from a script, say).
     let mut ui_two = ScriptedUi::answering(None);
@@ -2650,7 +2650,7 @@ async fn interactive_verification_without_an_answer_cancels_quietly() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn interactive_verification_times_out() {
-    let (one, two, _ement) = two_devices().await;
+    let (one, two, _ematrix) = two_devices().await;
     let short = |device: Option<&str>| verify::Options {
         timeout: std::time::Duration::from_millis(300),
         ..verify_options(device)
@@ -2728,7 +2728,7 @@ async fn debug_check_reports_health_and_remedies() {
     // A fresh device: everything works, but it has not joined the account's
     // cross-signing identity yet, and the report says how to.
     let alice = h.connect(ALICE, "ALICEDEVICE").await;
-    let ctx = h.state.sessions.get(&alice).await.unwrap();
+    let ctx = h.state.sessions.by_token(&alice).await.unwrap();
     wait_for("the device learns of itself", async || {
         let device = ctx.olm.get_device(&ctx.user_id, &ctx.device_id, None).await;
         device.unwrap().is_some()
@@ -2890,7 +2890,7 @@ async fn debug_event_explains_each_outcome() {
     h.hs.lock().drop_to_device = true;
     h.hs.lock().requests.clear();
     // Rotate Alice's session so the next message needs a key Bob will not get.
-    let ctx = h.state.sessions.get(&alice).await.unwrap();
+    let ctx = h.state.sessions.by_token(&alice).await.unwrap();
     let room_id = <&RoomId>::try_from(room.as_str()).unwrap();
     ctx.olm.discard_room_key(room_id).await.unwrap();
     let (unreadable, _) = bob_sees_placeholder(&h, &room, &alice, &bob).await;
@@ -2955,7 +2955,7 @@ async fn debug_room_devices_and_session() {
     let (h, room, alice, bob) = alice_and_bob(true).await;
     h.send_text(&alice, &room, "hello").await;
     h.hs.lock().drop_to_device = true;
-    let alice_ctx = h.state.sessions.get(&alice).await.unwrap();
+    let alice_ctx = h.state.sessions.by_token(&alice).await.unwrap();
     let room_id = <&RoomId>::try_from(room.as_str()).unwrap();
     alice_ctx.olm.discard_room_key(room_id).await.unwrap();
     let (unreadable, _) = bob_sees_placeholder(&h, &room, &alice, &bob).await;
@@ -3174,4 +3174,139 @@ async fn debug_cli_succeeds_when_healthy_and_fails_when_not() {
     h.hs.revoke(&alice);
     let error = ctl(&h, &["debug", "check"]).await.unwrap_err();
     assert_eq!(error.to_string(), "1 check(s) failed");
+}
+
+// --- Homeservers named by path (one proxy, many homeservers) ----------------
+
+#[tokio::test]
+async fn requests_name_their_homeserver() {
+    let h = Harness::start().await;
+    let other = FakeHomeserver::start().await;
+    let other_url = other.url.as_str().trim_end_matches('/').to_owned();
+    let path = format!(
+        "{}/_matrix/client/versions",
+        crate::homeservers::prefix_for(&other_url)
+    );
+
+    // A homeserver the proxy does not serve is refused...
+    let (status, body) = h.request_as(Method::GET, &path, None, None).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["errcode"], "M_FORBIDDEN");
+    assert!(other.requests_to("/versions").is_empty());
+
+    // ... until added through the admin API (which needs the token).
+    let add = json!({ "homeserver": other_url });
+    let (status, _) = h
+        .request_as(Method::POST, "/_ematrix/homeservers", None, Some(&add))
+        .await;
+    assert_eq!(status, 401);
+    let (status, body) = h
+        .request(Method::POST, "/_ematrix/homeservers", None, Some(&add))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["homeservers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(other.url.as_str()))
+    );
+
+    // Then the request goes there, and only there.
+    let (status, body) = h.request_as(Method::GET, &path, None, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(other.requests_to("/versions").len(), 1);
+    assert!(h.hs.requests_to("/versions").is_empty());
+
+    // Without a prefix, a request goes to the config's homeserver.
+    let (status, _) = h
+        .request_as(Method::GET, "/_matrix/client/versions", None, None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(h.hs.requests_to("/versions").len(), 1);
+
+    // A prefix that names no homeserver, or one in the clear, is refused.
+    let (status, _) = h
+        .request_as(
+            Method::GET,
+            "/_ematrix/hs/%25%25/_matrix/client/versions",
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 400);
+    let plain = format!(
+        "{}/_matrix/client/versions",
+        crate::homeservers::prefix_for("http://matrix.example.org")
+    );
+    let (status, _) = h.request_as(Method::GET, &plain, None, None).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn added_homeservers_are_served_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = FakeHomeserver::start().await;
+    let other_url = other.url.as_str().trim_end_matches('/').to_owned();
+    {
+        let h = Harness::builder().store_dir(dir.path()).start().await;
+        let (status, _) = h
+            .request(
+                Method::POST,
+                "/_ematrix/homeservers",
+                None,
+                Some(&json!({ "homeserver": other_url })),
+            )
+            .await;
+        assert_eq!(status, 200);
+    }
+    let h = Harness::builder().store_dir(dir.path()).start().await;
+    let path = format!(
+        "{}/_matrix/client/versions",
+        crate::homeservers::prefix_for(&other_url)
+    );
+    let (status, body) = h.request_as(Method::GET, &path, None, None).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn sessions_are_per_homeserver() {
+    // The same token on two homeservers is two sessions.
+    let h = Harness::start().await;
+    let alice = h.connect(ALICE, "ALICEDEVICE").await;
+    let other = FakeHomeserver::start().await;
+    let other_url = other.url.as_str().trim_end_matches('/').to_owned();
+    h.request(
+        Method::POST,
+        "/_ematrix/homeservers",
+        None,
+        Some(&json!({ "homeserver": other_url })),
+    )
+    .await;
+    let path = format!(
+        "{}/_matrix/client/v3/sync?timeout=0",
+        crate::homeservers::prefix_for(&other_url)
+    );
+    // The other homeserver does not know the token: its answer, not the
+    // first homeserver's session, decides.
+    let (status, _) = h.request_as(Method::GET, &path, Some(&alice), None).await;
+    assert_eq!(status, 401);
+    assert_eq!(h.state.sessions.list().await.len(), 1);
+}
+
+#[tokio::test]
+async fn sliding_sync_is_not_passed_through() {
+    let h = Harness::start().await;
+    let alice = h.connect(ALICE, "ALICEDEVICE").await;
+    for path in [
+        "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+        "/_matrix/client/v4/sync",
+    ] {
+        let (status, body) = h
+            .request_as(Method::POST, path, Some(&alice), Some(&json!({})))
+            .await;
+        assert_eq!(status, 404, "{path}: {body}");
+        assert_eq!(body["errcode"], "M_UNRECOGNIZED");
+        assert!(h.hs.requests_to("msc3575").is_empty());
+        assert!(h.hs.requests_to("/v4/sync").is_empty());
+    }
 }

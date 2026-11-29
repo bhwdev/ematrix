@@ -2,6 +2,7 @@ mod admin;
 mod config;
 mod crypto;
 mod error;
+mod homeservers;
 mod logbuf;
 mod proxy;
 mod secret;
@@ -169,7 +170,11 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         Ok(())
     });
 
-    tracing::info!(listen = %config.listen, homeserver = %config.homeserver, "starting ematrix-e2ee");
+    tracing::info!(
+        listen = %config.listen,
+        homeserver = %config.homeserver.as_ref().map_or("(none)".to_owned(), ToString::to_string),
+        "starting ematrix-e2ee"
+    );
     if let Some(mode) = store_guard.tightened_from {
         tracing::warn!(
             store_dir = %config.store_dir.display(),

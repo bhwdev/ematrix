@@ -745,6 +745,21 @@ more config."
       (should-not (timerp ematrix-e2ee--restart-timer))
       (should (eq (ematrix-e2ee--probe url) 'nothing)))))
 
+(ert-deftest ematrix-e2ee-test-proxy-serves-the-homeservers-it-is-told ()
+  (ematrix-e2ee-test--with-proxy config port nil
+    (ignore config port)
+    (ematrix-e2ee--ensure)
+    (let ((answer (ematrix-e2ee--allow-homeserver "https://matrix.example.org")))
+      (should (member "https://matrix.example.org/"
+                      (append (alist-get 'homeservers answer) nil))))
+    ;; Telling it again is harmless.
+    (ematrix-e2ee--allow-homeserver "https://matrix.example.org")
+    ;; One in the clear is refused, with the proxy's reason.
+    (should (string-match-p "https"
+                            (cadr (should-error
+                                   (ematrix-e2ee--allow-homeserver "http://matrix.example.org")
+                                   :type 'user-error))))))
+
 (ert-deftest ematrix-e2ee-test-proxy-of-another-store-is-not-ours ()
   (ematrix-e2ee-test--with-proxy config port nil
     (ignore config port)

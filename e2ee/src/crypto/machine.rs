@@ -345,7 +345,8 @@ mod tests {
     fn store_dir_is_per_user_and_device() {
         let config = Config {
             listen: "127.0.0.1:0".parse().unwrap(),
-            homeserver: "https://example.org".parse().unwrap(),
+            homeserver: Some("https://example.org".parse().unwrap()),
+            homeservers: Vec::new(),
             store_dir: "/stores".into(),
             log_level: "info".to_owned(),
             store_passphrase: None,

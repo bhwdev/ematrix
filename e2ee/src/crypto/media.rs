@@ -174,9 +174,9 @@ pub async fn handle_upload(
 
     // Upload ciphertext: opaque content type, no filename (metadata hygiene).
     let upstream_resp = state
-        .upstream
+        .upstream()
         .http
-        .post(state.upstream.url("/_matrix/media/v3/upload"))
+        .post(state.upstream().url("/_matrix/media/v3/upload"))
         .bearer_auth(&ctx.token)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .body(encrypted)
@@ -225,9 +225,9 @@ pub async fn handle_download(
         machine::enc(&media_id)
     );
     let upstream_resp = state
-        .upstream
+        .upstream()
         .http
-        .get(state.upstream.url(&path))
+        .get(state.upstream().url(&path))
         .bearer_auth(&ctx.token)
         .send()
         .await?;
@@ -449,9 +449,9 @@ pub async fn reupload_plaintext_if_needed(
         machine::enc(media_id)
     );
     let resp = state
-        .upstream
+        .upstream()
         .http
-        .get(state.upstream.url(&path))
+        .get(state.upstream().url(&path))
         .bearer_auth(&ctx.token)
         .send()
         .await?;
@@ -459,14 +459,14 @@ pub async fn reupload_plaintext_if_needed(
     let encrypted = resp.bytes().await?;
     let plaintext = decrypt_attachment(&encrypted, entry.info)?;
 
-    let mut upload_url = state.upstream.url("/_matrix/media/v3/upload");
+    let mut upload_url = state.upstream().url("/_matrix/media/v3/upload");
     if let Some(filename) = &entry.filename {
         upload_url
             .query_pairs_mut()
             .append_pair("filename", filename);
     }
     let resp = state
-        .upstream
+        .upstream()
         .http
         .post(upload_url)
         .bearer_auth(&ctx.token)

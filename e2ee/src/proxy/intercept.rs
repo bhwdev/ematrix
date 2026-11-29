@@ -37,9 +37,9 @@ pub async fn forward_get_json(
     path_and_query: &str,
 ) -> Result<Result<(Option<header::HeaderValue>, serde_json::Value), Response>, ProxyError> {
     let upstream_resp = state
-        .upstream
+        .upstream()
         .http
-        .get(state.upstream.url(path_and_query))
+        .get(state.upstream().url(path_and_query))
         .bearer_auth(&ctx.token)
         .send()
         .await?;

@@ -85,6 +85,23 @@ pub async fn handle(state: &AppState, sub: &str, req: Request) -> Result<Respons
     let parts: Vec<&str> = sub.split('/').filter(|s| !s.is_empty()).collect();
     match (method.as_str(), parts.as_slice()) {
         ("GET", ["status"]) => status(state).await,
+        ("GET", ["homeservers"]) => Ok(Json(
+            serde_json::json!({ "homeservers": state.homeservers.list() }),
+        )
+        .into_response()),
+        ("POST", ["homeservers"]) => {
+            let body = read_json_body(req).await?;
+            let Some(homeserver) = body["homeserver"].as_str() else {
+                return Ok(json_error(StatusCode::BAD_REQUEST, "missing homeserver"));
+            };
+            match state.homeservers.add(homeserver) {
+                Ok(_) => Ok(
+                    Json(serde_json::json!({ "homeservers": state.homeservers.list() }))
+                        .into_response(),
+                ),
+                Err(e) => Ok(json_error(StatusCode::BAD_REQUEST, format!("{e:#}"))),
+            }
+        }
         ("POST", ["bootstrap"]) => {
             let body = read_json_body(req).await?;
             bootstrap(state, body).await
@@ -400,7 +417,7 @@ async fn status(state: &AppState) -> Result<Response, ProxyError> {
     }
     let body = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "homeserver": state.config.homeserver.to_string(),
+        "homeservers": state.homeservers.list(),
         "sessions": sessions,
     });
     Ok(Json(body).into_response())

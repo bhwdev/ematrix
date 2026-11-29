@@ -1069,7 +1069,8 @@ impl HarnessBuilder {
         };
         let config = Config {
             listen: "127.0.0.1:0".parse().unwrap(),
-            homeserver: hs.url.clone(),
+            homeserver: Some(hs.url.clone()),
+            homeservers: Vec::new(),
             store_dir,
             log_level: "off".to_owned(),
             store_passphrase: None,

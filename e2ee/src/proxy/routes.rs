@@ -8,6 +8,10 @@ use percent_encoding::percent_decode_str;
 pub enum Route {
     Login,
     Sync,
+    /// Sliding sync: MSC4186 (simplified) in its unstable and stable forms,
+    /// and the original MSC3575. Its to-device extension carries room keys,
+    /// which would be lost to the proxy if passed through.
+    SlidingSync,
     Send {
         room_id: String,
         event_type: String,
@@ -91,6 +95,14 @@ fn classify_exactly(method: &Method, path: &str) -> Route {
     match segments.as_slice() {
         ["_matrix", "client", _v, "login"] if method == Method::POST => Route::Login,
         ["_matrix", "client", _v, "sync"] if method == Method::GET => Route::Sync,
+        [
+            "_matrix",
+            "client",
+            "unstable",
+            "org.matrix.simplified_msc3575" | "org.matrix.msc3575",
+            "sync",
+        ]
+        | ["_matrix", "client", "v4" | "v5", "sync"] => Route::SlidingSync,
         [
             "_matrix",
             "client",

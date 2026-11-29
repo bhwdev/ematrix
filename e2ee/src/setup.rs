@@ -267,7 +267,7 @@ mod tests {
         };
         let config = crate::config::Config::load(&args).unwrap();
         assert_eq!(config.listen, listen);
-        assert_eq!(config.homeserver, homeserver);
+        assert_eq!(config.homeserver, Some(homeserver));
         assert_eq!(config.store_passphrase, None);
         assert_eq!(config.admin_token, None);
 
