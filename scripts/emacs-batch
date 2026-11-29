@@ -3,16 +3,18 @@
 # profile on `load-path', offline.  The profile defaults to Guix Home's
 # site-lisp; set EMATRIX_SITE_LISP to use another directory of package
 # directories.  Installed ement/ematrix packages are skipped so the
-# repository's files are the ones loaded.
+# repository's files are the ones loaded.  EMATRIX_LOAD_FIRST names a
+# directory searched before all others (e.g. one of compiled files).
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 site=${EMATRIX_SITE_LISP:-$HOME/.guix-home/profile/share/emacs/site-lisp}
-set --  "$@"
+first=""
+[ -z "$EMATRIX_LOAD_FIRST" ] || first="-L $EMATRIX_LOAD_FIRST"
 args=""
 for d in "$site"/*/; do
   case "$d" in */ement-*|*/ement/|*/ematrix-*|*/ematrix/) continue ;; esac
   args="$args -L $d"
 done
-# Later -L options end up earlier in `load-path': the repository wins.
+# -L options keep their order at the front of `load-path'.
 # shellcheck disable=SC2086
-exec emacs -Q --batch $args -L "$root/tests" -L "$root" "$@"
+exec emacs -Q --batch $first -L "$root" -L "$root/tests" $args "$@"

@@ -1,16 +1,28 @@
 #!/bin/sh
-# Byte-compile every package file, each in a fresh Emacs, writing the
-# .elc files to a scratch directory.  Exit non-zero if any file has a
+# Byte-compile the package files, each in a fresh Emacs, writing .elc
+# files to a scratch directory that is searched before the repository,
+# so files compiled earlier are loaded compiled by later ones.  Files
+# are compiled in dependency order.  Exit non-zero if any file has a
 # warning or error.  Files may be given as arguments (default: all).
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root"
-[ $# -gt 0 ] || set -- $(ls *.el | grep -v -e '-autoloads\.el$' -e '-pkg\.el$')
+if [ $# -eq 0 ]; then
+  # Libraries first, in dependency order; then everything else.
+  order="ement-macros.el ement-structs.el ement-api.el ement-lib.el ement-room.el ement-notify.el ement-notifications.el ement-room-list.el"
+  rest=$(ls *.el | grep -v -e '-autoloads\.el$' -e '-pkg\.el$')
+  for f in $rest; do
+    case " $order " in *" $f "*) ;; *) order="$order $f" ;; esac
+  done
+  set -- $order
+fi
 status=0
 for f in "$@"; do
-  if ! scripts/emacs-batch \
+  [ -f "$f" ] || continue
+  [ -z "$EMATRIX_COMPILE_VERBOSE" ] || echo "== $f" >&2
+  if ! EMATRIX_LOAD_FIRST="$out" scripts/emacs-batch \
        --eval "(setq byte-compile-dest-file-function
                      (lambda (f) (expand-file-name
                                   (concat (file-name-nondirectory f) \"c\")
