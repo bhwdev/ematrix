@@ -1,0 +1,27 @@
+# ement-e2ee configuration — copy to ~/.config/ement-e2ee/config.toml
+
+# Where the proxy listens; point (ement-connect :uri-prefix ...) here.
+listen = "127.0.0.1:8009"
+
+# Your real homeserver (the client-server API base URL). https, unless the
+# homeserver runs on this machine.
+homeserver = "https://matrix.example.org"
+
+# Where crypto stores and media key caches live (a leading ~ is expanded).
+# store_dir = "~/.local/share/ement-e2ee"   # default
+
+# tracing filter: error | warn | info | debug | trace, or e.g. "ement_e2ee=debug"
+# (`ement-e2ee ctl debug log-level ...` changes it on a running proxy)
+# log_level = "info"
+
+# Optional: encrypt the sqlite crypto store. Either the passphrase itself or,
+# better, a shell command that prints it (a password manager, secret-tool, ...).
+# store_passphrase_command = "pass show ement-e2ee/store"
+# store_passphrase = "..."
+
+# Optional: the token the /_ement admin API requires
+# (`Authorization: Bearer <token>`). Without it, the proxy draws a new one
+# each time it starts and writes it to .admin-token in store_dir; either way
+# `ement-e2ee ctl` finds it (and `listen`) through this file. Printable ASCII,
+# with spaces inside only.
+# admin_token = "..."
