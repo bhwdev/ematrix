@@ -576,7 +576,7 @@ Content-Length: %d\r\nConnection: close\r\n\r\n%s"
 
 (defun ematrix-e2ee-test--message (id sender &optional marker)
   "Return an m.room.message event ID from SENDER.
-MARKER is the proxy's `unsigned["io.github.bhwdev.ematrix.e2ee"]', as ematrix parses it."
+MARKER is the proxy's marker in `unsigned' (`ematrix--e2ee-marker'), as parsed."
   (make-ematrix-event :id id :sender (make-ematrix-user :id sender)
                     :type "m.room.message" :origin-server-ts 1
                     :content '((msgtype . "m.text") (body . "original"))
