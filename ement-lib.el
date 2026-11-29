@@ -1576,9 +1576,10 @@ is not at the latest known message event."
     ;; Matrix does notifications/unreads/highlights, maybe that's not needed, and it would
     ;; be more consistent to ignore it.
     (or (and buffer (buffer-modified-p buffer))
+        ;; Servers may omit either count (e.g. Tuwunel omits zero counts).
         (and unread-notifications
-             (or (not (zerop notification_count))
-                 (not (zerop highlight_count))))
+             (or (not (zerop (or notification_count 0)))
+                 (not (zerop (or highlight_count 0)))))
         ;; NOTE: This is *WAY* too complicated, but it seems roughly equivalent to doesRoomHaveUnreadMessages() from
         ;; <https://github.com/matrix-org/matrix-react-sdk/blob/7fa01ffb068f014506041bce5f02df4f17305f02/src/Unread.ts#L52>.
         (when (and (not ement-room-unread-only-counts-notifications)

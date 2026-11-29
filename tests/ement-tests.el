@@ -108,6 +108,19 @@
                                                (formatted_body . "<i>Hello</i>")))
                    user nil)))))
 
+(ert-deftest ement--room-unread-p-accepts-omitted-counters ()
+  (let ((session (make-ement-session :user (make-ement-user :id "@me:example.org")))
+        (ement-room-unread-only-counts-notifications t))
+    (dolist (case '((nil . nil)
+                    (((notification_count . 6)) . t)
+                    (((highlight_count . 2)) . t)
+                    (((notification_count . 0)) . nil)
+                    (((notification_count . 0) (highlight_count . 0)) . nil)))
+      (should (eq (cdr case)
+                  (and (ement--room-unread-p
+                        (make-ement-room :unread-notifications (car case)) session)
+                       t))))))
+
 (provide 'ement-tests)
 
 ;;; ement-tests.el ends here
