@@ -226,6 +226,8 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "r m") #'ematrix-list-members)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
+    (define-key map (kbd "=") #'ematrix-room-edit-history)
+    (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
     (define-key map (kbd "r f") #'ematrix-room-set-message-format)
@@ -2476,6 +2478,50 @@ Interactively, the event at point."
       :then (lambda (_)
               (message "Message %s" (if pinned-p "unpinned" "pinned"))))))
 
+(defun ematrix-room-edit-history (event room session)
+  "Show the versions of EVENT in ROOM on SESSION, the original and its edits.
+Interactively, of the message at point."
+  (interactive (ematrix-room-with-highlighted-event-at (point)
+                 (list (ematrix--original-event-for (ewoc-data (ewoc-locate ematrix-ewoc))
+                                                    ematrix-session)
+                       ematrix-room ematrix-session)))
+  (ematrix-api session (format "rooms/%s/relations/%s/m.replace"
+                               (url-hexify-string (ematrix-room-id room))
+                               (url-hexify-string (ematrix-event-id event)))
+    :version "v1" :params '(("limit" "100") ("dir" "f"))
+    :then (lambda (data)
+            (let ((buffer (get-buffer-create "*Ematrix edit history*"))
+                  (versions (cons event (mapcar #'ematrix--make-event
+                                                (append (alist-get 'chunk data) nil)))))
+              (with-current-buffer buffer
+                (let ((inhibit-read-only t))
+                  (erase-buffer)
+                  (insert (format "Versions of a message by %s in %s:\n\n"
+                                  (ematrix--user-displayname-in room (ematrix-event-sender event))
+                                  (ematrix-room-display-name room)))
+                  (dolist (version versions)
+                    (let ((content (ematrix-event-content version)))
+                      (insert (propertize (format-time-string
+                                           "%F %T" (/ (ematrix-event-origin-server-ts version) 1000))
+                                          'face 'ematrix-room-timestamp)
+                              "\n"
+                              (or (map-nested-elt content '(m.new_content body))
+                                  (alist-get 'body content)
+                                  "[no body]")
+                              "\n\n"))))
+                (special-mode))
+              (pop-to-buffer buffer)))))
+
+(defun ematrix-room-copy-url (position)
+  "Copy the URL at POSITION (point, interactively) to the kill ring."
+  (interactive "d")
+  (if-let* ((url (or (get-text-property position 'help-echo)
+                     (thing-at-point 'url)))
+            ((string-match-p (rx bos (or "http" "mxc" "matrix") ":") url)))
+      (progn (kill-new url)
+             (message "Copied: %s" url))
+    (user-error "No URL at point")))
+
 (defun ematrix-room-delete-message (event room session &optional reason)
   "Delete EVENT in ROOM on SESSION, optionally with REASON."
   (interactive (ematrix-room-with-highlighted-event-at (point)
@@ -3751,6 +3797,9 @@ function to `ematrix-room-event-fns', which see."
 (ematrix-room-defevent "m.room.avatar"
   (ematrix-room--insert-event event))
 
+(ematrix-room-defevent "m.sticker"
+  (ematrix-room--insert-event event))
+
 (ematrix-room-defevent "org.matrix.msc3015.m.room.name.override"
   (ignore event)
   (setf (ematrix-room-display-name ematrix-room) (ematrix--room-display-name ematrix-room))
@@ -4506,7 +4555,7 @@ seconds."
 Formats according to `ematrix-room-message-format-spec', which see."
   (concat (pcase (ematrix-event-type event)
             ;; TODO: Define these with a macro, like the defevent and format-spec ones.
-            ("m.room.message" (ematrix-room--format-message event room session))
+            ((or "m.room.message" "m.sticker") (ematrix-room--format-message event room session))
             ("m.room.member"
              (widget-create 'ematrix-room-membership
                             :button-face 'ematrix-room-membership
@@ -4784,6 +4833,10 @@ If FORMATTED-P, return the formatted body content, when available."
                            ;; TODO: Face for m.notices.
                            ((or "m.text" "m.emote" "m.notice") nil)
                            ("m.image" (ematrix-room--format-m.image event session))
+                           ;; Stickers are events of their own type, with an image's content.
+                           ((guard (equal "m.sticker" (ematrix-event-type event)))
+                            (ematrix-room--format-m.image event session))
+                           ("m.location" (ematrix-room--format-m.location event))
                            ("m.file" (ematrix-room--format-m.file event))
                            ("m.video" (ematrix-room--format-m.video event))
                            ("m.audio" (ematrix-room--format-m.audio event))
@@ -6353,6 +6406,22 @@ Then invalidate EVENT's node to show the image."
                            (format "Event %S not found in room %S (a very rare, as-yet unexplained bug, which can be safely ignored; you may disconnect and reconnect if you wish, but it isn't strictly necessary)"
                                    (ematrix-event-id event)
                                    (ematrix-room-display-name room))))))))
+
+(defun ematrix-room--format-m.location (event)
+  "Return \"m.location\" EVENT formatted as a string: a link to a map."
+  (pcase-let* (((cl-struct ematrix-event (content (map ('geo_uri geo-uri)))) event))
+    (if (and geo-uri (string-match (rx bos "geo:" (group (+ (not (any ",;"))))
+                                       "," (group (+ (not (any ",;")))))
+                                   geo-uri))
+        (let* ((latitude (match-string 1 geo-uri))
+               (longitude (match-string 2 geo-uri))
+               (url (format "https://www.openstreetmap.org/?mlat=%s&mlon=%s#map=16/%s/%s"
+                            latitude longitude latitude longitude)))
+          (propertize (format "[location: %s, %s]" latitude longitude)
+                      'action (lambda (_) (browse-url url))
+                      'button t 'category t 'face 'button 'follow-link t
+                      'help-echo url 'keymap button-map 'mouse-face 'highlight))
+      (format "[location: %s]" geo-uri))))
 
 (defun ematrix-room--format-m.file (event)
   "Return \"m.file\" EVENT formatted as a string."

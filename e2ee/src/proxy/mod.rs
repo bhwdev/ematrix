@@ -334,6 +334,7 @@ async fn handle(
         route @ (Route::Messages { .. }
         | Route::Context { .. }
         | Route::RoomEvent { .. }
+        | Route::Relations { .. }
         | Route::Notifications) => match optional_session(&state, token).await? {
             Some(ctx) => intercept::handle_history_get(&state, ctx, req, route).await,
             None => passthrough(&state, req).await,

@@ -152,9 +152,10 @@ pub async fn handle_history_get(
     };
 
     let room_id: Option<OwnedRoomId> = match &route {
-        Route::Messages { room_id } | Route::Context { room_id } | Route::RoomEvent { room_id } => {
-            room_id.parse().ok()
-        }
+        Route::Messages { room_id }
+        | Route::Context { room_id }
+        | Route::RoomEvent { room_id }
+        | Route::Relations { room_id } => room_id.parse().ok(),
         _ => None,
     };
 
@@ -162,7 +163,8 @@ pub async fn handle_history_get(
         decrypt::process_notifications_body(&ctx, &mut body).await;
     } else if let Some(room_id) = room_id {
         match route {
-            Route::Messages { .. } => {
+            // Relations and threads come in chunks, like messages.
+            Route::Messages { .. } | Route::Relations { .. } => {
                 decrypt::process_messages_body(&ctx, &room_id, &mut body).await
             }
             Route::Context { .. } => decrypt::process_context_body(&ctx, &room_id, &mut body).await,

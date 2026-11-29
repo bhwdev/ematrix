@@ -194,6 +194,27 @@
     ;; @foo was mentioned already: the edit notifies nobody.
     (should (equal '((user_ids)) (alist-get 'm.mentions sent)))))
 
+;;;; Other kinds of messages
+
+(ert-deftest ematrix-format-location ()
+  (let ((formatted (ematrix-format-tests--body
+                    '((msgtype . "m.location") (body . "Here")
+                      (geo_uri . "geo:51.5008,-0.1247;u=35")))))
+    (should (equal "Here [location: 51.5008, -0.1247]" formatted))))
+
+(ert-deftest ematrix-format-sticker ()
+  (let* ((ematrix-room-images nil)
+         (ematrix-room (make-ematrix-room :id "!r:example.org"))
+         (sticker (make-ematrix-event
+                   :id "$s" :type "m.sticker" :sender (make-ematrix-user :id "@bob:example.org")
+                   :origin-server-ts 1
+                   :content '((body . "A cat") (url . "mxc://example.org/cat")
+                              (info (mimetype . "image/png"))))))
+    (should (string-match-p "A cat .*image"
+                            (substring-no-properties
+                             (ematrix-room--format-message-body
+                              sticker (ematrix-format-tests--session)))))))
+
 (provide 'ematrix-format-tests)
 
 ;;; ematrix-format-tests.el ends here

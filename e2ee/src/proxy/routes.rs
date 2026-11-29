@@ -38,6 +38,11 @@ pub enum Route {
     RoomEvent {
         room_id: String,
     },
+    /// GET of a room's relations (edits, thread replies...) or threads:
+    /// chunks of events, decrypted like /messages.
+    Relations {
+        room_id: String,
+    },
     /// GET /notifications: events from any room, each tagged with its room_id.
     Notifications,
     MediaUpload,
@@ -178,6 +183,12 @@ fn classify_exactly(method: &Method, path: &str) -> Route {
         ["_matrix", "client", _v, "rooms", room, "event", _event] if method == Method::GET => {
             Route::RoomEvent { room_id: dec(room) }
         }
+        ["_matrix", "client", _v, "rooms", room, "relations", _, ..]
+        | ["_matrix", "client", _v, "rooms", room, "threads"]
+            if method == Method::GET =>
+        {
+            Route::Relations { room_id: dec(room) }
+        }
         ["_matrix", "client", _v, "notifications"] if method == Method::GET => Route::Notifications,
         ["_matrix", "media", _v, "upload"] if method == Method::POST => Route::MediaUpload,
         [
@@ -280,6 +291,20 @@ mod tests {
             classify(&Method::GET, "/_matrix/client/versions"),
             Route::Versions
         );
+        // Relations and threads are decrypted like messages.
+        for path in [
+            "/_matrix/client/v1/rooms/!r%3Ax/relations/%24e/m.replace",
+            "/_matrix/client/v1/rooms/!r%3Ax/relations/%24e/m.thread/m.room.message",
+            "/_matrix/client/v1/rooms/!r%3Ax/threads",
+        ] {
+            assert_eq!(
+                classify(&Method::GET, path),
+                Route::Relations {
+                    room_id: "!r:x".into()
+                },
+                "{path}"
+            );
+        }
         // Sliding sync: the unstable MSC4186 endpoint is handled, others are
         // refused rather than passed through.
         assert_eq!(
