@@ -71,6 +71,15 @@
 (defvar ement-syncs nil
   "Alist of outstanding sync processes for each session.")
 
+(defvar ement--saved-sessions nil
+  "Alist of sessions that can be reconnected, keyed by MXID.
+Holds sessions read from `ement-sessions-file' and sessions that
+were disconnected (emptied with `ement--emptied'), none of which
+are in `ement-sessions', which only holds connected sessions.")
+
+(defvar ement--saved-sessions-loaded-p nil
+  "Non-nil when `ement-sessions-file' has been read into `ement--saved-sessions'.")
+
 (defvar ement-users (make-hash-table :test #'equal)
   ;; NOTE: When changing the ement-user struct, it's necessary to
   ;; reset this table to clear old-type structs.
@@ -219,17 +228,14 @@ the port, e.g.
   (interactive (if current-prefix-arg
                    ;; Force new session.
                    (list :user-id (read-string "User ID: " nil 'ement-connect-user-id-history))
-                 ;; Use known session.
-                 (unless ement-sessions
-                   ;; Read sessions from disk.
-                   (condition-case err
-                       (setf ement-sessions (ement--read-sessions))
-                     (error (display-warning 'ement (format "Unable to read session data from disk (%s).  Prompting to log in again."
-                                                            (error-message-string err))))))
-                 (cl-case (length ement-sessions)
-                   (0 (list :user-id (read-string "User ID: " nil 'ement-connect-user-id-history)))
-                   (1 (list :session (cdar ement-sessions)))
-                   (otherwise (list :session (ement-complete-session))))))
+                 ;; Use a saved session that is not connected.
+                 (let ((sessions (ement--reconnectable-sessions)))
+                   (cl-case (length sessions)
+                     (0 (list :user-id (read-string "User ID: " nil 'ement-connect-user-id-history)))
+                     (1 (list :session (cdar sessions)))
+                     (otherwise (list :session (ement-complete-session
+                                                :prompt "Connect as user ID: "
+                                                :sessions sessions)))))))
   (let (sso-server-process)
     (cl-labels ((new-session ()
                   (unless (string-match (rx bos "@" (group (1+ (not (any ":")))) ; Username
@@ -333,6 +339,10 @@ Ement: SSO login accepted; session token received.  Connecting to Matrix server.
       (if session
           ;; Start syncing given session.
           (let ((user-id (ement-user-id (ement-session-user session))))
+            (unless (hash-table-p (ement-session-events session))
+              ;; Emptied (disconnected) sessions have no events table.
+              (setf (ement-session-events session) (make-hash-table :test #'equal)))
+            (setf (alist-get user-id ement--saved-sessions nil 'remove #'equal) nil)
             ;; HACK: If session is already in ement-sessions, this replaces it.  I think that's okay...
             (setf (alist-get user-id ement-sessions nil nil #'equal) session)
             (ement--sync session :timeout ement-initial-sync-timeout))
@@ -354,9 +364,6 @@ in them won't work."
   (interactive (list (if current-prefix-arg
                          (mapcar #'cdr ement-sessions)
                        (list (ement-complete-session)))))
-  (when ement-save-sessions
-    ;; Write sessions before we remove them from the variable.
-    (ement--write-sessions ement-sessions))
   (dolist (session sessions)
     (let ((user-id (ement-user-id (ement-session-user session))))
       (when-let ((process (map-elt ement-syncs session)))
@@ -367,7 +374,13 @@ in them won't work."
       ;; NOTE: I'd like to use `map-elt' here, but not until
       ;; <https://debbugs.gnu.org/cgi/bugreport.cgi?bug=47368> is fixed, I guess.
       (setf (alist-get session ement-syncs nil nil #'equal) nil
-            (alist-get user-id ement-sessions nil 'remove #'equal) nil)))
+            (alist-get user-id ement-sessions nil 'remove #'equal) nil
+            ;; Keep only what is needed to reconnect, so the rest can be
+            ;; garbage-collected, and so it is still saved below.
+            (alist-get user-id ement--saved-sessions nil nil #'equal)
+            (ement--emptied session))))
+  (when ement-save-sessions
+    (ement--write-sessions (ement--sessions-to-save)))
   (unless ement-sessions
     ;; HACK: If no sessions remain, clear the users table.  It might be best
     ;; to store a per-session users table, but this is probably good enough.
@@ -893,15 +906,56 @@ Returns nil if unable to read `ement-sessions-file'."
     ;; Ensure permissions are safe.
     (chmod ement-sessions-file #o600)))
 
+(defun ement--emptied (session)
+  "Return a copy of SESSION with only the slots needed to reconnect.
+The copy has the user, server, token, and transaction-id slots, so
+it can be saved and reconnected while the rest of SESSION's data
+is garbage-collected."
+  (pcase-let* (((cl-struct ement-session user server token transaction-id) session)
+               ((cl-struct ement-user (id user-id) username) user)
+               ((cl-struct ement-server (name server-name) uri-prefix) server))
+    (make-ement-session :user (make-ement-user :id user-id :username username)
+                        :server (make-ement-server :name server-name :uri-prefix uri-prefix)
+                        :token token
+                        :transaction-id transaction-id)))
+
+(defun ement--load-saved-sessions ()
+  "Read `ement-sessions-file' into `ement--saved-sessions' once.
+Sessions that are already connected or saved are not replaced."
+  (unless ement--saved-sessions-loaded-p
+    (setf ement--saved-sessions-loaded-p t)
+    (condition-case err
+        (pcase-dolist (`(,id . ,session) (ement--read-sessions))
+          (unless (or (alist-get id ement-sessions nil nil #'equal)
+                      (alist-get id ement--saved-sessions nil nil #'equal))
+            (push (cons id session) ement--saved-sessions)))
+      (error (display-warning 'ement (format "Unable to read session data from disk (%s)"
+                                             (error-message-string err)))))))
+
+(defun ement--reconnectable-sessions ()
+  "Return alist of saved sessions that are not connected."
+  (when ement-save-sessions
+    (ement--load-saved-sessions))
+  (cl-remove-if (lambda (id) (alist-get id ement-sessions nil nil #'equal))
+                ement--saved-sessions :key #'car))
+
+(defun ement--sessions-to-save ()
+  "Return alist of sessions to write to `ement-sessions-file'.
+Includes connected sessions and saved, disconnected ones, so that
+disconnecting one session does not forget another (see
+<https://github.com/alphapapa/ement.el/issues/243>)."
+  (ement--load-saved-sessions)
+  (append ement-sessions (ement--reconnectable-sessions)))
+
 (defun ement--kill-emacs-hook ()
   "Function to be added to `kill-emacs-hook'.
 Writes Ement session to disk when enabled."
   (ignore-errors
     ;; To avoid interfering with Emacs' exit, We must be careful that
     ;; this function handles errors, so just ignore any.
-    (when (and ement-save-sessions
-               ement-sessions)
-      (ement--write-sessions ement-sessions))))
+    (when ement-save-sessions
+      (when-let* ((sessions (ement--sessions-to-save)))
+        (ement--write-sessions sessions)))))
 
 ;;;;; Event handlers
 

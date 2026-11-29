@@ -772,14 +772,16 @@ THEN and ELSE are passed to `ement-api', which see."
     :content-type content-type :data data :data-type 'binary
     :then then :else else))
 
-(cl-defun ement-complete-session (&key (prompt "Session: "))
-  "Return an Ement session selected with completion."
-  (pcase (length ement-sessions)
+(cl-defun ement-complete-session (&key (prompt "Session: ") (sessions ement-sessions))
+  "Return an Ement session selected with completion.
+SESSIONS is an alist of sessions keyed by user ID, by default
+`ement-sessions'."
+  (pcase (length sessions)
     (0 (user-error "No active sessions.  Call `ement-connect' to log in"))
-    (1 (cdar ement-sessions))
-    (_ (let* ((ids (mapcar #'car ement-sessions))
+    (1 (cdar sessions))
+    (_ (let* ((ids (mapcar #'car sessions))
               (selected-id (completing-read prompt ids nil t)))
-         (alist-get selected-id ement-sessions nil nil #'equal)))))
+         (alist-get selected-id sessions nil nil #'equal)))))
 
 (declare-function ewoc-locate "ewoc")
 (defun ement-complete-user-id ()
