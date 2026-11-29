@@ -4329,6 +4329,8 @@ The returned positions are relative to BEG."
 
 (declare-function sgml-beginning-of-tag "sgml-mode")
 (declare-function sgml-lexical-context "sgml-mode")
+(defvar sgml-mode-syntax-table)
+(defvar sgml-xml-mode)
 
 (defun ement-room--normalize-spoiler-attributes ()
   "Give bare Matrix spoiler attributes an explicit empty value."
@@ -4338,8 +4340,12 @@ The returned positions are relative to BEG."
   ;; them.
   (require 'sgml-mode)
   (let ((case-fold-search t)
-        (attribute "data-mx-spoiler"))
-    (save-excursion
+        (attribute "data-mx-spoiler")
+        ;; `sgml-lexical-context' needs these, which are only set by `sgml-mode'.
+        (comment-start-skip "<!--[ \t]*")
+        (sgml-xml-mode nil))
+    (with-syntax-table sgml-mode-syntax-table
+     (save-excursion
       (goto-char (point-min))
       (while (search-forward attribute nil t)
         (let ((beg (- (point) (length attribute)))
@@ -4362,7 +4368,7 @@ The returned positions are relative to BEG."
                       (skip-chars-forward " \t\r\n\f")
                       (eq (char-after) ?=))
               (goto-char end)
-              (insert "=\"\""))))))))
+              (insert "=\"\"")))))))))
 
 (defun ement-room--shr-render-spoiler (dom reason)
   "Render spoiler span DOM with optional REASON using SHR."
@@ -5863,10 +5869,11 @@ the Org buffer's contents."
 
 (defun ement-room--org-spoiler-fallback (body)
   "Return BODY with Org spoiler links replaced by non-spoiling labels."
-  (require 'ol)
-  (require 'org-element)
+  (require 'org)
   (with-temp-buffer
     (insert body)
+    ;; `org-element-parse-buffer' needs an Org buffer.
+    (delay-mode-hooks (org-mode))
     (let (spoilers)
       (org-element-map (org-element-parse-buffer) 'link
         (lambda (link)
