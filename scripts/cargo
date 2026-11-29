@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run cargo.  Without a cargo on PATH (the Guix System default), run it in
+# a Guix shell with the Rust toolchain and CA certificates for crates.io.
+set -e
+if command -v cargo >/dev/null 2>&1; then exec cargo "$@"; fi
+exec guix shell rust rust:cargo rust:tools gcc-toolchain pkg-config nss-certs -- \
+  sh -c 'certs="$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt"
+         export SSL_CERT_FILE="$certs" CARGO_HTTP_CAINFO="$certs"
+         exec cargo "$@"' cargo "$@"

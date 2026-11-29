@@ -46,6 +46,25 @@ else ifneq (,$(findstring v,$(verbose)))
 	VERBOSE = "-v"
 endif
 
+# * Local targets
+
+# These run offline against an installed package profile (Guix Home's
+# site-lisp by default, see scripts/emacs-batch), unlike the makem.sh
+# targets below, which build a sandbox from package archives.
+
+.PHONY: check compile local-test rust-test
+
+check: compile local-test rust-test
+
+compile:
+	@scripts/compile
+
+local-test:
+	@scripts/test
+
+rust-test:
+	@if [ -d e2ee ]; then scripts/cargo-check; fi
+
 # * Rules
 
 # TODO: Handle cases in which "test" or "tests" are called and a

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run the ERT suites in tests/*-tests.el offline (see scripts/emacs-batch).
+# Optional argument: an ERT selector regexp.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+loads=""
+for f in tests/*-tests.el; do loads="$loads -l $f"; done
+sel=${1:+"\"$1\""}
+# shellcheck disable=SC2086
+exec scripts/emacs-batch -l ert $loads --eval "(ert-run-tests-batch-and-exit ${sel:-t})"
