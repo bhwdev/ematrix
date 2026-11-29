@@ -225,6 +225,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "r d") #'ematrix-describe-room)
     (define-key map (kbd "r m") #'ematrix-list-members)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
+    (define-key map (kbd "^") #'ematrix-room-toggle-pin)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
     (define-key map (kbd "r f") #'ematrix-room-set-message-format)
@@ -1648,6 +1649,14 @@ when switching themes or adjusting `ematrix-prism' options."
   ;;     (ewoc-refresh ematrix-ewoc)))
   )
 
+(defun ematrix-room--url-via (url)
+  "Return the server names in the \"via\" parameters of matrix.to URL."
+  (when-let* ((query (cadr (split-string url "?"))))
+    (cl-loop for pair in (split-string query "&" t)
+             for (key value) = (split-string pair "=")
+             when (and (equal key "via") value)
+             collect (url-unhex-string value))))
+
 (defun ematrix-room-browse-url (url &rest args)
   "Browse URL, using Ematrix for matrix.to URLs when possible.
 Otherwise, fall back to `browse-url'.  When called outside of an
@@ -1689,6 +1698,7 @@ You are not currently joined to that room.  You can either join the room
 in ematrix.el, or visit the link URL in your web browser."))
           ("join"
            (ematrix-join-room (or room-alias room-id) ematrix-session
+                            :via (ematrix-room--url-via url)
                             :then (when event-id
                                     (lambda (room session)
                                       (ematrix-view-room room session)
@@ -1946,11 +1956,13 @@ DATA follows the following format:
                                   "m.image"
                                 "m.file"))))))
 
-(cl-defun ematrix-room-join (id-or-alias session &key then)
+(cl-defun ematrix-room-join (id-or-alias session &key then via)
   "Join room by ID-OR-ALIAS on SESSION.
 THEN may be a function to call after joining the room (and when
 `ematrix-room-join-view-buffer' is non-nil, after viewing the room
-buffer).  It receives two arguments, the room and the session."
+buffer).  It receives two arguments, the room and the session.
+VIA may be a list of names of servers to join through, which a
+room ID needs unless the user's server is in the room already."
   (interactive (list (read-string "Join room (ID or alias): ")
                      (or ematrix-session
                          (ematrix-complete-session))))
@@ -1969,6 +1981,10 @@ buffer).  It receives two arguments, the room and the session."
     (user-error "Invalid room ID or alias (use, e.g. \"#ROOM-ALIAS:SERVER\")"))
   (let ((endpoint (format "join/%s" (url-hexify-string id-or-alias))))
     (ematrix-api session endpoint :method 'post :data ""
+      ;; "via" (MSC4156), and "server_name" for older servers.
+      :params (cl-loop for server in via
+                       collect (list "via" server)
+                       collect (list "server_name" server))
       :then (lambda (data)
               ;; NOTE: This generates a symbol and sets its function value to a lambda
               ;; which removes the symbol from the hook, removing itself from the hook.
@@ -2434,6 +2450,31 @@ itself an edit of another event, the original event is edited."
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially #'ematrix-room-send-event-callback :room room :session session
                              :content content :data))))
+
+(defun ematrix-room--pinned-event-ids (room)
+  "Return the IDs of ROOM's pinned events, from its latest m.room.pinned_events state."
+  (when-let* ((event (cl-find "m.room.pinned_events" (append (ematrix-room-timeline room)
+                                                             (ematrix-room-state room))
+                              :key #'ematrix-event-type :test #'equal)))
+    (append (alist-get 'pinned (ematrix-event-content event)) nil)))
+
+(defun ematrix-room-toggle-pin (event room session)
+  "Pin EVENT in ROOM on SESSION, or unpin it if it is pinned.
+Interactively, the event at point."
+  (interactive (ematrix-room-with-highlighted-event-at (point)
+                 (list (ematrix--original-event-for (ewoc-data (ewoc-locate ematrix-ewoc))
+                                                    ematrix-session)
+                       ematrix-room ematrix-session)))
+  (let* ((event-id (ematrix-event-id event))
+         (pinned (ematrix-room--pinned-event-ids room))
+         (pinned-p (member event-id pinned))
+         (new (if pinned-p (remove event-id pinned) (append pinned (list event-id)))))
+    (ematrix-api session (format "rooms/%s/state/m.room.pinned_events/"
+                                 (url-hexify-string (ematrix-room-id room)))
+      :method 'put :version "v3"
+      :data (json-encode (ematrix-alist "pinned" (vconcat new)))
+      :then (lambda (_)
+              (message "Message %s" (if pinned-p "unpinned" "pinned"))))))
 
 (defun ematrix-room-delete-message (event room session &optional reason)
   "Delete EVENT in ROOM on SESSION, optionally with REASON."
@@ -3740,10 +3781,15 @@ function to `ematrix-room-event-fns', which see."
   (pcase-let* (((cl-struct ematrix-event content) event)
                ((map body ('replacement_room new-room-id)) content)
                (session ematrix-session)
+               ;; The server of whoever replaced the room is in the new one.
+               (via (when-let* ((sender (ematrix-event-sender event))
+                                (id (ematrix-user-id sender))
+                                ((string-match (rx ":" (group (+ anything)) eos) id)))
+                      (list (match-string 1 id))))
                (button (ematrix--button-buttonize
                         (propertize new-room-id 'help-echo "Join replacement room")
                         (lambda (_)
-                          (ematrix-room-join new-room-id session))))
+                          (ematrix-room-join new-room-id session :via via))))
                (banner (format "This room has been replaced.  Explanation:%S  Replacement room: <%s>" body button)))
     (add-face-text-property 0 (length banner) 'font-lock-warning-face t banner)
     ;; NOTE: We assume that no more typing events will be received,

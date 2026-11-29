@@ -309,6 +309,54 @@
     (should (equal ["!a:example.org"] (map-nested-elt limited '(filter rooms))))
     (should (equal "28" (map-elt limited 'next_batch)))))
 
+;;;; Room management
+
+(defun ematrix-tests--api-calls (fn)
+  "Call FN with `ematrix-api' stubbed; return its calls as (ENDPOINT . ARGS)."
+  (let (calls)
+    (cl-letf (((symbol-function 'ematrix-api)
+               (lambda (_session endpoint &rest args) (push (cons endpoint args) calls))))
+      (funcall fn))
+    (nreverse calls)))
+
+(ert-deftest ematrix-join-through-servers ()
+  (should (equal '("a.org" "b.org")
+                 (ematrix-room--url-via "https://matrix.to/#/!r:x.org?via=a.org&via=b.org")))
+  (should-not (ematrix-room--url-via "https://matrix.to/#/#room:x.org"))
+  (pcase-let ((`((,endpoint . ,args))
+               (ematrix-tests--api-calls
+                (lambda () (ematrix-room-join "!r:x.org" (make-ematrix-session) :via '("a.org"))))))
+    (should (equal "join/%21r%3Ax.org" endpoint))
+    (should (equal '(("via" "a.org") ("server_name" "a.org")) (plist-get args :params)))))
+
+(ert-deftest ematrix-create-room-encrypted ()
+  (pcase-let* ((`((,_ . ,args))
+                (ematrix-tests--api-calls
+                 (lambda () (ematrix-create-room (make-ematrix-session) :name "n" :encrypted t))))
+               (data (json-parse-string (plist-get args :data) :object-type 'alist)))
+    (should (equal "m.room.encryption" (alist-get 'type (aref (alist-get 'initial_state data) 0)))))
+  (pcase-let* ((`((,_ . ,args))
+                (ematrix-tests--api-calls
+                 (lambda () (ematrix-create-room (make-ematrix-session) :name "n"))))
+               (data (json-parse-string (plist-get args :data) :object-type 'alist)))
+    (should-not (alist-get 'initial_state data))))
+
+(ert-deftest ematrix-room-pin-toggles ()
+  (let* ((pins (make-ematrix-event :id "$pins" :type "m.room.pinned_events" :state-key ""
+                                   :content '((pinned . ["$a"]))))
+         (room (make-ematrix-room :id "!r:x.org" :state (list pins))))
+    (should (equal '("$a") (ematrix-room--pinned-event-ids room)))
+    (cl-flet ((pinned-after (id)
+                (pcase-let ((`((,_ . ,args))
+                             (ematrix-tests--api-calls
+                              (lambda () (ematrix-room-toggle-pin (make-ematrix-event :id id)
+                                                                  room (make-ematrix-session))))))
+                  (append (alist-get 'pinned (json-parse-string (plist-get args :data)
+                                                                :object-type 'alist))
+                          nil))))
+      (should (equal '("$a" "$b") (pinned-after "$b")))
+      (should (equal '() (pinned-after "$a"))))))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here

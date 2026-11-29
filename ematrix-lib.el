@@ -162,7 +162,7 @@ contrast colour with RGB as background and as foreground."
           prompt (ematrix-server-name (ematrix-session-server session))))
 
 (cl-defun ematrix-create-room
-    (session &key name alias topic invite direct-p creation-content
+    (session &key name alias topic invite direct-p creation-content encrypted
              (then (lambda (data)
                      (message "Created new room: %s" (alist-get 'room_id data))))
              (visibility 'private))
@@ -170,8 +170,10 @@ contrast colour with RGB as background and as foreground."
 Then call function THEN with response data.  Optional string
 arguments are NAME, ALIAS, and TOPIC.  INVITE may be a list of
 user IDs to invite.  If DIRECT-P, set the \"is_direct\" flag in
-the request.  CREATION-CONTENT may be an alist of extra keys to
-include with the request (see Matrix spec)."
+the request.  If ENCRYPTED, the room is end-to-end encrypted from
+the start.  CREATION-CONTENT may be an alist of extra keys to
+include with the request (see Matrix spec).  Interactively, a
+private room is encrypted if the user agrees."
   ;; TODO: Document other arguments.
   ;; SPEC: 10.1.1.
   (declare (indent defun))
@@ -180,7 +182,8 @@ include with the request (see Matrix spec)."
                        :name (read-string "New room name: ")
                        :alias (read-string (ematrix--alias-prompt "New room alias" session))
                        :topic (read-string "New room topic: ")
-                       :visibility (completing-read "New room visibility: " '(private public)))))
+                       :visibility (completing-read "New room visibility: " '(private public))
+                       :encrypted 'ask)))
   (cl-labels ((given-p (var) (and var (not (string-empty-p var)))))
     (pcase-let* ((endpoint "createRoom")
 		 (data (ematrix-aprog1
@@ -196,7 +199,17 @@ include with the request (see Matrix spec)."
 			 (when direct-p
 			   (push (cons "is_direct" t) it))
                          (when creation-content
-                           (push (cons "creation_content" creation-content) it)))))
+                           (push (cons "creation_content" creation-content) it))
+                         (when (if (eq encrypted 'ask)
+                                   (and (equal (format "%s" visibility) "private")
+                                        (y-or-n-p "Encrypt the room end to end? "))
+                                 encrypted)
+                           (push (cons "initial_state"
+                                       (vector (ematrix-alist "type" "m.room.encryption"
+                                                              "state_key" ""
+                                                              "content" (ematrix-alist
+                                                                         "algorithm" "m.megolm.v1.aes-sha2"))))
+                                 it)))))
       (ematrix-api session endpoint :method 'post :data (json-encode data)
         :then then))))
 
@@ -400,7 +413,7 @@ new one automatically if necessary."
                  (ematrix-room-display-name existing-direct-room) (ematrix-room-id existing-direct-room)))
     ;; No existing room for user: make new one.
     (message "Creating new room for user %s..." user-id)
-    (ematrix-create-room session :direct-p t :invite (list user-id)
+    (ematrix-create-room session :direct-p t :invite (list user-id) :encrypted t
       :then (lambda (data)
               (let* ((room-id (alist-get 'room_id data))
 	             (room (or (cl-find room-id (ematrix-session-rooms session)
