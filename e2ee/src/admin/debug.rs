@@ -1,4 +1,4 @@
-//! `ement-e2ee ctl debug`: ask the running proxy what is wrong. Every
+//! `ematrix-e2ee ctl debug`: ask the running proxy what is wrong. Every
 //! subcommand prints a readable summary, or the proxy's raw JSON answer with
 //! `--json`.
 
@@ -50,7 +50,7 @@ pub enum DebugCommand {
         limit: usize,
     },
     /// Change what the proxy logs to stdout, without restarting it (which
-    /// would lose in-flight verifications): `debug`, `ement_e2ee=trace`, ...
+    /// would lose in-flight verifications): `debug`, `ematrix_e2ee=trace`, ...
     LogLevel { filter: String },
     /// All of the above in one JSON document, to attach to a bug report.
     /// Contains Matrix IDs and public keys; no tokens or private keys.
@@ -182,7 +182,7 @@ pub fn render_check(report: &Value) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "ement-e2ee {} — up {}, listening on {}\n",
+        "ematrix-e2ee {} — up {}, listening on {}\n",
         report["version"].as_str().unwrap_or("?"),
         human_duration(report["uptime_secs"].as_u64().unwrap_or(0)),
         report["listen"].as_str().unwrap_or("?"),
@@ -475,7 +475,7 @@ mod tests {
                     { "id": "token", "status": "ok", "detail": "access token is valid" },
                     { "id": "cross_signing", "status": "warn",
                       "detail": "this device has no cross-signing keys",
-                      "hint": "run `ement-e2ee ctl bootstrap`" },
+                      "hint": "run `ematrix-e2ee ctl bootstrap`" },
                     { "id": "device_keys", "status": "fail",
                       "detail": "this device's keys are not on the homeserver",
                       "hint": "see the logs" },
@@ -484,11 +484,13 @@ mod tests {
             "summary": { "ok": 2, "warn": 1, "fail": 1 },
         });
         let text = render_check(&report);
-        assert!(text.starts_with("ement-e2ee 0.1.0 — up 1 h 2 min, listening on 127.0.0.1:8009\n"));
+        assert!(
+            text.starts_with("ematrix-e2ee 0.1.0 — up 1 h 2 min, listening on 127.0.0.1:8009\n")
+        );
         assert!(text.contains("\nProxy\n  ✓ homeserver       answers in 40 ms\n"));
         assert!(text.contains("\n@ben:example.org (ABCDEF)\n  ✓ token "));
         assert!(text.contains("  ! cross signing    this device has no cross-signing keys\n"));
-        assert!(text.contains(" → run `ement-e2ee ctl bootstrap`\n"));
+        assert!(text.contains(" → run `ematrix-e2ee ctl bootstrap`\n"));
         assert!(
             text.contains("  ✗ device keys      this device's keys are not on the homeserver\n")
         );
@@ -505,8 +507,8 @@ mod tests {
             "user_id": "@ben:example.org",
             "tracked": true,
             "devices": [
-                { "device_id": "EMENT", "ed25519": "abc", "this_device": true,
-                  "verified": true, "cross_signed": true, "display_name": "ement" },
+                { "device_id": "EMATRIX", "ed25519": "abc", "this_device": true,
+                  "verified": true, "cross_signed": true, "display_name": "ematrix" },
                 { "device_id": "PHONE1234", "ed25519": "def", "this_device": false,
                   "verified": true, "cross_signed": false },
                 { "device_id": "OLD", "ed25519": null, "verified": false, "cross_signed": false },
@@ -518,7 +520,7 @@ mod tests {
         assert_eq!(lines[0], "Devices of @ben:example.org");
         assert_eq!(
             lines[1],
-            "  * EMENT      verified (cross-signed)  abc  ement"
+            "  * EMATRIX    verified (cross-signed)  abc  ematrix"
         );
         assert!(lines[2].starts_with("    PHONE1234  verified (locally)       def"));
         assert!(lines[3].starts_with("    OLD        unverified               (no key)"));
@@ -545,7 +547,7 @@ mod tests {
             "outcome": "undecryptable",
             "reason": "MissingMegolmSession",
             "explanation": "this device was never given the room key, but the key is in your server-side backup",
-            "hint": "run `ement-e2ee ctl bootstrap`",
+            "hint": "run `ematrix-e2ee ctl bootstrap`",
         });
         let text = render_event(&report);
         assert!(text.starts_with("$event in !room:example.org\n"));
@@ -555,7 +557,7 @@ mod tests {
         assert!(text.contains("  backup     has the key\n"));
         assert!(text.contains("  outcome    undecryptable: MissingMegolmSession\n"));
         assert!(text.contains("\nThis device was never given the room key, but"));
-        assert!(text.ends_with("→ run `ement-e2ee ctl bootstrap`\n"));
+        assert!(text.ends_with("→ run `ematrix-e2ee ctl bootstrap`\n"));
 
         let decrypted = json!({
             "room_id": "!r:hs", "event_id": "$e", "sender": "@a:hs", "type": "m.room.encrypted",
@@ -577,20 +579,20 @@ mod tests {
     #[test]
     fn logs_show_age_level_and_source() {
         let answer = json!({ "lines": [
-            { "secs_ago": 125, "level": "WARN", "target": "ement_e2ee::crypto::machine",
+            { "secs_ago": 125, "level": "WARN", "target": "ematrix_e2ee::crypto::machine",
               "message": "outgoing crypto request failed" },
-            { "secs_ago": 3, "level": "INFO", "target": "ement_e2ee::session",
+            { "secs_ago": 3, "level": "INFO", "target": "ematrix_e2ee::session",
               "message": "session initialized" },
         ] });
         let text = render_logs(&answer);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[0],
-            "     2 min ago  WARN  ement_e2ee::crypto::machine: outgoing crypto request failed"
+            "     2 min ago  WARN  ematrix_e2ee::crypto::machine: outgoing crypto request failed"
         );
         assert_eq!(
             lines[1],
-            "       3 s ago  INFO  ement_e2ee::session: session initialized"
+            "       3 s ago  INFO  ematrix_e2ee::session: session initialized"
         );
         assert!(render_logs(&json!({ "lines": [] })).starts_with("No log lines"));
     }

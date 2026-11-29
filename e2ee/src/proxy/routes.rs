@@ -2,7 +2,7 @@ use axum::http::Method;
 use percent_encoding::percent_decode_str;
 
 /// Classification of an incoming request path. Matching is agnostic to the
-/// Matrix version segment (r0 | v1 | v3 | v5 | unstable) because ement mixes
+/// Matrix version segment (r0 | v1 | v3 | v5 | unstable) because ematrix mixes
 /// r0, v3, and v1 endpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -34,7 +34,7 @@ pub enum Route {
     },
     Admin(String),
     /// Not a send or an upload the proxy handles (another method, version
-    /// prefix or shape than ement uses), but one a homeserver may take for
+    /// prefix or shape than ematrix uses), but one a homeserver may take for
     /// one: passed through, it would carry plaintext there.
     Refused,
     Passthrough,
@@ -81,10 +81,10 @@ fn may_read_as_send_or_upload(path: &str) -> bool {
 fn classify_exactly(method: &Method, path: &str) -> Route {
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
 
-    if let Some(rest) = path.strip_prefix("/_ement/") {
+    if let Some(rest) = path.strip_prefix("/_ematrix/") {
         return Route::Admin(rest.to_owned());
     }
-    if path == "/_ement" {
+    if path == "/_ematrix" {
         return Route::Admin(String::new());
     }
 
@@ -224,7 +224,7 @@ mod tests {
             ),
             Route::RoomEvent { room_id: room }
         );
-        // ement asks for r0; the endpoint exists as v3 too.
+        // ematrix asks for r0; the endpoint exists as v3 too.
         for version in ["r0", "v3"] {
             assert_eq!(
                 classify(
@@ -362,15 +362,15 @@ mod tests {
         }
 
         assert_eq!(
-            classify(&Method::GET, "/_ement/status"),
+            classify(&Method::GET, "/_ematrix/status"),
             Route::Admin("status".into())
         );
         assert_eq!(
-            classify(&Method::POST, "/_ement/verify/abc/confirm"),
+            classify(&Method::POST, "/_ematrix/verify/abc/confirm"),
             Route::Admin("verify/abc/confirm".into())
         );
         assert_eq!(
-            classify(&Method::GET, "/_ement"),
+            classify(&Method::GET, "/_ematrix"),
             Route::Admin(String::new())
         );
         // Only the exact prefix is the admin API.

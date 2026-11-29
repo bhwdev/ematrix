@@ -10,7 +10,7 @@ pub mod ssss;
 pub mod sync;
 pub mod verify;
 
-/// The most PBKDF2 rounds ement-e2ee derives a key with, wherever the
+/// The most PBKDF2 rounds ematrix-e2ee derives a key with, wherever the
 /// count comes from someone else: a key export's header, the passphrase
 /// description of a secret storage key in account data. Either asks for up
 /// to 2^32 rounds, hours of CPU. Element writes 500,000.

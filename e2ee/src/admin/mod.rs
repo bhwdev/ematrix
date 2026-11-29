@@ -50,7 +50,7 @@ fn version(state: &AppState, query: &std::collections::HashMap<String, String>) 
     Json(answer).into_response()
 }
 
-/// Handle a request under /_ement/.
+/// Handle a request under /_ematrix/.
 pub async fn handle(state: &AppState, sub: &str, req: Request) -> Result<Response, ProxyError> {
     // Programs talk to the admin API; browsers have no business there, and
     // the token aside, a web page could make them send requests (CSRF).
@@ -177,7 +177,7 @@ fn decode(segment: &str) -> String {
         .into_owned()
 }
 
-/// The /_ement/debug/* routes behind `ctl debug`.
+/// The /_ematrix/debug/* routes behind `ctl debug`.
 async fn debug(
     state: &AppState,
     method: &str,
@@ -348,9 +348,11 @@ pub async fn resolve_session(
             0 => Err(Box::new(json_error(
                 StatusCode::CONFLICT,
                 match state.sessions.refused().first() {
-                    // ement did connect; say why that was not enough.
+                    // ematrix did connect; say why that was not enough.
                     Some(conflict) => format!("no active sessions: {conflict}"),
-                    None => "no active sessions — connect ement through the proxy first".to_owned(),
+                    None => {
+                        "no active sessions — connect ematrix through the proxy first".to_owned()
+                    }
                 },
             ))),
             1 => Ok(sessions.into_iter().next().unwrap()),
@@ -474,7 +476,7 @@ async fn keys_import(state: &AppState, body: serde_json::Value) -> Result<Respon
             StatusCode::BAD_REQUEST,
             format!(
                 "the export asks for {rounds} key derivation rounds, more than the \
-                 {MAX_KEY_EXPORT_ROUNDS} ement-e2ee computes; export the keys again"
+                 {MAX_KEY_EXPORT_ROUNDS} ematrix-e2ee computes; export the keys again"
             ),
         ));
     }

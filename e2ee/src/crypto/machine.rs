@@ -316,7 +316,7 @@ pub async fn send_to_device(ctx: &AccountContext, request: &ToDeviceRequest) -> 
 }
 
 /// Decryption policy used everywhere: decrypt regardless of sender trust
-/// (ement has no UI to distinguish, and refusing would show UTDs instead).
+/// (ematrix has no UI to distinguish, and refusing would show UTDs instead).
 pub fn decryption_settings() -> matrix_sdk_crypto::DecryptionSettings {
     matrix_sdk_crypto::DecryptionSettings {
         sender_device_trust_requirement: matrix_sdk_crypto::TrustRequirement::Untrusted,

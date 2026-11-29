@@ -113,7 +113,7 @@ impl SyncState {
 
 /// Intercept GET /sync: forward verbatim, feed the crypto-relevant sections
 /// into the OlmMachine *before* handing the response (and thus next_batch)
-/// back to ement, then return the rewritten body.
+/// back to ematrix, then return the rewritten body.
 pub async fn handle_sync(
     state: &AppState,
     ctx: Arc<AccountContext>,

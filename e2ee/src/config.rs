@@ -49,7 +49,7 @@ pub struct Config {
 }
 
 pub fn default_config_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("ement-e2ee/config.toml"))
+    dirs::config_dir().map(|d| d.join("ematrix-e2ee/config.toml"))
 }
 
 /// Expand a leading `~` the way a shell would; TOML values never pass
@@ -148,7 +148,7 @@ fn passphrase_from_command(command: &str) -> anyhow::Result<String> {
 fn resolve_store_dir(arg: Option<&Path>, file: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     arg.map(Path::to_owned)
         .or(file.map(expand_tilde))
-        .or_else(|| dirs::data_dir().map(|d| d.join("ement-e2ee")))
+        .or_else(|| dirs::data_dir().map(|d| d.join("ematrix-e2ee")))
         .context("could not determine store directory")
 }
 
@@ -254,7 +254,7 @@ impl AdminEndpoint {
     }
 }
 
-/// What `ement-e2ee info` reports: where a proxy started with a config file
+/// What `ematrix-e2ee info` reports: where a proxy started with a config file
 /// would listen and keep its stores. Emacs reads it (it has no TOML reader),
 /// often, so it never runs `store_passphrase_command`.
 #[derive(Debug, serde::Serialize)]
@@ -263,7 +263,7 @@ pub struct Info {
     pub config_file: Option<PathBuf>,
     pub config_exists: bool,
     pub listen: SocketAddr,
-    /// The proxy's base URL: what ement's `:uri-prefix` should be.
+    /// The proxy's base URL: what ematrix's `:uri-prefix` should be.
     pub url: String,
     pub homeserver: Option<String>,
     pub store_dir: PathBuf,
@@ -315,7 +315,7 @@ mod tests {
 
     /// Write a config file and return args pointing at it. Always passing an
     /// explicit --config keeps these tests away from the developer's own
-    /// ~/.config/ement-e2ee/config.toml.
+    /// ~/.config/ematrix-e2ee/config.toml.
     fn args_for(dir: &tempfile::TempDir, text: &str) -> ServeArgs {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
@@ -339,7 +339,7 @@ mod tests {
         // Loopback only unless the user says otherwise.
         assert_eq!(config.listen, "127.0.0.1:8009".parse().unwrap());
         assert_eq!(config.log_level, "info");
-        assert!(config.store_dir.ends_with("ement-e2ee"));
+        assert!(config.store_dir.ends_with("ematrix-e2ee"));
         assert_eq!(config.store_passphrase, None);
         assert_eq!(config.admin_token, None);
     }
@@ -352,8 +352,8 @@ mod tests {
             r#"
             listen = "127.0.0.1:9999"
             homeserver = "https://matrix.example.org/"
-            store_dir = "/var/lib/ement"
-            log_level = "ement_e2ee=debug"
+            store_dir = "/var/lib/ematrix"
+            log_level = "ematrix_e2ee=debug"
             store_passphrase = "hunter2"
             admin_token = "s3cret"
             "#,
@@ -361,8 +361,8 @@ mod tests {
         let config = Config::load(&args).unwrap();
         assert_eq!(config.listen, "127.0.0.1:9999".parse().unwrap());
         assert_eq!(config.homeserver.as_str(), "https://matrix.example.org/");
-        assert_eq!(config.store_dir, PathBuf::from("/var/lib/ement"));
-        assert_eq!(config.log_level, "ement_e2ee=debug");
+        assert_eq!(config.store_dir, PathBuf::from("/var/lib/ematrix"));
+        assert_eq!(config.log_level, "ematrix_e2ee=debug");
         assert_eq!(config.store_passphrase.as_deref(), Some("hunter2"));
         assert_eq!(config.admin_token.as_deref(), Some("s3cret"));
     }
@@ -461,8 +461,8 @@ mod tests {
     fn tilde_in_store_dir_means_home() {
         let home = dirs::home_dir().unwrap();
         assert_eq!(
-            expand_tilde("~/.local/share/ement-e2ee".into()),
-            home.join(".local/share/ement-e2ee")
+            expand_tilde("~/.local/share/ematrix-e2ee".into()),
+            home.join(".local/share/ematrix-e2ee")
         );
         assert_eq!(expand_tilde("~".into()), home);
         // Only a leading `~` component is special.
@@ -623,7 +623,7 @@ mod tests {
         assert_eq!(info.listen, DEFAULT_LISTEN);
         assert_eq!(info.url, "http://127.0.0.1:8009");
         assert_eq!(info.homeserver, None);
-        assert!(info.store_dir.ends_with("ement-e2ee"));
+        assert!(info.store_dir.ends_with("ematrix-e2ee"));
 
         // A broken one is still an error.
         std::fs::write(&path, "listen = ").unwrap();
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn explicit_config_path_must_exist() {
         let args = ServeArgs {
-            config: Some(PathBuf::from("/nonexistent/ement-e2ee.toml")),
+            config: Some(PathBuf::from("/nonexistent/ematrix-e2ee.toml")),
             ..Default::default()
         };
         let error = format!("{:#}", Config::load(&args).unwrap_err());

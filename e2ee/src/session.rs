@@ -85,7 +85,7 @@ impl SessionManager {
     }
 
     /// Look up the context for a token, initializing it via /account/whoami
-    /// if this token has not been seen before (restored ement sessions never
+    /// if this token has not been seen before (restored ematrix sessions never
     /// re-login through the proxy).
     pub async fn get_or_init(
         &self,

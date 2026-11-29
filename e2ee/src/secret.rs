@@ -1,6 +1,6 @@
 //! The admin token, and files only their owner may read.
 //!
-//! Every `/_ement` route but the version route needs the admin token: the
+//! Every `/_ematrix` route but the version route needs the admin token: the
 //! configured `admin_token`, or else one drawn at random for each run. The
 //! proxy writes it, either way, to `.admin-token` in its store directory
 //! (which only its owner may enter), where `ctl` and Emacs read it. The
@@ -72,7 +72,7 @@ pub fn valid_nonce(nonce: &str) -> bool {
 pub fn version_proof(token: &str, reached_at: SocketAddr, nonce: &str) -> String {
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(token.as_bytes())
         .expect("HMAC takes keys of any length");
-    mac.update(format!("ement-e2ee version {reached_at} {nonce}").as_bytes());
+    mac.update(format!("ematrix-e2ee version {reached_at} {nonce}").as_bytes());
     hex(&mac.finalize().into_bytes())
 }
 
@@ -152,10 +152,10 @@ mod tests {
     fn proof_is_hmac_sha256_over_address_and_nonce() {
         let at: SocketAddr = "127.0.0.1:8009".parse().unwrap();
         let proof = version_proof("s3cret", at, "00112233445566778899aabbccddeeff");
-        // The value ement-e2ee.el computes too (see its tests).
+        // The value ematrix-e2ee.el computes too (see its tests).
         assert_eq!(
             proof,
-            "6db7c1973eaa390c029abe4a50f928415e37e6f1c1ac5f01576b651923aabc5e"
+            "b1501505a722585c2efeba66db2835541903309ce8402292a6e276d62d466197"
         );
         // Another token, address or nonce: another proof.
         assert_ne!(

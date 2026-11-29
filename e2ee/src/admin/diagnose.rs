@@ -1,4 +1,4 @@
-//! The proxy's side of `ement-e2ee ctl debug`: health checks that name their
+//! The proxy's side of `ematrix-e2ee ctl debug`: health checks that name their
 //! remedy, and inspectors for the things that go wrong in practice (a
 //! message that will not decrypt, a room, a device list).
 
@@ -79,7 +79,7 @@ fn age_secs(time: Option<SystemTime>) -> Option<u64> {
     Some(time?.elapsed().unwrap_or_default().as_secs())
 }
 
-/// GET /_ement/debug/check — every health check, proxy-wide and per session.
+/// GET /_ematrix/debug/check — every health check, proxy-wide and per session.
 pub async fn check(state: &AppState) -> Value {
     let mut proxy = check_homeserver(state).await;
     let sessions = state.sessions.list().await;
@@ -93,10 +93,10 @@ pub async fn check(state: &AppState) -> Value {
         proxy.push(Check::warn(
             "sessions",
             "no session yet",
-            "connect ement through the proxy (`ement-e2ee setup` prints how)",
+            "connect ematrix through the proxy (`ematrix-e2ee setup` prints how)",
         ));
     }
-    // ement did connect; the proxy would not have its session.
+    // ematrix did connect; the proxy would not have its session.
     for conflict in &refused {
         proxy.push(Check::fail(
             "refused_session",
@@ -247,7 +247,7 @@ fn check_log(state: &AppState) -> Check {
         Check::warn(
             "log",
             format!("{errors} error(s) and {warnings} warning(s) in the last 10 minutes"),
-            "see `ement-e2ee ctl debug logs --level warn`",
+            "see `ematrix-e2ee ctl debug logs --level warn`",
         )
     } else {
         Check::ok(
@@ -291,7 +291,7 @@ async fn check_token(ctx: &AccountContext) -> Check {
                 Check::fail(
                     "token",
                     format!("the token now belongs to device {}", body["device_id"]),
-                    "restart the proxy and reconnect ement",
+                    "restart the proxy and reconnect ematrix",
                 )
             }
         }
@@ -301,7 +301,7 @@ async fn check_token(ctx: &AccountContext) -> Check {
                 "the homeserver rejects the access token ({status} {})",
                 body["errcode"]
             ),
-            "log in again from ement (through the proxy)",
+            "log in again from ematrix (through the proxy)",
         ),
         Err(e) => Check::fail(
             "token",
@@ -314,7 +314,7 @@ async fn check_token(ctx: &AccountContext) -> Check {
 /// How to give up a device whose ID is of no use any more.
 fn new_device_hint(state: &AppState, ctx: &AccountContext) -> String {
     format!(
-        "sign this session out from another client, delete {} and log in again from ement to \
+        "sign this session out from another client, delete {} and log in again from ematrix to \
          continue as a new device",
         account_store_dir(&state.config, &ctx.user_id, &ctx.device_id).display()
     )
@@ -340,8 +340,8 @@ async fn check_device_keys(state: &AppState, ctx: &AccountContext) -> Check {
         Ok(None) => Check::fail(
             "device_keys",
             "this device's keys are not on the homeserver",
-            "they are published when a session starts: reconnect ement (M-x ement-disconnect, \
-             M-x ement-connect); if they stay missing see `ement-e2ee ctl debug logs --level warn`",
+            "they are published when a session starts: reconnect ematrix (M-x ematrix-disconnect, \
+             M-x ematrix-connect); if they stay missing see `ematrix-e2ee ctl debug logs --level warn`",
         ),
         Err(e) => Check::warn(
             "device_keys",
@@ -405,7 +405,7 @@ async fn check_cross_signing(ctx: &AccountContext) -> Check {
         (false, false, false) => Check::warn(
             "cross_signing",
             "this device has no cross-signing keys",
-            "run `ement-e2ee ctl bootstrap` with your recovery key",
+            "run `ematrix-e2ee ctl bootstrap` with your recovery key",
         ),
         (master, self_signing, user_signing) => Check::warn(
             "cross_signing",
@@ -413,7 +413,7 @@ async fn check_cross_signing(ctx: &AccountContext) -> Check {
                 "only some private keys are here (master: {master}, self-signing: \
                  {self_signing}, user-signing: {user_signing})"
             ),
-            "run `ement-e2ee ctl bootstrap` again",
+            "run `ematrix-e2ee ctl bootstrap` again",
         ),
     }
 }
@@ -448,7 +448,7 @@ async fn has_stale_cross_signature(ctx: &AccountContext, device: &Device) -> boo
 
 async fn check_device_verified(state: &AppState, ctx: &AccountContext) -> Check {
     let hint =
-        "run `ement-e2ee ctl bootstrap`, or `ement-e2ee ctl verify` against a verified device";
+        "run `ematrix-e2ee ctl bootstrap`, or `ematrix-e2ee ctl verify` against a verified device";
     match ctx.olm.get_device(&ctx.user_id, &ctx.device_id, None).await {
         Ok(Some(device)) if device.is_cross_signed_by_owner() => Check::ok(
             "device_verified",
@@ -537,18 +537,18 @@ async fn check_backup(ctx: &AccountContext) -> Check {
                 "this device backs up to version {}, the account is now on version {server}",
                 local.as_deref().unwrap_or("?")
             ),
-            "the backup was reset elsewhere: run `ement-e2ee ctl bootstrap` again",
+            "the backup was reset elsewhere: run `ematrix-e2ee ctl bootstrap` again",
         ),
         (true, _, None) => Check::warn(
             "backup",
             "this device has a backup key but the account has no backup any more",
-            "set up key backup again in another client, then `ement-e2ee ctl bootstrap`",
+            "set up key backup again in another client, then `ematrix-e2ee ctl bootstrap`",
         ),
         (false, _, Some(server)) => Check::warn(
             "backup",
             format!("the account has a key backup (version {server}) this device does not use"),
-            "run `ement-e2ee ctl bootstrap` to restore from it and back up new keys, or verify \
-             this device (`ement-e2ee ctl verify`) with one that uses the backup: that one \
+            "run `ematrix-e2ee ctl bootstrap` to restore from it and back up new keys, or verify \
+             this device (`ematrix-e2ee ctl verify`) with one that uses the backup: that one \
              sends the backup key along",
         ),
         (false, _, None) => Check::ok("backup", "the account has no key backup"),
@@ -556,21 +556,21 @@ async fn check_backup(ctx: &AccountContext) -> Check {
 }
 
 /// The client's sync is what moves everything: to-device messages (room
-/// keys, verification) only reach the proxy inside ement's /sync responses.
+/// keys, verification) only reach the proxy inside ematrix's /sync responses.
 fn check_client_sync(ctx: &AccountContext) -> Check {
-    let hint = "keys and verification only move while ement is connected and syncing";
+    let hint = "keys and verification only move while ematrix is connected and syncing";
     match age_secs(ctx.sync.stats().last_client_sync) {
         Some(age) if age <= CLIENT_SYNC_STALE.as_secs() => {
-            Check::ok("client_sync", format!("ement synced {age} s ago"))
+            Check::ok("client_sync", format!("ematrix synced {age} s ago"))
         }
         Some(age) => Check::warn(
             "client_sync",
-            format!("ement last synced {age} s ago"),
+            format!("ematrix last synced {age} s ago"),
             hint,
         ),
         None => Check::warn(
             "client_sync",
-            "ement has not synced since the proxy started",
+            "ematrix has not synced since the proxy started",
             hint,
         ),
     }
@@ -592,12 +592,12 @@ fn check_placeholders(ctx: &AccountContext) -> Check {
             pending.len(),
             rooms.len()
         ),
-        "they repair themselves when a key arrives; `ement-e2ee ctl debug room ROOM` lists \
-         them and `ement-e2ee ctl debug event ROOM EVENT` says what each is missing",
+        "they repair themselves when a key arrives; `ematrix-e2ee ctl debug room ROOM` lists \
+         them and `ematrix-e2ee ctl debug event ROOM EVENT` says what each is missing",
     )
 }
 
-/// GET /_ement/debug/session — one session in detail.
+/// GET /_ematrix/debug/session — one session in detail.
 pub async fn session(state: &AppState, ctx: &Arc<AccountContext>) -> Value {
     let stats = ctx.sync.stats();
     let identity = ctx.olm.identity_keys();
@@ -641,7 +641,7 @@ pub async fn session(state: &AppState, ctx: &Arc<AccountContext>) -> Value {
     })
 }
 
-/// GET /_ement/debug/devices — a user's devices as this device knows them.
+/// GET /_ematrix/debug/devices — a user's devices as this device knows them.
 pub async fn devices(ctx: &AccountContext, user: &UserId) -> anyhow::Result<Value> {
     let known = ctx.olm.get_user_devices(user, None).await?;
     let mut devices: Vec<Value> = known
@@ -664,7 +664,7 @@ pub async fn devices(ctx: &AccountContext, user: &UserId) -> anyhow::Result<Valu
     Ok(json!({ "user_id": user, "tracked": tracked, "devices": devices }))
 }
 
-/// GET /_ement/debug/room/{room} — what the proxy knows and would do for a
+/// GET /_ematrix/debug/room/{room} — what the proxy knows and would do for a
 /// room.
 pub async fn room(ctx: &Arc<AccountContext>, room_id: &OwnedRoomId) -> anyhow::Result<Value> {
     let settings = ctx.olm.room_settings(room_id).await?;
@@ -719,7 +719,7 @@ pub async fn room(ctx: &Arc<AccountContext>, room_id: &OwnedRoomId) -> anyhow::R
     }))
 }
 
-/// GET /_ement/debug/event/{room}/{event} — fetch one event and explain why
+/// GET /_ematrix/debug/event/{room}/{event} — fetch one event and explain why
 /// it can or cannot be decrypted.
 pub async fn event(
     ctx: &Arc<AccountContext>,
@@ -781,13 +781,14 @@ pub async fn event(
     match decrypt::decrypt(ctx, room_id, &raw).await {
         Decryption::Decrypted(plain) => {
             report["outcome"] = "decrypted".into();
-            report["encryption_info"] = plain["unsigned"]["ement_e2ee"]["encryption_info"].clone();
-            match plain["unsigned"]["ement_e2ee"]["ignored_type"].as_str() {
+            report["encryption_info"] =
+                plain["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["encryption_info"].clone();
+            match plain["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["ignored_type"].as_str() {
                 Some(ignored) => {
                     report["decrypted_type"] = ignored.into();
                     report["explanation"] = format!(
                         "the event decrypts, to a {ignored} event: a type only the homeserver \
-                         may send, so ement is shown a notice in its place"
+                         may send, so ematrix is shown a notice in its place"
                     )
                     .into();
                 }
@@ -824,7 +825,7 @@ pub async fn event(
         Decryption::Untouched => {
             report["outcome"] = "error".into();
             report["explanation"] =
-                "the event is malformed or the store failed; see `ement-e2ee ctl debug logs`"
+                "the event is malformed or the store failed; see `ematrix-e2ee ctl debug logs`"
                     .into();
         }
     }
@@ -886,13 +887,13 @@ fn explain_undecryptable(
         return pair(
             "this device has the room key, but only from a later point in the session than \
              this message (or the message is corrupt)",
-            "import a key export from a device that can read it (`ement-e2ee ctl keys import`)",
+            "import a key export from a device that can read it (`ematrix-e2ee ctl keys import`)",
         );
     }
     if in_backup == Some(true) {
         return pair(
             "this device was never given the room key, but the key is in your server-side backup",
-            "run `ement-e2ee ctl bootstrap`: it restores the backup and repairs the message",
+            "run `ematrix-e2ee ctl bootstrap`: it restores the backup and repairs the message",
         );
     }
     if let Some(code) = withheld {
@@ -907,8 +908,8 @@ fn explain_undecryptable(
     pair(
         "this device was never given the room key for this message: it was sent before the \
          device existed, or the sender's client did not share the key with it",
-        "a key request has gone to your other devices. Otherwise: `ement-e2ee ctl bootstrap` \
-         (restores your backup), `ement-e2ee ctl keys import` (from an export made on a device \
+        "a key request has gone to your other devices. Otherwise: `ematrix-e2ee ctl bootstrap` \
+         (restores your backup), `ematrix-e2ee ctl keys import` (from an export made on a device \
          that can read it), or ask the sender to send it again",
     )
 }
@@ -917,7 +918,7 @@ fn explain_undecryptable(
 /// the sender to send the key again is of no use, they said no.
 fn explain_withheld(code: &WithheldCode) -> (String, String) {
     const OTHER_DEVICES: &str = "a key request has gone to your other devices, which may have \
-                                 the key; or `ement-e2ee ctl keys import` an export made on one \
+                                 the key; or `ematrix-e2ee ctl keys import` an export made on one \
                                  that can read the message";
     let what = format!(
         "the sender's client withheld the room key ({}): {}",
@@ -926,8 +927,8 @@ fn explain_withheld(code: &WithheldCode) -> (String, String) {
     );
     let hint = match code {
         WithheldCode::Unverified => format!(
-            "verify this device: `ement-e2ee ctl bootstrap` (with your recovery key) or \
-             `ement-e2ee ctl verify`. Messages sent after that reach it; for this one, {OTHER_DEVICES}"
+            "verify this device: `ematrix-e2ee ctl bootstrap` (with your recovery key) or \
+             `ematrix-e2ee ctl verify`. Messages sent after that reach it; for this one, {OTHER_DEVICES}"
         ),
         WithheldCode::Blacklisted => format!(
             "only the sender can unblock this device (in their client's session list); \
@@ -935,7 +936,7 @@ fn explain_withheld(code: &WithheldCode) -> (String, String) {
         ),
         WithheldCode::NoOlm => format!(
             "this usually means the device had no one-time keys left on the homeserver \
-             (`ement-e2ee ctl debug check` looks); messages sent later reach it. For this one, \
+             (`ematrix-e2ee ctl debug check` looks); messages sent later reach it. For this one, \
              {OTHER_DEVICES}"
         ),
         _ => format!("nothing to do on this device; {OTHER_DEVICES}"),
@@ -943,7 +944,7 @@ fn explain_withheld(code: &WithheldCode) -> (String, String) {
     (what, hint)
 }
 
-/// GET /_ement/debug/logs — the in-memory tail of the log.
+/// GET /_ematrix/debug/logs — the in-memory tail of the log.
 pub fn logs(state: &AppState, level: Level, limit: usize) -> Value {
     let lines: Vec<Value> = state
         .logs
@@ -962,7 +963,7 @@ pub fn logs(state: &AppState, level: Level, limit: usize) -> Value {
     json!({ "lines": lines })
 }
 
-/// GET /_ement/debug/report — everything in one document, for a bug report.
+/// GET /_ematrix/debug/report — everything in one document, for a bug report.
 /// Contains Matrix IDs (users, devices, rooms, events) and public keys; no
 /// tokens, passphrases or private keys.
 pub async fn report(state: &AppState) -> Value {

@@ -14,7 +14,7 @@ use crate::admin::ctl::{Client, terminal_safe};
 const START_SAS_AFTER: Duration = Duration::from_secs(5);
 
 /// Appended to timeout errors: the usual reason nothing arrives.
-const NEEDS_SYNC: &str = " (verification messages only travel while ement is connected and \
+const NEEDS_SYNC: &str = " (verification messages only travel while ematrix is connected and \
                           syncing through the proxy)";
 
 /// What the flow needs from its surroundings. The terminal implements it

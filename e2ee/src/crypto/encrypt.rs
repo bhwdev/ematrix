@@ -31,7 +31,7 @@ pub async fn handle_send(
     // encrypted.
     let Ok(room_id) = room_id.parse::<OwnedRoomId>() else {
         return Err(ProxyError::BadRequest(format!(
-            "ement-e2ee: {room_id:?} is not a room ID"
+            "ematrix-e2ee: {room_id:?} is not a room ID"
         )));
     };
     // Never double-encrypt (nothing sends m.room.encrypted through us today,
@@ -65,7 +65,7 @@ pub async fn handle_send(
             .await
             .context("failed to encrypt event")?;
         // Forward as m.room.encrypted, preserving the client's transaction ID
-        // so ement's local echo and dedup logic keep working.
+        // so ematrix's local echo and dedup logic keep working.
         let path = format!(
             "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
             machine::enc(room_id.as_str()),

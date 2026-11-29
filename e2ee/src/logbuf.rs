@@ -158,7 +158,7 @@ mod tests {
             lines[0].message,
             "shared room key room_id=!r:example.org count=3"
         );
-        assert!(lines[0].target.starts_with("ement_e2ee"));
+        assert!(lines[0].target.starts_with("ematrix_e2ee"));
         assert_eq!(lines[1].message, "upstream failed error=TimedOut");
     }
 

@@ -22,7 +22,7 @@ pub enum CtlCommand {
     },
     /// Emoji-verify this device against another one. Without a subcommand
     /// this walks the whole flow and only asks whether the emoji match; the
-    /// subcommands perform single steps, for scripting. ement must stay
+    /// subcommands perform single steps, for scripting. ematrix must stay
     /// connected meanwhile: verification messages travel in its syncs.
     Verify(VerifyArgs),
     /// Export/import room keys as a passphrase-protected file (Element-compatible).
@@ -296,7 +296,7 @@ async fn run_verify(client: &Client, action: VerifyAction) -> anyhow::Result<()>
             print_flow(&resp);
             println!("\nNow accept the request on the other device, then run:");
             if let Some(flow) = resp.get("flow_id").and_then(|v| v.as_str()) {
-                println!("  ement-e2ee ctl verify show {}", terminal_safe(flow));
+                println!("  ematrix-e2ee ctl verify show {}", terminal_safe(flow));
             }
         }
         VerifyAction::Show { flow, common } => {
@@ -365,7 +365,7 @@ impl Client {
         connect_timeout: std::time::Duration,
     ) -> Self {
         Self {
-            base: format!("{}/_ement", proxy.trim_end_matches('/')),
+            base: format!("{}/_ematrix", proxy.trim_end_matches('/')),
             http: reqwest::Client::builder()
                 .connect_timeout(connect_timeout)
                 // The proxy is local, and what goes to it (the admin token,
@@ -385,17 +385,17 @@ impl Client {
             Some(token) => request.bearer_auth(token),
             None => request,
         };
-        let proxy = self.base.trim_end_matches("/_ement");
+        let proxy = self.base.trim_end_matches("/_ematrix");
         let resp = request.send().await.map_err(|e| {
             if e.is_connect() && e.is_timeout() {
                 anyhow::anyhow!(
                     "could not reach the proxy at {proxy}: no connection within {:?} \
-                     (is `ement-e2ee serve` running, and listening there?)",
+                     (is `ematrix-e2ee serve` running, and listening there?)",
                     self.connect_timeout
                 )
             } else {
                 anyhow::Error::new(e).context(format!(
-                    "could not reach the proxy at {proxy} (is `ement-e2ee serve` running?)"
+                    "could not reach the proxy at {proxy} (is `ematrix-e2ee serve` running?)"
                 ))
             }
         })?;
@@ -499,7 +499,7 @@ mod tests {
             )),
             "{error}"
         );
-        assert!(error.contains("ement-e2ee serve"), "{error}");
+        assert!(error.contains("ematrix-e2ee serve"), "{error}");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         drop(listener);
     }
@@ -523,7 +523,7 @@ mod tests {
         for proxy in ["http://127.0.0.1:8009", "http://127.0.0.1:8009/"] {
             assert_eq!(
                 Client::new(proxy, None).base,
-                "http://127.0.0.1:8009/_ement"
+                "http://127.0.0.1:8009/_ematrix"
             );
         }
     }

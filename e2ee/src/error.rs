@@ -57,7 +57,7 @@ impl IntoResponse for ProxyError {
             ProxyError::MissingToken => {
                 let body = serde_json::json!({
                     "errcode": "M_MISSING_TOKEN",
-                    "error": "ement-e2ee: missing access token",
+                    "error": "ematrix-e2ee: missing access token",
                 });
                 return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
             }
@@ -65,7 +65,7 @@ impl IntoResponse for ProxyError {
             ProxyError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ProxyError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ProxyError::DeviceConflict(_) => StatusCode::CONFLICT,
-            // The homeserver's failure, and ement syncs again after a 502.
+            // The homeserver's failure, and ematrix syncs again after a 502.
             ProxyError::DeviceUnchecked(_) | ProxyError::SessionUnavailable(_) => {
                 StatusCode::BAD_GATEWAY
             }
@@ -73,7 +73,7 @@ impl IntoResponse for ProxyError {
         tracing::error!(error = ?self, "request failed");
         let body = serde_json::json!({
             "errcode": "M_UNKNOWN",
-            "error": format!("ement-e2ee: {self}"),
+            "error": format!("ematrix-e2ee: {self}"),
         });
         (status, Json(body)).into_response()
     }

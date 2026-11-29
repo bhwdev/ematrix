@@ -744,8 +744,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "ement-e2ee"
-version = "0.20.0"
+name = "ematrix-e2ee"
+version = "0.1.0-pre"
 dependencies = [
  "anyhow",
  "axum",

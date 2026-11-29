@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_ement-e2ee");
+const BIN: &str = env!("CARGO_BIN_EXE_ematrix-e2ee");
 
 /// A port nothing listens on (released just now): for a proxy to bind.
 /// Until it does, another test may draw the same port.
@@ -20,7 +20,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// A running `ement-e2ee serve` with its own config and store.
+/// A running `ematrix-e2ee serve` with its own config and store.
 struct Proxy {
     child: Child,
     config: PathBuf,
@@ -127,7 +127,7 @@ fn wait_until_serving(child: &mut Child, port: u16) -> bool {
         if child.try_wait().unwrap().is_some() {
             return false;
         }
-        if let Ok((200, body)) = try_http_get(port, "/_ement/version") {
+        if let Ok((200, body)) = try_http_get(port, "/_ematrix/version") {
             let version: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             if version["pid"] == child.id() {
                 return true;
@@ -200,7 +200,7 @@ impl Proxy {
         Self::start(&offline_homeserver(), extra_config)
     }
 
-    /// Run `ement-e2ee ctl --config <this proxy's config> ARGS...`.
+    /// Run `ematrix-e2ee ctl --config <this proxy's config> ARGS...`.
     fn ctl(&self, args: &[&str]) -> Output {
         Command::new(BIN)
             .args(["ctl", "--config"])
@@ -259,7 +259,7 @@ fn stderr(output: &Output) -> String {
 
 #[test]
 fn sigterm_stops_the_proxy_cleanly() {
-    // How ement-e2ee.el stops it.
+    // How ematrix-e2ee.el stops it.
     let proxy = Proxy::start_offline("");
     proxy.signal("-TERM");
     let (status, log) = proxy.wait(Duration::from_secs(10));
@@ -333,13 +333,13 @@ fn second_proxy_on_the_same_store_is_refused() {
     assert!(!status.success());
     assert!(
         error.contains(&format!(
-            "in use by another ement-e2ee (pid {})",
+            "in use by another ematrix-e2ee (pid {})",
             proxy.child.id()
         )),
         "{error}"
     );
     // The first one is unharmed.
-    assert_eq!(http_get(proxy.port, "/_ement/version").0, 200);
+    assert_eq!(http_get(proxy.port, "/_ematrix/version").0, 200);
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn newer_store_marker_refuses_to_start() {
     assert!(!status.success());
     assert!(
         error.contains(&format!(
-            "store was last used by ement-e2ee 999.0.0, newer than this {}",
+            "store was last used by ematrix-e2ee 999.0.0, newer than this {}",
             env!("CARGO_PKG_VERSION")
         )),
         "{error}"
@@ -411,14 +411,14 @@ fn newer_crypto_store_schema_refuses_to_start() {
 #[test]
 fn version_route_needs_no_token() {
     let proxy = Proxy::start_offline("admin_token = \"s3cret\"");
-    let (status, body) = http_get(proxy.port, "/_ement/version");
+    let (status, body) = http_get(proxy.port, "/_ematrix/version");
     assert_eq!(status, 200, "{body}");
     let version: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(version["name"], "ement-e2ee");
+    assert_eq!(version["name"], "ematrix-e2ee");
     assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(version["pid"], proxy.child.id());
     // Everything else still needs the token.
-    assert_eq!(http_get(proxy.port, "/_ement/status").0, 401);
+    assert_eq!(http_get(proxy.port, "/_ematrix/status").0, 401);
 }
 
 #[test]
@@ -557,7 +557,7 @@ fn ctl_finds_the_proxy_and_its_token_through_the_config() {
 fn without_a_configured_token_the_proxy_draws_one() {
     let proxy = Proxy::start_offline("");
     // The admin API is closed all the same ...
-    assert_eq!(http_get(proxy.port, "/_ement/status").0, 401);
+    assert_eq!(http_get(proxy.port, "/_ematrix/status").0, 401);
     // ... and ctl finds the token where the proxy wrote it.
     let output = proxy.ctl(&["status"]);
     assert!(output.status.success(), "{}", stderr(&output));
@@ -591,7 +591,7 @@ fn ctl_says_when_no_proxy_is_running() {
     assert_eq!(output.status.code(), Some(1));
     let error = stderr(&output);
     assert!(error.contains("could not reach the proxy"), "{error}");
-    assert!(error.contains("ement-e2ee serve"), "{error}");
+    assert!(error.contains("ematrix-e2ee serve"), "{error}");
 }
 
 #[test]
@@ -604,7 +604,7 @@ fn debug_commands_against_a_running_proxy() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = stdout(&output);
     assert!(
-        report.starts_with(&format!("ement-e2ee {} — up ", env!("CARGO_PKG_VERSION"))),
+        report.starts_with(&format!("ematrix-e2ee {} — up ", env!("CARGO_PKG_VERSION"))),
         "{report}"
     );
     assert!(report.contains("  ✗ homeserver "), "{report}");
@@ -624,10 +624,10 @@ fn debug_commands_against_a_running_proxy() {
 
     // The log level changes without a restart, and the in-memory tail has
     // both the start-up line and the change.
-    let output = proxy.ctl(&["debug", "log-level", "ement_e2ee=debug"]);
+    let output = proxy.ctl(&["debug", "log-level", "ematrix_e2ee=debug"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("now logs at: ement_e2ee=debug"));
-    let output = proxy.ctl(&["debug", "log-level", "ement_e2ee=loud"]);
+    assert!(stdout(&output).contains("now logs at: ematrix_e2ee=debug"));
+    let output = proxy.ctl(&["debug", "log-level", "ematrix_e2ee=loud"]);
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("invalid log filter"),
@@ -638,11 +638,11 @@ fn debug_commands_against_a_running_proxy() {
     assert!(output.status.success(), "{}", stderr(&output));
     let logs = stdout(&output);
     assert!(
-        logs.contains("INFO  ement_e2ee: starting ement-e2ee"),
+        logs.contains("INFO  ematrix_e2ee: starting ematrix-e2ee"),
         "{logs}"
     );
     assert!(
-        logs.contains("log filter changed filter=ement_e2ee=debug"),
+        logs.contains("log filter changed filter=ematrix_e2ee=debug"),
         "{logs}"
     );
     let output = proxy.ctl(&["debug", "logs", "--level", "error"]);
@@ -678,7 +678,7 @@ fn debug_log_level_takes_effect_on_stdout() {
     assert!(proxy.ctl(&["status"]).status.success());
     assert!(
         proxy
-            .ctl(&["debug", "log-level", "ement_e2ee=trace"])
+            .ctl(&["debug", "log-level", "ematrix_e2ee=trace"])
             .status
             .success()
     );
@@ -686,7 +686,7 @@ fn debug_log_level_takes_effect_on_stdout() {
     assert!(proxy.ctl(&["status"]).status.success());
     proxy.signal("-TERM");
     let (_, log) = proxy.wait(Duration::from_secs(10));
-    assert!(!log.contains("starting ement-e2ee"), "{log}");
+    assert!(!log.contains("starting ematrix-e2ee"), "{log}");
     assert!(log.contains("log filter changed"), "{log}");
     assert!(log.contains("TRACE"), "{log}");
 }
@@ -733,7 +733,7 @@ fn setup_writes_the_config_and_prints_the_snippet() {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("ement-e2ee/config.toml");
+    let config = dir.path().join("ematrix-e2ee/config.toml");
     let output = Command::new(BIN)
         .args(["setup", "--user-id", "@ben:example.org"])
         .args([
@@ -758,8 +758,8 @@ fn setup_writes_the_config_and_prints_the_snippet() {
         text.contains(&format!("serve --config {}", config.display())),
         "{text}"
     );
-    assert!(text.contains("ement-e2ee ctl bootstrap"), "{text}");
-    assert!(text.contains("M-x ement-e2ee-install"), "{text}");
+    assert!(text.contains("ematrix-e2ee ctl bootstrap"), "{text}");
+    assert!(text.contains("M-x ematrix-e2ee-install"), "{text}");
 
     let written = std::fs::read_to_string(&config).unwrap();
     assert!(written.contains("listen = \"127.0.0.1:9123\""), "{written}");

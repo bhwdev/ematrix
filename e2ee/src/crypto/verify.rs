@@ -1,4 +1,4 @@
-//! Interactive (SAS/emoji) verification, driven from `ement-e2ee ctl verify`.
+//! Interactive (SAS/emoji) verification, driven from `ematrix-e2ee ctl verify`.
 //! To-device verification events reach the OlmMachine automatically via
 //! receive_sync_changes; decrypted in-room ones are fed from decrypt.rs.
 
@@ -222,7 +222,7 @@ fn get_sas(ctx: &AccountContext, with_user: &UserId, flow_id: &str) -> anyhow::R
     }
 }
 
-/// GET /_ement/verify — list verification requests with a user (default: own
+/// GET /_ematrix/verify — list verification requests with a user (default: own
 /// user, i.e. own-device verification), plus recently finished flows.
 pub async fn list(ctx: &AccountContext, with_user: &UserId) -> Value {
     ctx.verifications.watch(with_user);
@@ -236,7 +236,7 @@ pub async fn list(ctx: &AccountContext, with_user: &UserId) -> Value {
     json!({ "requests": requests, "finished": ctx.verifications.all() })
 }
 
-/// POST /_ement/verify/start — request verification of one of our own other
+/// POST /_ematrix/verify/start — request verification of one of our own other
 /// devices.
 pub async fn start(ctx: &std::sync::Arc<AccountContext>, device_id: &str) -> anyhow::Result<Value> {
     let device = ctx
@@ -254,7 +254,7 @@ pub async fn start(ctx: &std::sync::Arc<AccountContext>, device_id: &str) -> any
     Ok(flow_summary(ctx, &request))
 }
 
-/// GET /_ement/verify/{flow} — full state of one flow, including emoji.
+/// GET /_ematrix/verify/{flow} — full state of one flow, including emoji.
 /// A flow that has ended is answered from the log of finished flows.
 pub async fn show(
     ctx: &AccountContext,
@@ -296,7 +296,7 @@ async fn settle(ctx: &AccountContext, with_user: &UserId, summary: &Value) {
     tracing::warn!(%with_user, device_id, "verification finished but the device is not marked as trusted");
 }
 
-/// POST /_ement/verify/{flow}/advance — take whichever step needs no human:
+/// POST /_ematrix/verify/{flow}/advance — take whichever step needs no human:
 /// accept an incoming request, start emoji verification, accept one the
 /// other side started. Returns the flow, whose `stage` says what is next.
 /// `start_sas` lets the side that did not send the request start SAS too
@@ -336,7 +336,7 @@ pub async fn advance(
     show(ctx, with_user, flow_id).await
 }
 
-/// POST /_ement/verify/{flow}/accept — accept an incoming request (e.g. one
+/// POST /_ematrix/verify/{flow}/accept — accept an incoming request (e.g. one
 /// started from Element).
 pub async fn accept(
     ctx: &std::sync::Arc<AccountContext>,
@@ -351,7 +351,7 @@ pub async fn accept(
     Ok(flow_summary(ctx, &request))
 }
 
-/// POST /_ement/verify/{flow}/start-sas — transition an accepted/ready flow
+/// POST /_ematrix/verify/{flow}/start-sas — transition an accepted/ready flow
 /// into SAS.
 pub async fn start_sas(
     ctx: &std::sync::Arc<AccountContext>,
@@ -367,7 +367,7 @@ pub async fn start_sas(
     Ok(flow_summary(ctx, &request))
 }
 
-/// POST /_ement/verify/{flow}/sas-accept — accept a SAS started by the other
+/// POST /_ematrix/verify/{flow}/sas-accept — accept a SAS started by the other
 /// side; emoji become available after their next message.
 pub async fn sas_accept(
     ctx: &std::sync::Arc<AccountContext>,
@@ -381,7 +381,7 @@ pub async fn sas_accept(
     show(ctx, with_user, flow_id).await
 }
 
-/// POST /_ement/verify/{flow}/confirm — the emoji matched.
+/// POST /_ematrix/verify/{flow}/confirm — the emoji matched.
 pub async fn confirm(
     ctx: &std::sync::Arc<AccountContext>,
     with_user: &UserId,
@@ -417,7 +417,7 @@ pub async fn confirm(
     show(ctx, with_user, flow_id).await
 }
 
-/// POST /_ement/verify/{flow}/mismatch — the emoji did not match. Tells the
+/// POST /_ematrix/verify/{flow}/mismatch — the emoji did not match. Tells the
 /// other device why, which a plain cancel would not.
 pub async fn mismatch(
     ctx: &std::sync::Arc<AccountContext>,
@@ -437,7 +437,7 @@ pub async fn mismatch(
     show(ctx, with_user, flow_id).await
 }
 
-/// POST /_ement/verify/{flow}/cancel
+/// POST /_ematrix/verify/{flow}/cancel
 pub async fn cancel(
     ctx: &std::sync::Arc<AccountContext>,
     with_user: &UserId,

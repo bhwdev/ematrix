@@ -94,7 +94,7 @@ pub async fn process_event_body(ctx: &Arc<AccountContext>, room_id: &RoomId, bod
 /// Rewrite a GET /notifications response body. Unlike the per-room history
 /// endpoints, notifications span rooms: each entry names its own room_id next
 /// to the event. (Encrypted DMs notify on the m.room.encrypted envelope via
-/// the `.m.rule.encrypted_room_one_to_one` push rule, so without this ement's
+/// the `.m.rule.encrypted_room_one_to_one` push rule, so without this ematrix's
 /// notifications buffer only ever sees ciphertext for them.)
 pub async fn process_notifications_body(ctx: &Arc<AccountContext>, body: &mut Value) {
     let Some(notifications) = body.get_mut("notifications").and_then(Value::as_array_mut) else {
@@ -172,7 +172,7 @@ pub(crate) async fn decrypt(
             };
 
             // Merge the envelope's unsigned back in (transaction_id is what
-            // lets ement resolve its local echo; age/relations matter too).
+            // lets ematrix resolve its local echo; age/relations matter too).
             // Keys already present on the decrypted event win: they may
             // contain decrypted bundled relations.
             let original_unsigned = event.get("unsigned").and_then(Value::as_object).cloned();
@@ -187,7 +187,7 @@ pub(crate) async fn decrypt(
                     new_unsigned.entry(key).or_insert(value);
                 }
                 new_unsigned.insert(
-                    "ement_e2ee".to_owned(),
+                    "io.github.bhwdev.ematrix.e2ee".to_owned(),
                     json!({
                         "decrypted": true,
                         "encryption_info": serde_json::to_value(&*decrypted.encryption_info)
@@ -209,7 +209,7 @@ pub(crate) async fn decrypt(
             }
 
             maybe_feed_verification(ctx, &new_event).await;
-            // Harvest attachment keys and expose plain URLs for ement.
+            // Harvest attachment keys and expose plain URLs for ematrix.
             crate::crypto::media::harvest_and_rewrite_decrypted(ctx, &mut new_event);
             Decryption::Decrypted(new_event)
         }
@@ -231,12 +231,12 @@ pub(crate) async fn decrypt(
 
 /// Keep of a decrypted payload its type and content only. Anything else
 /// its sender put next to them (a `state_key`, `redacts`, `prev_content`)
-/// would pass for the homeserver's word, and ement acts on such fields.
+/// would pass for the homeserver's word, and ematrix acts on such fields.
 /// Sender, event ID and timestamp are the envelope's already (matrix-sdk-
 /// crypto copied them over), as is the room, which it checked. So is the
 /// relation, here: the homeserver aggregates by the one in the clear, and
 /// so does Element; one inside could, say, make a message an edit of
-/// someone else's for ement alone.
+/// someone else's for ematrix alone.
 fn confine_to_envelope(envelope: &Value, decrypted: &mut serde_json::Map<String, Value>) {
     decrypted.retain(|key, _| {
         matches!(
@@ -264,7 +264,7 @@ fn confine_to_envelope(envelope: &Value, decrypted: &mut serde_json::Map<String,
 
 /// Is this an event type only the homeserver may deliver (state,
 /// redactions, receipts, typing, account data)? Never encrypted by honest
-/// clients; encrypted, any member of the room could forge it, and ement
+/// clients; encrypted, any member of the room could forge it, and ematrix
 /// acts on these wherever they appear: it would rename the room, change
 /// who is a member and what they are called, or hide others' messages.
 fn forgeable_type(event_type: &str) -> bool {
@@ -309,7 +309,7 @@ fn ignored_placeholder(decrypted: &Value, event_type: &str) -> Value {
         }
     }
     if let Some(marker) = placeholder
-        .pointer_mut("/unsigned/ement_e2ee")
+        .pointer_mut("/unsigned/io.github.bhwdev.ematrix.e2ee")
         .and_then(Value::as_object_mut)
     {
         marker.insert("ignored_type".to_owned(), event_type.into());
@@ -346,14 +346,14 @@ async fn decrypt_event(
     }
 }
 
-/// Remove `unsigned.ement_e2ee` from an event the proxy passes on as it
-/// came. The marker tells ement-e2ee.el that an event reached ement
+/// Remove `unsigned.io.github.bhwdev.ematrix.e2ee` from an event the proxy passes on as it
+/// came. The marker tells ematrix-e2ee.el that an event reached ematrix
 /// encrypted (it holds an encrypted message's edits to being encrypted
 /// too); `unsigned` is the homeserver's to write, so one it put there
 /// would pass a plaintext edit off as encrypted.
 fn strip_marker(event: &mut Value) {
     if let Some(unsigned) = event.get_mut("unsigned").and_then(Value::as_object_mut) {
-        unsigned.remove("ement_e2ee");
+        unsigned.remove("io.github.bhwdev.ematrix.e2ee");
     }
 }
 
@@ -385,7 +385,7 @@ async fn maybe_feed_verification(ctx: &Arc<AccountContext>, event: &Value) {
 pub(crate) fn withheld_reason(code: &WithheldCode) -> String {
     match code {
         WithheldCode::Unverified => "the sender's client shares keys only with verified devices, \
-                                     and this one is not verified (ement-e2ee-bootstrap \
+                                     and this one is not verified (ematrix-e2ee-bootstrap \
                                      verifies it)"
             .to_owned(),
         WithheldCode::Blacklisted => "the sender has blocked this device".to_owned(),
@@ -415,7 +415,7 @@ fn withheld_for_good(code: &WithheldCode) -> bool {
     )
 }
 
-/// Replace an undecryptable event with a readable m.room.message so ement
+/// Replace an undecryptable event with a readable m.room.message so ematrix
 /// (which drops m.room.encrypted silently) shows *something*.
 fn utd_placeholder(
     original: &Value,
@@ -454,7 +454,7 @@ fn utd_placeholder(
     if let Some(code) = withheld {
         marker["withheld_code"] = code.as_ref().into();
     }
-    unsigned.insert("ement_e2ee".to_owned(), marker);
+    unsigned.insert("io.github.bhwdev.ematrix.e2ee".to_owned(), marker);
     placeholder["unsigned"] = Value::Object(unsigned);
     placeholder
 }
@@ -578,7 +578,7 @@ mod tests {
         let mut event = json!({
             "type": "m.room.message",
             "content": { "body": "* forged", "m.new_content": { "body": "forged" } },
-            "unsigned": { "age": 1, "ement_e2ee": { "decrypted": true } },
+            "unsigned": { "age": 1, "io.github.bhwdev.ematrix.e2ee": { "decrypted": true } },
         });
         strip_marker(&mut event);
         assert_eq!(event["unsigned"], json!({ "age": 1 }));
@@ -633,7 +633,7 @@ mod tests {
             "sender": "@mallory:example.org",
             "origin_server_ts": 7,
             "content": { "name": "Pwned" },
-            "unsigned": { "transaction_id": "t1", "ement_e2ee": { "decrypted": true } },
+            "unsigned": { "transaction_id": "t1", "io.github.bhwdev.ematrix.e2ee": { "decrypted": true } },
         });
         let placeholder = ignored_placeholder(&decrypted, "m.room.name");
         assert_eq!(placeholder["type"], "m.room.message");
@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(placeholder["sender"], "@mallory:example.org");
         assert_eq!(placeholder["unsigned"]["transaction_id"], "t1");
         assert_eq!(
-            placeholder["unsigned"]["ement_e2ee"]["ignored_type"],
+            placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["ignored_type"],
             "m.room.name"
         );
     }
@@ -669,9 +669,12 @@ mod tests {
         assert_eq!(placeholder["event_id"], "$abc");
         assert_eq!(placeholder["sender"], "@alice:example.org");
         assert_eq!(placeholder["origin_server_ts"], 1234);
-        // ement's local-echo resolution needs transaction_id to survive.
+        // ematrix's local-echo resolution needs transaction_id to survive.
         assert_eq!(placeholder["unsigned"]["transaction_id"], "1-999");
-        assert_eq!(placeholder["unsigned"]["ement_e2ee"]["utd"], true);
+        assert_eq!(
+            placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["utd"],
+            true
+        );
         assert!(
             placeholder["content"]["body"]
                 .as_str()
@@ -687,8 +690,11 @@ mod tests {
         let placeholder = utd_placeholder(&original, "MalformedEncryptedEvent", None, None, false);
         assert_eq!(placeholder["event_id"], "$abc");
         assert_eq!(placeholder["content"]["msgtype"], "m.text");
-        assert_eq!(placeholder["unsigned"]["ement_e2ee"]["utd"], true);
-        assert!(placeholder["unsigned"]["ement_e2ee"]["session_id"].is_null());
+        assert_eq!(
+            placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["utd"],
+            true
+        );
+        assert!(placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["session_id"].is_null());
         // Absent envelope fields are not invented.
         assert!(placeholder.get("sender").is_none());
         assert!(placeholder.get("origin_server_ts").is_none());
@@ -706,7 +712,10 @@ mod tests {
         });
         let placeholder = utd_placeholder(&original, "MissingRoomKey", None, Some("sess"), false);
         assert_eq!(placeholder["room_id"], "!room:example.org");
-        assert_eq!(placeholder["unsigned"]["ement_e2ee"]["session_id"], "sess");
+        assert_eq!(
+            placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["session_id"],
+            "sess"
+        );
     }
 
     #[test]
@@ -750,10 +759,13 @@ mod tests {
             "{unverified}"
         );
         assert!(unverified.contains("not verified"), "{unverified}");
-        assert!(unverified.contains("ement-e2ee-bootstrap"), "{unverified}");
+        assert!(
+            unverified.contains("ematrix-e2ee-bootstrap"),
+            "{unverified}"
+        );
         assert!(!unverified.contains("MissingMegolmSession"), "{unverified}");
         assert_eq!(
-            placeholder("m.unverified")["unsigned"]["ement_e2ee"]["withheld_code"],
+            placeholder("m.unverified")["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["withheld_code"],
             "m.unverified"
         );
 

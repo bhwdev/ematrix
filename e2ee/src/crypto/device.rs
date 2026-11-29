@@ -3,7 +3,7 @@
 //! The identity keys of a device cannot be replaced. Clients that know the
 //! old ones reject the new (matrix-sdk-crypto logs "Rejecting device update"
 //! and goes on encrypting for the old), and Synapse keeps the cross-signing
-//! signature made over the old ones while skipping every later one. ement
+//! signature made over the old ones while skipping every later one. ematrix
 //! makes that easy to run into: it asks for the same device ID on every
 //! login, whatever has become of the store. So the proxy
 //!
@@ -267,7 +267,8 @@ impl DeviceConflict {
 
     /// What to do about it.
     pub fn hint(&self) -> String {
-        let again = "log in again to continue as a new device (in ement: C-u M-x ement-connect)";
+        let again =
+            "log in again to continue as a new device (in ematrix: C-u M-x ematrix-connect)";
         match &self.store {
             None => format!("a device's keys cannot be replaced: {again}"),
             Some(store) => format!(
@@ -302,7 +303,7 @@ pub struct DeviceUnchecked {
 mod tests {
     use super::*;
 
-    const EMENT_ID: &str = "03f8f9640d1c7a5b9e2f4c6a8b0d2e4f6a8c0e2b4d6f8a1c3e5b7d9f1a3c5e7b";
+    const EMATRIX_ID: &str = "03f8f9640d1c7a5b9e2f4c6a8b0d2e4f6a8c0e2b4d6f8a1c3e5b7d9f1a3c5e7b";
 
     /// Make a store for a device, as a login that asked for `requested` and
     /// got `device_id` leaves it behind.
@@ -337,8 +338,8 @@ mod tests {
     #[test]
     fn a_login_without_a_store_gets_a_new_device() {
         let root = tempfile::tempdir().unwrap();
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
-        assert_eq!(plan.requested.as_deref(), Some(EMENT_ID));
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
+        assert_eq!(plan.requested.as_deref(), Some(EMATRIX_ID));
         let body = sent(&plan);
         // The homeserver is left to choose; everything else goes as it came.
         assert_eq!(body.get("device_id"), None);
@@ -350,38 +351,43 @@ mod tests {
             root.path(),
             "@eve:example.org",
             "EVESDEVICE",
-            Some(EMENT_ID),
+            Some(EMATRIX_ID),
         );
-        let empty = store(root.path(), "@ben:example.org", "GONE", Some(EMENT_ID));
+        let empty = store(root.path(), "@ben:example.org", "GONE", Some(EMATRIX_ID));
         std::fs::remove_file(empty.join(STORE_FILE)).unwrap();
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
         assert_eq!(sent(&plan).get("device_id"), None);
     }
 
     #[test]
     fn a_login_continues_the_device_its_store_was_made_for() {
         let root = tempfile::tempdir().unwrap();
-        store(root.path(), "@ben:example.org", "ASSIGNED", Some(EMENT_ID));
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
+        store(
+            root.path(),
+            "@ben:example.org",
+            "ASSIGNED",
+            Some(EMATRIX_ID),
+        );
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
         assert_eq!(sent(&plan)["device_id"], "ASSIGNED");
-        assert_eq!(plan.requested.as_deref(), Some(EMENT_ID));
+        assert_eq!(plan.requested.as_deref(), Some(EMATRIX_ID));
 
         // The user may be named as typed: any case, or the local part alone.
         for user in ["@Ben:Example.org", "ben", "@ben"] {
-            let plan = plan_login(root.path(), &login(user, Some(EMENT_ID)));
+            let plan = plan_login(root.path(), &login(user, Some(EMATRIX_ID)));
             assert_eq!(sent(&plan)["device_id"], "ASSIGNED", "{user}");
         }
         // The legacy `user` field names the user too.
-        let legacy = json!({ "type": "m.login.password", "user": "ben", "device_id": EMENT_ID });
+        let legacy = json!({ "type": "m.login.password", "user": "ben", "device_id": EMATRIX_ID });
         let plan = plan_login(root.path(), &serde_json::to_vec(&legacy).unwrap());
         assert_eq!(sent(&plan)["device_id"], "ASSIGNED");
 
-        // Another device ID (ement on another machine) is another device.
+        // Another device ID (ematrix on another machine) is another device.
         let plan = plan_login(root.path(), &login("@ben:example.org", Some("OTHERHASH")));
         assert_eq!(sent(&plan).get("device_id"), None);
         // So is another user, even one whose name starts the same.
         for user in ["@benjamin:example.org", "@ben:example.com", "be"] {
-            let plan = plan_login(root.path(), &login(user, Some(EMENT_ID)));
+            let plan = plan_login(root.path(), &login(user, Some(EMATRIX_ID)));
             assert_eq!(sent(&plan).get("device_id"), None, "{user}");
         }
     }
@@ -389,15 +395,20 @@ mod tests {
     #[test]
     fn a_store_under_the_requested_id_itself_is_continued_untouched() {
         let root = tempfile::tempdir().unwrap();
-        store(root.path(), "@ben:example.org", EMENT_ID, None);
+        store(root.path(), "@ben:example.org", EMATRIX_ID, None);
         // Even next to a newer store recorded for the same request.
-        store(root.path(), "@ben:example.org", "ASSIGNED", Some(EMENT_ID));
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
+        store(
+            root.path(),
+            "@ben:example.org",
+            "ASSIGNED",
+            Some(EMATRIX_ID),
+        );
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
         assert_eq!(
             plan,
             LoginPlan {
                 body: None,
-                requested: Some(EMENT_ID.to_owned())
+                requested: Some(EMATRIX_ID.to_owned())
             }
         );
     }
@@ -405,8 +416,8 @@ mod tests {
     #[test]
     fn the_store_last_used_wins() {
         let root = tempfile::tempdir().unwrap();
-        let old = store(root.path(), "@ben:example.org", "OLD", Some(EMENT_ID));
-        let new = store(root.path(), "@ben:example.org", "NEW", Some(EMENT_ID));
+        let old = store(root.path(), "@ben:example.org", "OLD", Some(EMATRIX_ID));
+        let new = store(root.path(), "@ben:example.org", "NEW", Some(EMATRIX_ID));
         let touch = |dir: &Path, secs: u64| {
             let file = std::fs::File::options()
                 .write(true)
@@ -417,17 +428,22 @@ mod tests {
         };
         touch(&old, 1_000);
         touch(&new, 2_000);
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
         assert_eq!(sent(&plan)["device_id"], "NEW");
         touch(&old, 3_000);
-        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMENT_ID)));
+        let plan = plan_login(root.path(), &login("@ben:example.org", Some(EMATRIX_ID)));
         assert_eq!(sent(&plan)["device_id"], "OLD");
     }
 
     #[test]
     fn logins_the_proxy_cannot_place_are_left_alone() {
         let root = tempfile::tempdir().unwrap();
-        store(root.path(), "@ben:example.org", "ASSIGNED", Some(EMENT_ID));
+        store(
+            root.path(),
+            "@ben:example.org",
+            "ASSIGNED",
+            Some(EMATRIX_ID),
+        );
         let untouched = LoginPlan::default();
         // No device asked for: nothing to decide.
         assert_eq!(
@@ -438,7 +454,7 @@ mod tests {
         let by_mail = json!({
             "type": "m.login.password",
             "identifier": { "type": "m.id.thirdparty", "medium": "email", "address": "b@x.org" },
-            "device_id": EMENT_ID,
+            "device_id": EMATRIX_ID,
         });
         assert_eq!(
             plan_login(root.path(), &serde_json::to_vec(&by_mail).unwrap()),
@@ -447,7 +463,10 @@ mod tests {
         // Not JSON at all: the homeserver's to reject.
         assert_eq!(plan_login(root.path(), b"device_id=x"), untouched);
         // No store directory yet.
-        let plan = plan_login(&root.path().join("missing"), &login("ben", Some(EMENT_ID)));
+        let plan = plan_login(
+            &root.path().join("missing"),
+            &login("ben", Some(EMATRIX_ID)),
+        );
         assert_eq!(sent(&plan).get("device_id"), None);
     }
 
@@ -461,7 +480,7 @@ mod tests {
         let text = conflict.to_string();
         assert!(text.contains("device ABCDEF of @ben:example.org"), "{text}");
         assert!(text.contains("log in again"), "{text}");
-        assert!(text.contains("C-u M-x ement-connect"), "{text}");
+        assert!(text.contains("C-u M-x ematrix-connect"), "{text}");
 
         let conflict = DeviceConflict {
             store: Some("/stores/@ben:example.org/ABCDEF".into()),

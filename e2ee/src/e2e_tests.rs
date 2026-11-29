@@ -1,6 +1,6 @@
 //! End-to-end tests: real matrix-sdk-crypto machines on both ends, a fake
 //! homeserver in the middle, everything driven over HTTP through the proxy
-//! the way ement drives it.
+//! the way ematrix drives it.
 
 use anyhow::Context as _;
 use axum::http::Method;
@@ -32,13 +32,16 @@ async fn alice_and_bob(encrypted: bool) -> (Harness, String, String, String) {
 fn assert_decrypted_text(event: &Value, text: &str) {
     assert_eq!(event["type"], "m.room.message", "event: {event}");
     assert_eq!(event["content"]["body"], text, "event: {event}");
-    assert_eq!(event["unsigned"]["ement_e2ee"]["decrypted"], true);
+    assert_eq!(
+        event["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["decrypted"],
+        true
+    );
 }
 
 fn assert_utd(event: &Value) {
     assert_eq!(event["type"], "m.room.message", "event: {event}");
     assert_eq!(
-        event["unsigned"]["ement_e2ee"]["utd"], true,
+        event["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["utd"], true,
         "event: {event}"
     );
     assert!(
@@ -71,10 +74,10 @@ async fn encrypted_message_round_trip() {
     assert_decrypted_text(&events[0], "hello bob");
     assert_eq!(events[0]["event_id"], event_id.as_str());
     assert_eq!(events[0]["sender"], ALICE);
-    assert!(events[0]["unsigned"]["ement_e2ee"]["encryption_info"].is_object());
+    assert!(events[0]["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["encryption_info"].is_object());
 
     // Alice gets her own message back decrypted, with the transaction ID that
-    // ement's local-echo resolution depends on.
+    // ematrix's local-echo resolution depends on.
     let events = h.sync_timeline(&alice, &room).await;
     assert_decrypted_text(&events[0], "hello bob");
     assert!(events[0]["unsigned"]["transaction_id"].is_string());
@@ -122,7 +125,7 @@ async fn reactions_and_edits_are_encrypted() {
 }
 
 /// Regression test: encrypted DMs notify on the m.room.encrypted envelope, so
-/// ement's notifications buffer showed nothing readable for them.
+/// ematrix's notifications buffer showed nothing readable for them.
 #[tokio::test]
 async fn notifications_are_decrypted() {
     let (h, room, alice, bob) = alice_and_bob(true).await;
@@ -132,7 +135,7 @@ async fn notifications_are_decrypted() {
     // Deliver the room key to Bob.
     h.sync_timeline(&bob, &room).await;
 
-    // ement uses r0; newer clients v3.
+    // ematrix uses r0; newer clients v3.
     for version in ["r0", "v3"] {
         let path = format!("/_matrix/client/{version}/notifications?limit=10");
         let (status, body) = h.get(&bob, &path).await;
@@ -153,7 +156,11 @@ async fn notifications_are_decrypted() {
         let plain = &notifications[1];
         assert_eq!(plain["event"]["event_id"], plain_id.as_str());
         assert_eq!(plain["event"]["content"]["body"], "plain ping");
-        assert!(plain["event"]["unsigned"].get("ement_e2ee").is_none());
+        assert!(
+            plain["event"]["unsigned"]
+                .get("io.github.bhwdev.ematrix.e2ee")
+                .is_none()
+        );
     }
 
     // The query string is forwarded as-is.
@@ -241,11 +248,11 @@ async fn missing_room_key_yields_placeholder_and_key_request() {
 
     let events = h.sync_timeline(&bob, &room).await;
     assert_utd(&events[0]);
-    // Envelope fields survive so ement can still place the event.
+    // Envelope fields survive so ematrix can still place the event.
     assert_eq!(events[0]["event_id"], event_id.as_str());
     assert_eq!(events[0]["sender"], ALICE);
     assert!(events[0]["origin_server_ts"].is_number());
-    assert!(events[0]["unsigned"]["ement_e2ee"]["session_id"].is_string());
+    assert!(events[0]["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["session_id"].is_string());
 
     // Bob's proxy asks for the key, exactly once however often the event is
     // seen again.
@@ -281,7 +288,11 @@ async fn unencrypted_room_passes_through_in_plain_text() {
 
     let events = h.sync_timeline(&bob, &room).await;
     assert_eq!(events[0]["content"]["body"], "public hello");
-    assert!(events[0]["unsigned"].get("ement_e2ee").is_none());
+    assert!(
+        events[0]["unsigned"]
+            .get("io.github.bhwdev.ematrix.e2ee")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -385,7 +396,7 @@ async fn sends_without_a_good_token_go_nowhere() {
     );
     let content = json!({ "msgtype": "m.text", "body": "must not leak" });
 
-    // A token the homeserver does not know: its answer, which ement acts
+    // A token the homeserver does not know: its answer, which ematrix acts
     // on, and not the message.
     let (status, body) = h.put("token-unknown", &path, &content).await;
     assert_eq!(status, 401, "body: {body}");
@@ -485,7 +496,7 @@ async fn encrypted_media_round_trip() {
     let (h, room, alice, bob) = alice_and_bob(true).await;
     let image = b"\x89PNG\r\n\x1a\n not really a png, but private".to_vec();
 
-    // ement uploads through the legacy media endpoint.
+    // ematrix uploads through the legacy media endpoint.
     let resp = h
         .http
         .post(format!(
@@ -525,7 +536,7 @@ async fn encrypted_media_round_trip() {
         .await;
     assert_eq!(h.hs.event(&event_id)["type"], "m.room.encrypted");
 
-    // Bob sees an ordinary `url` (ement knows nothing about `file`) ...
+    // Bob sees an ordinary `url` (ematrix knows nothing about `file`) ...
     let events = h.sync_timeline(&bob, &room).await;
     let content = &events[0]["content"];
     assert_eq!(content["msgtype"], "m.image");
@@ -604,7 +615,7 @@ async fn tokenless_legacy_download_borrows_session_credentials() {
     let resp = h.http.get(&url).send().await.unwrap();
     assert_eq!(resp.status(), 404);
 
-    // With one, ement's tokenless avatar fetch is served via the
+    // With one, ematrix's tokenless avatar fetch is served via the
     // authenticated endpoint.
     h.connect(ALICE, "ALICEDEVICE").await;
     let resp = h.http.get(&url).send().await.unwrap();
@@ -625,12 +636,12 @@ async fn login_initializes_session_and_publishes_keys() {
     });
     let (status, response) = h.post(None, "/_matrix/client/r0/login", &body).await;
     assert_eq!(status, 200);
-    // The response reaches ement unmodified ...
+    // The response reaches ematrix unmodified ...
     assert_eq!(response["access_token"], "login-token");
     assert_eq!(response["device_id"], "LOGINDEVICE");
     // ... the password went upstream verbatim ...
     assert_eq!(h.hs.requests_to("/login")[0].json(), body);
-    // ... and the device is set up before ement's first sync.
+    // ... and the device is set up before ematrix's first sync.
     assert!(h.state.sessions.get("login-token").await.is_some());
     wait_until("device keys are uploaded", || {
         h.hs.has_device_keys(ALICE, "LOGINDEVICE")
@@ -653,7 +664,7 @@ async fn invalidated_token_evicts_session() {
 
     h.hs.revoke(&alice);
     let (status, body) = h.get(&alice, "/_matrix/client/r0/sync").await;
-    // ement sees the homeserver's own error and can prompt for a new login.
+    // ematrix sees the homeserver's own error and can prompt for a new login.
     assert_eq!(status, 401);
     assert_eq!(body["errcode"], "M_UNKNOWN_TOKEN");
     assert!(h.state.sessions.list().await.is_empty());
@@ -713,27 +724,27 @@ async fn store_survives_proxy_restart() {
 
 // ---- one device ID, one set of identity keys ----
 
-/// The device ID ement asks for on every login: a hash of
-/// "Ement.el: <login>@<host>", the same whatever became of the store.
-const EMENT_DEVICE_ID: &str = "03f8f9640d1c7a5b9e2f4c6a8b0d2e4f6a8c0e2b4d6f8a1c3e5b7d9f1a3c5e7b";
+/// The device ID ematrix asks for on every login: a hash of
+/// "Ematrix.el: <login>@<host>", the same whatever became of the store.
+const EMATRIX_DEVICE_ID: &str = "03f8f9640d1c7a5b9e2f4c6a8b0d2e4f6a8c0e2b4d6f8a1c3e5b7d9f1a3c5e7b";
 
-fn ement_login_request(user: &str) -> Value {
+fn ematrix_login_request(user: &str) -> Value {
     json!({
         "type": "m.login.password",
         "identifier": { "type": "m.id.user", "user": user },
         "password": "hunter2",
-        "device_id": EMENT_DEVICE_ID,
-        "initial_device_display_name": "Ement.el: ben@host",
+        "device_id": EMATRIX_DEVICE_ID,
+        "initial_device_display_name": "Ematrix.el: ben@host",
     })
 }
 
-/// Log in the way ement does. `assigned` is the device ID the homeserver
+/// Log in the way ematrix does. `assigned` is the device ID the homeserver
 /// gives a login that does not ask for one. Returns the access token and
 /// the device ID of the session.
-async fn ement_login(h: &Harness, user: &str, assigned: &str) -> (String, String) {
+async fn ematrix_login(h: &Harness, user: &str, assigned: &str) -> (String, String) {
     let token = format!("token-{assigned}");
     h.hs.add_login(user, assigned, &token);
-    let body = ement_login_request(user);
+    let body = ematrix_login_request(user);
     let (status, response) = h.post(None, "/_matrix/client/r0/login", &body).await;
     assert_eq!(status, 200, "login: {response}");
     assert_eq!(response["access_token"], token.as_str());
@@ -766,14 +777,14 @@ fn event_with_id<'a>(events: &'a [Value], event_id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no event {event_id} in {events:?}"))
 }
 
-/// From a bug report: the ement session was signed out from another client,
-/// then ement logged in again. The homeserver had deleted the device's keys,
+/// From a bug report: the ematrix session was signed out from another client,
+/// then ematrix logged in again. The homeserver had deleted the device's keys,
 /// while the store still held them and took them for published.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn device_signed_out_elsewhere_is_published_again_on_login() {
     let h = Harness::start().await;
     let room = h.hs.create_room(&[ALICE, BOB], true);
-    let (alice, device) = ement_login(&h, ALICE, "ASSIGNED1").await;
+    let (alice, device) = ematrix_login(&h, ALICE, "ASSIGNED1").await;
     let bob = h.connect(BOB, "BOBDEVICE").await;
     h.send_text(&bob, &room, "before").await;
     assert_decrypted_text(&h.sync_timeline(&alice, &room).await[0], "before");
@@ -785,8 +796,8 @@ async fn device_signed_out_elsewhere_is_published_again_on_login() {
     h.sync(&bob).await;
     h.send_text(&bob, &room, "while away").await;
 
-    // ement logs in again and gets the same device back, keys and all.
-    let (alice, same_device) = ement_login(&h, ALICE, "ASSIGNED2").await;
+    // ematrix logs in again and gets the same device back, keys and all.
+    let (alice, same_device) = ematrix_login(&h, ALICE, "ASSIGNED2").await;
     assert_eq!(same_device, device);
     assert_eq!(h.hs.identity_key(ALICE, &device), identity);
 
@@ -811,14 +822,14 @@ async fn device_signed_out_elsewhere_is_published_again_on_login() {
 async fn login_without_a_store_is_a_new_device() {
     let h = Harness::start().await;
     let room = h.hs.create_room(&[ALICE, BOB], true);
-    let (alice, old_device) = ement_login(&h, ALICE, "ASSIGNED1").await;
+    let (alice, old_device) = ematrix_login(&h, ALICE, "ASSIGNED1").await;
     let bob = h.connect(BOB, "BOBDEVICE").await;
     h.send_text(&bob, &room, "before").await;
     assert_decrypted_text(&h.sync_timeline(&alice, &room).await[0], "before");
 
     sign_out_elsewhere(&h, ALICE, &old_device, &alice).await;
     std::fs::remove_dir_all(store_of(&h, ALICE, &old_device)).unwrap();
-    let (alice, new_device) = ement_login(&h, ALICE, "ASSIGNED2").await;
+    let (alice, new_device) = ematrix_login(&h, ALICE, "ASSIGNED2").await;
 
     // Bob was not looking while the old device went. His messages reach
     // the new one all the same ...
@@ -831,21 +842,21 @@ async fn login_without_a_store_is_a_new_device() {
     assert_eq!(h.hs.identity_key(ALICE, &old_device), None);
 }
 
-/// Unless it saves sessions, ement logs in on every start, always asking
+/// Unless it saves sessions, ematrix logs in on every start, always asking
 /// for the same device ID. While the store is there that is one device, not
 /// another one per login.
 #[tokio::test]
 async fn login_reuses_the_device_whose_store_exists() {
     let h = Harness::start().await;
-    let (_, device) = ement_login(&h, ALICE, "ASSIGNED1").await;
+    let (_, device) = ematrix_login(&h, ALICE, "ASSIGNED1").await;
     let identity = h.hs.identity_key(ALICE, &device);
-    let (_, again) = ement_login(&h, ALICE, "ASSIGNED2").await;
+    let (_, again) = ematrix_login(&h, ALICE, "ASSIGNED2").await;
     assert_eq!(again, device);
     assert_eq!(h.hs.identity_key(ALICE, &device), identity);
     assert_eq!(h.hs.identity_key(ALICE, "ASSIGNED2"), None);
 
     // The device ID is the proxy's choice: the homeserver's pick at first,
-    // then that one again. The rest of the request is ement's.
+    // then that one again. The rest of the request is ematrix's.
     let logins: Vec<Value> =
         h.hs.requests_to("/login")
             .iter()
@@ -857,12 +868,12 @@ async fn login_reuses_the_device_whose_store_exists() {
     for login in &logins {
         assert_eq!(login["password"], "hunter2");
         assert_eq!(login["identifier"]["user"], ALICE);
-        assert_eq!(login["initial_device_display_name"], "Ement.el: ben@host");
+        assert_eq!(login["initial_device_display_name"], "Ematrix.el: ben@host");
     }
 
     // Another account used from the same Emacs asks for the same ID, and
     // gets a device of its own.
-    let (_, bobs) = ement_login(&h, BOB, "ASSIGNED3").await;
+    let (_, bobs) = ematrix_login(&h, BOB, "ASSIGNED3").await;
     assert_eq!(bobs, "ASSIGNED3");
 }
 
@@ -874,7 +885,7 @@ async fn login_is_remembered_when_its_session_starts_late() {
     let h = Harness::start().await;
     h.hs.lock().fail_keys_query = true;
     h.hs.add_login(ALICE, "ASSIGNED1", "token-ASSIGNED1");
-    let login = ement_login_request(ALICE);
+    let login = ematrix_login_request(ALICE);
     let (status, response) = h.post(None, "/_matrix/client/r0/login", &login).await;
     assert_eq!(status, 200);
     assert_eq!(response["device_id"], "ASSIGNED1");
@@ -886,11 +897,11 @@ async fn login_is_remembered_when_its_session_starts_late() {
         h.hs.has_device_keys(ALICE, "ASSIGNED1")
     })
     .await;
-    let (_, device) = ement_login(&h, ALICE, "ASSIGNED2").await;
+    let (_, device) = ematrix_login(&h, ALICE, "ASSIGNED2").await;
     assert_eq!(device, "ASSIGNED1");
 }
 
-/// Stores made before the proxy chose device IDs sit under ement's own ID.
+/// Stores made before the proxy chose device IDs sit under ematrix's own ID.
 /// They stay in use.
 #[tokio::test]
 async fn login_keeps_a_store_under_the_clients_own_device_id() {
@@ -903,17 +914,17 @@ async fn login_keeps_a_store_under_the_clients_own_device_id() {
             .start()
     };
     let first = start().await;
-    first.connect(ALICE, EMENT_DEVICE_ID).await;
-    let identity = hs.identity_key(ALICE, EMENT_DEVICE_ID);
+    first.connect(ALICE, EMATRIX_DEVICE_ID).await;
+    let identity = hs.identity_key(ALICE, EMATRIX_DEVICE_ID);
     first.shutdown().await;
 
     let h = start().await;
-    let (_, device) = ement_login(&h, ALICE, "ASSIGNED1").await;
-    assert_eq!(device, EMENT_DEVICE_ID);
-    assert_eq!(hs.identity_key(ALICE, EMENT_DEVICE_ID), identity);
+    let (_, device) = ematrix_login(&h, ALICE, "ASSIGNED1").await;
+    assert_eq!(device, EMATRIX_DEVICE_ID);
+    assert_eq!(hs.identity_key(ALICE, EMATRIX_DEVICE_ID), identity);
 }
 
-/// ement restores a saved session whose store has been deleted. The device
+/// ematrix restores a saved session whose store has been deleted. The device
 /// still has its keys on the homeserver; they must not be replaced, and the
 /// session must not be passed through without encryption either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -955,7 +966,7 @@ async fn session_whose_store_is_gone_is_refused_not_rekeyed() {
     assert_eq!(status, 409);
     assert!(hs.requests_to("/send/").is_empty());
 
-    // `ctl debug check` names the problem, not "connect ement".
+    // `ctl debug check` names the problem, not "connect ematrix".
     let (_, report) = debug_get(&h, "check").await;
     let refused = check_named(&report["proxy"], "refused_session");
     assert_eq!(refused["status"], "fail");
@@ -971,12 +982,12 @@ async fn session_whose_store_is_gone_is_refused_not_rekeyed() {
     );
     // So do the commands that need a session.
     let recovery_key = json!({ "recovery_key": "x" });
-    let (status, body) = h.post(None, "/_ement/bootstrap", &recovery_key).await;
+    let (status, body) = h.post(None, "/_ematrix/bootstrap", &recovery_key).await;
     assert_eq!(status, 409);
     assert!(body["error"].as_str().unwrap().contains("log in again"));
 
     // Logging in again is the way out, as a new device.
-    let (alice, device) = ement_login(&h, ALICE, "ASSIGNED1").await;
+    let (alice, device) = ematrix_login(&h, ALICE, "ASSIGNED1").await;
     assert_eq!(device, "ASSIGNED1");
     h.sync(&alice).await;
     assert_eq!(hs.identity_key(ALICE, "ALICEDEVICE"), identity);
@@ -1032,7 +1043,7 @@ async fn new_device_waits_for_the_homeserver_to_say_it_has_no_keys() {
     hs.add_device(ALICE, "ALICEDEVICE", "alice-token");
     hs.lock().fail_keys_query = true;
     let (status, _) = h.get("alice-token", "/_matrix/client/r0/sync").await;
-    // 502: ement syncs again by itself.
+    // 502: ematrix syncs again by itself.
     assert_eq!(status, 502);
     assert!(hs.requests_to("/keys/upload").is_empty());
     assert!(!store_of(&h, ALICE, "ALICEDEVICE").exists());
@@ -1115,14 +1126,14 @@ async fn admin_api_requires_token_when_configured() {
     assert_eq!(&*h.state.admin_token, "s3cret");
 
     let (status, body) = h
-        .request_as(Method::GET, "/_ement/status", None, None)
+        .request_as(Method::GET, "/_ematrix/status", None, None)
         .await;
     assert_eq!(status, 401);
     assert!(body["error"].as_str().unwrap().contains("admin token"));
-    let (status, _) = h.get("wrong", "/_ement/status").await;
+    let (status, _) = h.get("wrong", "/_ematrix/status").await;
     assert_eq!(status, 401);
 
-    let (status, body) = h.get("s3cret", "/_ement/status").await;
+    let (status, body) = h.get("s3cret", "/_ematrix/status").await;
     assert_eq!(status, 200);
     assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(body["sessions"], json!([]));
@@ -1131,7 +1142,7 @@ async fn admin_api_requires_token_when_configured() {
     let (status, _) = h
         .request_as(
             Method::POST,
-            "/_ement/bootstrap",
+            "/_ematrix/bootstrap",
             None,
             Some(&json!({ "recovery_key": "x" })),
         )
@@ -1150,18 +1161,18 @@ async fn admin_api_requires_a_token_even_when_none_is_configured() {
     // One was drawn for this run.
     assert_eq!(h.state.admin_token.len(), 64);
     for (method, path, body) in [
-        (Method::GET, "/_ement/status", None),
+        (Method::GET, "/_ematrix/status", None),
         (
             Method::POST,
-            "/_ement/keys/export",
+            "/_ematrix/keys/export",
             Some(json!({ "passphrase": "mine now" })),
         ),
         (
             Method::POST,
-            "/_ement/keys/import",
+            "/_ematrix/keys/import",
             Some(json!({ "passphrase": "x", "data": "y" })),
         ),
-        (Method::GET, "/_ement/debug/logs", None),
+        (Method::GET, "/_ematrix/debug/logs", None),
     ] {
         let (status, body) = h.request_as(method, path, None, body.as_ref()).await;
         assert_eq!(status, 401, "{path}: {body}");
@@ -1171,7 +1182,7 @@ async fn admin_api_requires_a_token_even_when_none_is_configured() {
             "{body}"
         );
     }
-    let (status, _) = h.get(&h.state.admin_token, "/_ement/status").await;
+    let (status, _) = h.get(&h.state.admin_token, "/_ematrix/status").await;
     assert_eq!(status, 200);
 }
 
@@ -1180,7 +1191,7 @@ async fn admin_api_turns_browsers_away() {
     let h = Harness::start().await;
     // A web page's request, token or not (a form post needs none to be
     // sent, and a script could have learnt one).
-    for path in ["/_ement/status", "/_ement/version"] {
+    for path in ["/_ematrix/status", "/_ematrix/version"] {
         let response = h
             .http
             .get(format!("{}{path}", h.url))
@@ -1199,7 +1210,7 @@ async fn requests_addressed_to_other_names_are_refused() {
     // DNS rebinding: a web page at evil.example, which now resolves to
     // 127.0.0.1, reaching the proxy as itself.
     for path in [
-        "/_ement/status",
+        "/_ematrix/status",
         "/_matrix/client/versions",
         "/_matrix/media/r0/download/example.org/abc",
     ] {
@@ -1232,9 +1243,9 @@ async fn requests_addressed_to_other_names_are_refused() {
 async fn responses_tell_browsers_to_keep_away() {
     let h = Harness::start().await;
     for path in [
-        "/_ement/version",
+        "/_ematrix/version",
         "/_matrix/client/versions",
-        "/_ement/nope",
+        "/_ematrix/nope",
     ] {
         let response = h.http.get(format!("{}{path}", h.url)).send().await.unwrap();
         let headers = response.headers();
@@ -1256,7 +1267,7 @@ async fn version_route_proves_the_proxy_holds_the_token() {
     let (status, body) = h
         .request_as(
             Method::GET,
-            &format!("/_ement/version?nonce={nonce}"),
+            &format!("/_ematrix/version?nonce={nonce}"),
             None,
             None,
         )
@@ -1267,7 +1278,7 @@ async fn version_route_proves_the_proxy_holds_the_token() {
     assert_eq!(h.url, format!("http://{}", h.state.reached_at));
     // Without a nonce: no proof, as before.
     let (_, body) = h
-        .request_as(Method::GET, "/_ement/version", None, None)
+        .request_as(Method::GET, "/_ematrix/version", None, None)
         .await;
     assert!(body.get("proof").is_none());
     // Not hex, or too short to be unpredictable.
@@ -1275,7 +1286,7 @@ async fn version_route_proves_the_proxy_holds_the_token() {
         let (status, _) = h
             .request_as(
                 Method::GET,
-                &format!("/_ement/version?nonce={bad}"),
+                &format!("/_ematrix/version?nonce={bad}"),
                 None,
                 None,
             )
@@ -1317,16 +1328,19 @@ async fn encrypted_state_and_redactions_are_not_believed() {
         assert_eq!(event["type"], "m.room.message", "{event}");
         assert_eq!(event["content"]["msgtype"], "m.notice", "{event}");
         assert_eq!(event["sender"], ALICE);
-        assert_eq!(event["unsigned"]["ement_e2ee"]["ignored_type"], event_type);
+        assert_eq!(
+            event["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["ignored_type"],
+            event_type
+        );
         assert!(!event.to_string().contains("Pwned"), "{event}");
         assert!(event.get("redacts").is_none(), "{event}");
     }
 }
 
-/// The proxy's `unsigned.ement_e2ee` marker tells ement-e2ee.el which
+/// The proxy's `unsigned.io.github.bhwdev.ematrix.e2ee` marker tells ematrix-e2ee.el which
 /// events came encrypted: it lets only an encrypted edit replace an
 /// encrypted message. A homeserver that writes the marker on a plaintext
-/// event does not get it to ement.
+/// event does not get it to ematrix.
 #[tokio::test]
 async fn markers_the_homeserver_forges_do_not_reach_ement() {
     let (h, room, _alice, bob) = alice_and_bob(true).await;
@@ -1342,25 +1356,39 @@ async fn markers_the_homeserver_forges_do_not_reach_ement() {
             "m.relates_to": { "rel_type": "m.replace", "event_id": original },
         }),
     );
-    h.hs.set_unsigned(&forged, "ement_e2ee", json!({ "decrypted": true }));
+    h.hs.set_unsigned(
+        &forged,
+        "io.github.bhwdev.ematrix.e2ee",
+        json!({ "decrypted": true }),
+    );
     assert_eq!(
-        h.hs.event(&forged)["unsigned"]["ement_e2ee"],
+        h.hs.event(&forged)["unsigned"]["io.github.bhwdev.ematrix.e2ee"],
         json!({ "decrypted": true })
     );
 
     let events = h.sync_timeline(&bob, &room).await;
     assert_eq!(
-        event_with_id(&events, &original)["unsigned"]["ement_e2ee"]["decrypted"],
+        event_with_id(&events, &original)["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["decrypted"],
         true
     );
     let edit = event_with_id(&events, &forged);
     assert_eq!(edit["unsigned"]["age"], 1, "{edit}");
-    assert!(edit["unsigned"].get("ement_e2ee").is_none(), "{edit}");
+    assert!(
+        edit["unsigned"]
+            .get("io.github.bhwdev.ematrix.e2ee")
+            .is_none(),
+        "{edit}"
+    );
 
     let messages = format!("/_matrix/client/r0/rooms/{}/messages?dir=b", enc(&room));
     let (_, body) = h.get(&bob, &messages).await;
     let edit = event_with_id(body["chunk"].as_array().unwrap(), &forged);
-    assert!(edit["unsigned"].get("ement_e2ee").is_none(), "{edit}");
+    assert!(
+        edit["unsigned"]
+            .get("io.github.bhwdev.ematrix.e2ee")
+            .is_none(),
+        "{edit}"
+    );
 }
 
 #[tokio::test]
@@ -1369,7 +1397,11 @@ async fn admin_status_and_session_selection() {
 
     // Nothing connected yet: commands that need a session say so.
     let (status, body) = h
-        .post(None, "/_ement/keys/export", &json!({ "passphrase": "pw" }))
+        .post(
+            None,
+            "/_ematrix/keys/export",
+            &json!({ "passphrase": "pw" }),
+        )
         .await;
     assert_eq!(status, 409);
     assert!(
@@ -1380,7 +1412,7 @@ async fn admin_status_and_session_selection() {
     );
 
     h.connect(ALICE, "ALICEDEVICE").await;
-    let (status, body) = h.request(Method::GET, "/_ement/status", None, None).await;
+    let (status, body) = h.request(Method::GET, "/_ematrix/status", None, None).await;
     assert_eq!(status, 200);
     assert_eq!(body["homeserver"], h.hs.url.as_str());
     let session = &body["sessions"][0];
@@ -1403,7 +1435,11 @@ async fn admin_status_and_session_selection() {
     // With two accounts the target must be named ...
     h.connect(BOB, "BOBDEVICE").await;
     let (status, body) = h
-        .post(None, "/_ement/keys/export", &json!({ "passphrase": "pw" }))
+        .post(
+            None,
+            "/_ematrix/keys/export",
+            &json!({ "passphrase": "pw" }),
+        )
         .await;
     assert_eq!(status, 409);
     assert!(
@@ -1416,7 +1452,7 @@ async fn admin_status_and_session_selection() {
     let (status, body) = h
         .post(
             None,
-            "/_ement/keys/export",
+            "/_ematrix/keys/export",
             &json!({ "passphrase": "pw", "user_id": BOB }),
         )
         .await;
@@ -1424,16 +1460,16 @@ async fn admin_status_and_session_selection() {
     let (status, _) = h
         .post(
             None,
-            "/_ement/keys/export",
+            "/_ematrix/keys/export",
             &json!({ "passphrase": "pw", "user_id": "@nobody:hs.test" }),
         )
         .await;
     assert_eq!(status, 404);
 
     // Unknown routes and malformed requests get clean errors.
-    let (status, _) = h.request(Method::GET, "/_ement/nope", None, None).await;
+    let (status, _) = h.request(Method::GET, "/_ematrix/nope", None, None).await;
     assert_eq!(status, 404);
-    let (status, _) = h.post(None, "/_ement/keys/export", &json!({})).await;
+    let (status, _) = h.post(None, "/_ematrix/keys/export", &json!({})).await;
     assert_eq!(status, 400);
 }
 
@@ -1452,7 +1488,7 @@ async fn key_export_import_restores_history() {
     let (status, export) = old
         .post(
             None,
-            "/_ement/keys/export",
+            "/_ematrix/keys/export",
             &json!({ "passphrase": "correct horse", "user_id": BOB }),
         )
         .await;
@@ -1472,7 +1508,7 @@ async fn key_export_import_restores_history() {
     let (status, body) = new
         .post(
             None,
-            "/_ement/keys/import",
+            "/_ematrix/keys/import",
             &json!({ "passphrase": "wrong", "data": blob }),
         )
         .await;
@@ -1481,7 +1517,7 @@ async fn key_export_import_restores_history() {
     let (status, body) = new
         .post(
             None,
-            "/_ement/keys/import",
+            "/_ematrix/keys/import",
             &json!({ "passphrase": "correct horse", "data": blob }),
         )
         .await;
@@ -1512,7 +1548,7 @@ async fn key_imports_asking_for_endless_key_derivation_are_refused() {
     let (status, body) = h
         .post(
             None,
-            "/_ement/keys/import",
+            "/_ematrix/keys/import",
             &json!({ "passphrase": "anything", "data": data }),
         )
         .await;
@@ -1537,11 +1573,11 @@ async fn malformed_encrypted_events_do_not_break_sync() {
 
     let events = h.sync_timeline(&bob, &room).await;
     assert_eq!(events.len(), 3);
-    // Rendered as placeholders (ement silently drops m.room.encrypted), with
+    // Rendered as placeholders (ematrix silently drops m.room.encrypted), with
     // no key request since there is no session to ask for.
     assert_utd(&events[0]);
     assert_utd(&events[1]);
-    assert!(events[0]["unsigned"]["ement_e2ee"]["session_id"].is_null());
+    assert!(events[0]["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["session_id"].is_null());
     assert_decrypted_text(&events[2], "still works");
     assert!(
         h.hs.requests_to("/sendToDevice/m.room_key_request/")
@@ -1662,9 +1698,9 @@ impl DirectClient {
 }
 
 /// The `ctl bootstrap` journey: an account with cross-signing, secret storage
-/// and a key backup already set up elsewhere; ement joins it via the proxy.
+/// and a key backup already set up elsewhere; ematrix joins it via the proxy.
 /// MSC2399: a sender whose client shares room keys only with verified
-/// devices tells this one so (`m.room_key.withheld`), and ement is told
+/// devices tells this one so (`m.room_key.withheld`), and ematrix is told
 /// why in words, with the remedy, rather than the SDK's debug output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn withheld_room_keys_are_explained() {
@@ -1672,8 +1708,8 @@ async fn withheld_room_keys_are_explained() {
     let room = h.hs.create_room(&[ALICE, BOB], true);
     let room_id = <&RoomId>::try_from(room.as_str()).unwrap();
     let bob = <&UserId>::try_from(BOB).unwrap();
-    let ement = h.connect(BOB, "EMENT").await;
-    h.sync(&ement).await;
+    let ematrix = h.connect(BOB, "EMATRIX").await;
+    h.sync(&ematrix).await;
 
     // Alice's client, not behind the proxy, finds Bob's (unverified)
     // device and sends with "only to trusted devices".
@@ -1728,7 +1764,7 @@ async fn withheld_room_keys_are_explained() {
         .await;
     let event_id = sent["event_id"].as_str().unwrap();
 
-    let events = h.sync_timeline(&ement, &room).await;
+    let events = h.sync_timeline(&ematrix, &room).await;
     let placeholder = event_with_id(&events, event_id);
     assert_utd(placeholder);
     let body = placeholder["content"]["body"].as_str().unwrap();
@@ -1736,14 +1772,14 @@ async fn withheld_room_keys_are_explained() {
     assert!(body.contains("not verified"), "{body}");
     assert!(!body.contains("MissingMegolmSession"), "{body}");
     assert_eq!(
-        placeholder["unsigned"]["ement_e2ee"]["withheld_code"],
+        placeholder["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["withheld_code"],
         "m.unverified"
     );
 
     let (status, diagnosis) = h
         .request(
             Method::GET,
-            &format!("/_ement/debug/event/{}/{}", enc(&room), enc(event_id)),
+            &format!("/_ematrix/debug/event/{}/{}", enc(&room), enc(event_id)),
             None,
             None,
         )
@@ -1755,9 +1791,9 @@ async fn withheld_room_keys_are_explained() {
     assert!(!hint.contains("ask the sender"), "{hint}");
 }
 
-/// What Bob's existing client (think Element) has set up before ement
+/// What Bob's existing client (think Element) has set up before ematrix
 /// comes along: cross-signing, a key backup (version 1) holding the key of
-/// one message it sent to `room`, "from before ement", and secret storage
+/// one message it sent to `room`, "from before ematrix", and secret storage
 /// with the private halves of all of it. Returns that client and the
 /// secret storage key.
 async fn bob_has_an_identity_elsewhere(
@@ -1833,14 +1869,14 @@ async fn bob_has_an_identity_elsewhere(
         }
     }
 
-    // Long before ement, that client sent a message and backed its key up.
+    // Long before ematrix, that client sent a message and backed its key up.
     element
         .olm
         .share_room_key(room_id, [bob].into_iter(), EncryptionSettings::default())
         .await
         .unwrap();
     let content: Raw<AnyMessageLikeEventContent> =
-        serde_json::from_value(json!({ "msgtype": "m.text", "body": "from before ement" }))
+        serde_json::from_value(json!({ "msgtype": "m.text", "body": "from before ematrix" }))
             .unwrap();
     let encrypted = element
         .olm
@@ -1874,10 +1910,10 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
     let room = h.hs.create_room(&[BOB], true);
     let (_element, ssss) = bob_has_an_identity_elsewhere(&h.hs, &room).await;
 
-    // ement connects through the proxy as a brand-new device: no keys.
-    let ement = h.connect(BOB, "EMENT").await;
+    // ematrix connects through the proxy as a brand-new device: no keys.
+    let ematrix = h.connect(BOB, "EMATRIX").await;
     let messages = format!("/_matrix/client/r0/rooms/{}/messages?dir=b", enc(&room));
-    let (_, body) = h.get(&ement, &messages).await;
+    let (_, body) = h.get(&ematrix, &messages).await;
     assert_utd(&body["chunk"][0]);
 
     // `ctl debug event` knows what would fix it: the key is in the backup.
@@ -1885,7 +1921,7 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
     let (status, diagnosis) = h
         .request(
             Method::GET,
-            &format!("/_ement/debug/event/{}/{}", enc(&room), enc(event_id)),
+            &format!("/_ematrix/debug/event/{}/{}", enc(&room), enc(event_id)),
             None,
             None,
         )
@@ -1903,18 +1939,18 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
 
     // A wrong recovery key is rejected and changes nothing.
     let wrong = json!({ "recovery_key": SecretStorageKey::new().to_base58() });
-    let (status, body) = h.post(None, "/_ement/bootstrap", &wrong).await;
+    let (status, body) = h.post(None, "/_ematrix/bootstrap", &wrong).await;
     assert_eq!(status, 500);
     assert!(
         body["error"].as_str().unwrap().contains("recovery key"),
         "error: {body}"
     );
-    let (_, status) = h.request(Method::GET, "/_ement/status", None, None).await;
+    let (_, status) = h.request(Method::GET, "/_ematrix/status", None, None).await;
     assert_eq!(status["sessions"][0]["cross_signing"]["has_master"], false);
 
     // `ctl bootstrap` with the right one.
     let right = json!({ "recovery_key": ssss.to_base58() });
-    let (status, report) = h.post(None, "/_ement/bootstrap", &right).await;
+    let (status, report) = h.post(None, "/_ematrix/bootstrap", &right).await;
     assert_eq!(status, 200, "report: {report}");
     assert_eq!(
         report,
@@ -1933,11 +1969,11 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
     );
 
     // History from before the device existed is readable ...
-    let (_, body) = h.get(&ement, &messages).await;
-    assert_decrypted_text(&body["chunk"][0], "from before ement");
+    let (_, body) = h.get(&ematrix, &messages).await;
+    assert_decrypted_text(&body["chunk"][0], "from before ematrix");
 
     // ... the device is cross-signed (the green shield in other clients) ...
-    let published = h.hs.lock().device_keys(BOB, "EMENT");
+    let published = h.hs.lock().device_keys(BOB, "EMATRIX");
     assert_eq!(
         published["signatures"][BOB].as_object().unwrap().len(),
         2,
@@ -1945,7 +1981,7 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
     );
 
     // ... `ctl status` agrees ...
-    let (_, status) = h.request(Method::GET, "/_ement/status", None, None).await;
+    let (_, status) = h.request(Method::GET, "/_ematrix/status", None, None).await;
     let session = &status["sessions"][0];
     assert_eq!(
         session["cross_signing"],
@@ -1957,8 +1993,8 @@ async fn bootstrap_joins_existing_identity_and_restores_backup() {
     );
 
     // ... and room keys created from now on are backed up automatically.
-    h.send_text(&ement, &room, "from ement").await;
-    h.sync_timeline(&ement, &room).await;
+    h.send_text(&ematrix, &room, "from ematrix").await;
+    h.sync_timeline(&ematrix, &room).await;
     wait_until("the new room key is backed up", || {
         h.hs.lock().backup.as_ref().unwrap().rooms[&room].len() == 2
     })
@@ -1983,7 +2019,7 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
     let (status, report) = one
         .post(
             None,
-            "/_ement/bootstrap",
+            "/_ematrix/bootstrap",
             &json!({ "recovery_key": ssss.to_base58() }),
         )
         .await;
@@ -2021,7 +2057,9 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
         ctx_two.olm.backup_machine().enabled().await
     })
     .await;
-    let (_, status) = two.request(Method::GET, "/_ement/status", None, None).await;
+    let (_, status) = two
+        .request(Method::GET, "/_ematrix/status", None, None)
+        .await;
     assert_eq!(
         status["sessions"][0]["backup"],
         json!({ "enabled": true, "version": "1" })
@@ -2038,7 +2076,7 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
     // The backup restored history from before either device ...
     let messages = format!("/_matrix/client/r0/rooms/{}/messages?dir=b", enc(&room));
     let (_, body) = two.get(&token_two, &messages).await;
-    assert_decrypted_text(&body["chunk"][0], "from before ement");
+    assert_decrypted_text(&body["chunk"][0], "from before ematrix");
 
     // ... and takes the room keys DEVICETWO makes from now on.
     two.send_text(&token_two, &room, "from DEVICETWO").await;
@@ -2050,7 +2088,7 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
 }
 
 /// The `ctl verify` journey between two of Bob's devices, each behind its own
-/// proxy, with the test playing ement's sync loop.
+/// proxy, with the test playing ematrix's sync loop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sas_verification_between_own_devices() {
     let hs = FakeHomeserver::start().await;
@@ -2065,7 +2103,7 @@ async fn sas_verification_between_own_devices() {
     };
     let show = async |proxy: &Harness, flow: &str| {
         proxy
-            .request(Method::GET, &format!("/_ement/verify/{flow}"), None, None)
+            .request(Method::GET, &format!("/_ematrix/verify/{flow}"), None, None)
             .await
             .1
     };
@@ -2078,7 +2116,7 @@ async fn sas_verification_between_own_devices() {
         let (status, body) = one
             .post(
                 None,
-                "/_ement/verify/start",
+                "/_ematrix/verify/start",
                 &json!({ "device_id": "DEVICETWO" }),
             )
             .await;
@@ -2091,11 +2129,13 @@ async fn sas_verification_between_own_devices() {
 
     // DEVICETWO sees the request in `verify list` and accepts.
     sync().await;
-    let (_, list) = two.request(Method::GET, "/_ement/verify", None, None).await;
+    let (_, list) = two
+        .request(Method::GET, "/_ematrix/verify", None, None)
+        .await;
     assert_eq!(list["requests"][0]["flow_id"], flow.as_str());
     assert_eq!(list["requests"][0]["we_started"], false);
     let (status, body) = two
-        .post(None, &format!("/_ement/verify/{flow}/accept"), &json!({}))
+        .post(None, &format!("/_ematrix/verify/{flow}/accept"), &json!({}))
         .await;
     assert_eq!(status, 200, "accept: {body}");
 
@@ -2104,7 +2144,7 @@ async fn sas_verification_between_own_devices() {
     let (status, body) = one
         .post(
             None,
-            &format!("/_ement/verify/{flow}/start-sas"),
+            &format!("/_ematrix/verify/{flow}/start-sas"),
             &json!({}),
         )
         .await;
@@ -2113,7 +2153,7 @@ async fn sas_verification_between_own_devices() {
     let (status, body) = two
         .post(
             None,
-            &format!("/_ement/verify/{flow}/sas-accept"),
+            &format!("/_ematrix/verify/{flow}/sas-accept"),
             &json!({}),
         )
         .await;
@@ -2140,7 +2180,11 @@ async fn sas_verification_between_own_devices() {
     // rather than by polling `verify show`.
     for proxy in [&one, &two] {
         let (status, body) = proxy
-            .post(None, &format!("/_ement/verify/{flow}/confirm"), &json!({}))
+            .post(
+                None,
+                &format!("/_ematrix/verify/{flow}/confirm"),
+                &json!({}),
+            )
             .await;
         assert_eq!(status, 200, "confirm: {body}");
     }
@@ -2163,7 +2207,7 @@ async fn sas_verification_between_own_devices() {
 
     // Unknown flows and actions produce readable errors rather than panics.
     let (status, body) = one
-        .post(None, "/_ement/verify/nonexistent/accept", &json!({}))
+        .post(None, "/_ematrix/verify/nonexistent/accept", &json!({}))
         .await;
     assert_eq!(status, 409);
     assert!(
@@ -2175,7 +2219,7 @@ async fn sas_verification_between_own_devices() {
     let (status, _) = one
         .post(
             None,
-            &format!("/_ement/verify/{flow}/frobnicate"),
+            &format!("/_ematrix/verify/{flow}/frobnicate"),
             &json!({}),
         )
         .await;
@@ -2289,7 +2333,10 @@ fn assert_repair(event: &Value, original_id: &str, text: &str) {
     assert_eq!(event["content"]["body"], text);
     assert_ne!(event["event_id"], original_id);
     assert_eq!(event["sender"], ALICE);
-    assert_eq!(event["unsigned"]["ement_e2ee"]["repairs"], original_id);
+    assert_eq!(
+        event["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["repairs"],
+        original_id
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2299,7 +2346,7 @@ async fn late_room_key_repairs_the_placeholder() {
     let (event_id, since) = bob_sees_placeholder(&h, &room, &alice, &bob).await;
     let original_ts = h.hs.event(&event_id)["origin_server_ts"].clone();
 
-    // ement is long-polling: upstream has nothing for it.
+    // ematrix is long-polling: upstream has nothing for it.
     let poll = h.sync_since(&bob, &since, 30_000);
     tokio::pin!(poll);
     let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut poll).await;
@@ -2319,7 +2366,7 @@ async fn late_room_key_repairs_the_placeholder() {
     // Same position in the timeline and same time as the original.
     assert_eq!(events[0]["origin_server_ts"], original_ts);
     // The homeserver had nothing to say about the room, so its entry is the
-    // proxy's own: it repeats the unread counts ement was last given
+    // proxy's own: it repeats the unread counts ematrix was last given
     // instead of wiping them.
     assert_eq!(
         sync["rooms"]["join"][&room]["unread_notifications"],
@@ -2340,7 +2387,7 @@ async fn imported_keys_repair_placeholders() {
     let (event_id, since) = bob_sees_placeholder(&h, &room, &alice, &bob).await;
     h.hs.lock().drop_to_device = false;
 
-    // ement is long-polling, and the homeserver has nothing for it.
+    // ematrix is long-polling, and the homeserver has nothing for it.
     let poll = h.sync_since(&bob, &since, 30_000);
     tokio::pin!(poll);
     let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut poll).await;
@@ -2350,14 +2397,14 @@ async fn imported_keys_repair_placeholders() {
     let (_, export) = h
         .post(
             None,
-            "/_ement/keys/export",
+            "/_ematrix/keys/export",
             &json!({ "passphrase": "pw", "user_id": ALICE }),
         )
         .await;
     let (status, body) = h
         .post(
             None,
-            "/_ement/keys/import",
+            "/_ematrix/keys/import",
             &json!({ "passphrase": "pw", "data": export["export"], "user_id": BOB }),
         )
         .await;
@@ -2386,7 +2433,7 @@ async fn events_redelivered_decrypted_are_not_repaired_again() {
     let (event_id, since) = bob_sees_placeholder(&h, &room, &alice, &bob).await;
     h.hs.release_to_device();
 
-    // A full sync (ement restarted, say) delivers the key and the event
+    // A full sync (ematrix restarted, say) delivers the key and the event
     // itself, now decrypted. An edit on top of that would only add noise.
     let events = h.sync_timeline(&bob, &room).await;
     assert_eq!(events.len(), 1);
@@ -2404,7 +2451,7 @@ async fn placeholders_in_history_and_other_rooms_are_repaired_too() {
     let first = h.send_text(&alice, &room, "first").await;
     let second = h.send_text(&alice, &other_room, "second").await;
 
-    // Bob never saw these in a sync; ement fetched them as history.
+    // Bob never saw these in a sync; ematrix fetched them as history.
     let since = h.sync(&bob).await["next_batch"]
         .as_str()
         .unwrap()
@@ -2471,7 +2518,7 @@ fn verify_options(device: Option<&str>) -> verify::Options {
 }
 
 /// Two of Bob's devices, each behind its own proxy, that know of each other,
-/// with ement connected and syncing on both machines (verification messages
+/// with ematrix connected and syncing on both machines (verification messages
 /// only travel inside the client's syncs). Keep the returned sync loops
 /// alive for as long as the exchange should go on.
 async fn two_devices() -> (Harness, Harness, [SyncLoop; 2]) {
@@ -2551,7 +2598,7 @@ async fn interactive_verification_runs_start_to_finish() {
     let (status, shown) = one
         .request(
             Method::GET,
-            &format!("/_ement/verify/{flow_id}"),
+            &format!("/_ematrix/verify/{flow_id}"),
             None,
             None,
         )
@@ -2559,7 +2606,9 @@ async fn interactive_verification_runs_start_to_finish() {
     assert_eq!(status, 200, "show: {shown}");
     assert_eq!(shown["stage"], "done");
     assert_eq!(shown["finished"], true);
-    let (_, list) = one.request(Method::GET, "/_ement/verify", None, None).await;
+    let (_, list) = one
+        .request(Method::GET, "/_ematrix/verify", None, None)
+        .await;
     assert_eq!(list["requests"], json!([]));
     assert_eq!(list["finished"][0]["flow_id"], flow_id);
 }
@@ -2616,7 +2665,7 @@ async fn interactive_verification_times_out() {
     assert!(error.contains("no verification request arrived"), "{error}");
     // The usual reason, spelled out.
     assert!(
-        error.contains("while ement is connected and syncing"),
+        error.contains("while ematrix is connected and syncing"),
         "{error}"
     );
 
@@ -2626,7 +2675,9 @@ async fn interactive_verification_times_out() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("did not complete"), "{error}");
-    let (_, list) = one.request(Method::GET, "/_ement/verify", None, None).await;
+    let (_, list) = one
+        .request(Method::GET, "/_ematrix/verify", None, None)
+        .await;
     assert_eq!(list["finished"][0]["stage"], "cancelled");
 
     // An unknown device is reported as such.
@@ -2639,7 +2690,7 @@ async fn interactive_verification_times_out() {
 // ---- ctl debug ----
 
 async fn debug_get(h: &Harness, path: &str) -> (u16, Value) {
-    h.request(Method::GET, &format!("/_ement/debug/{path}"), None, None)
+    h.request(Method::GET, &format!("/_ematrix/debug/{path}"), None, None)
         .await
 }
 
@@ -2665,7 +2716,12 @@ async fn debug_check_reports_health_and_remedies() {
     assert_eq!(check_named(&report["proxy"], "store")["status"], "ok");
     let sessions = check_named(&report["proxy"], "sessions");
     assert_eq!(sessions["status"], "warn");
-    assert!(sessions["hint"].as_str().unwrap().contains("connect ement"));
+    assert!(
+        sessions["hint"]
+            .as_str()
+            .unwrap()
+            .contains("connect ematrix")
+    );
     assert_eq!(report["sessions"], json!([]));
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
 
@@ -2761,7 +2817,7 @@ async fn debug_check_flags_what_is_broken() {
         never_synced["hint"]
             .as_str()
             .unwrap()
-            .contains("only move while ement")
+            .contains("only move while ematrix")
     );
     // Warnings only, so far.
     assert_eq!(report["summary"]["fail"], 0);
@@ -2786,7 +2842,7 @@ async fn debug_check_reports_a_cross_signature_over_other_keys() {
     let h = Harness::start().await;
     let element = DirectClient::new(&h.hs, BOB, "ELEMENT").await;
     element.set_up_cross_signing().await;
-    let ement = h.connect(BOB, "EMENT").await;
+    let ematrix = h.connect(BOB, "EMATRIX").await;
 
     // A signature by the account's self-signing key, made over other keys.
     let self_signing_key_id = h.hs.lock().cross_signing[BOB]["self_signing_key"]["keys"]
@@ -2797,17 +2853,17 @@ async fn debug_check_reports_a_cross_signature_over_other_keys() {
         .unwrap()
         .clone();
     let of_something_else =
-        h.hs.lock().device_keys(BOB, "EMENT")["signatures"][BOB]["ed25519:EMENT"].clone();
+        h.hs.lock().device_keys(BOB, "EMATRIX")["signatures"][BOB]["ed25519:EMATRIX"].clone();
     let signed = json!({ "signatures": { BOB: { self_signing_key_id: of_something_else } } });
     element
         .call(
             Method::POST,
             "/_matrix/client/v3/keys/signatures/upload",
-            &json!({ BOB: { "EMENT": signed } }),
+            &json!({ BOB: { "EMATRIX": signed } }),
         )
         .await;
 
-    h.sync(&ement).await;
+    h.sync(&ematrix).await;
     let mut check = Value::Null;
     wait_for("the check sees the signature", async || {
         let (_, report) = debug_get(&h, "check").await;
@@ -2819,7 +2875,7 @@ async fn debug_check_reports_a_cross_signature_over_other_keys() {
     let hint = check["hint"].as_str().unwrap();
     assert!(hint.contains("log in again"), "{hint}");
     assert!(
-        hint.contains(store_of(&h, BOB, "EMENT").to_str().unwrap()),
+        hint.contains(store_of(&h, BOB, "EMATRIX").to_str().unwrap()),
         "{hint}"
     );
     // Verifying once more is exactly what does not help.
@@ -3009,12 +3065,12 @@ async fn debug_logs_report_and_log_level() {
     let (status, body) = h
         .post(
             None,
-            "/_ement/debug/log-level",
+            "/_ematrix/debug/log-level",
             &json!({ "filter": "debug" }),
         )
         .await;
     assert_eq!(status, 409, "{body}");
-    let (status, _) = h.post(None, "/_ement/debug/log-level", &json!({})).await;
+    let (status, _) = h.post(None, "/_ematrix/debug/log-level", &json!({})).await;
     assert_eq!(status, 400);
 
     // The report bundles everything and leaks no credentials.
@@ -3039,22 +3095,22 @@ async fn debug_api_honours_the_admin_token() {
     let h = Harness::builder().admin_token("s3cret").start().await;
     for path in ["check", "report"] {
         let (status, _) = h
-            .request_as(Method::GET, &format!("/_ement/debug/{path}"), None, None)
+            .request_as(Method::GET, &format!("/_ematrix/debug/{path}"), None, None)
             .await;
         assert_eq!(status, 401, "{path}");
     }
-    let (status, _) = h.get("s3cret", "/_ement/debug/check").await;
+    let (status, _) = h.get("s3cret", "/_ematrix/debug/check").await;
     assert_eq!(status, 200);
     // `ctl` sends the token it found in the config.
     let report = h.ctl().get("debug/check").await.unwrap();
     assert_eq!(report["summary"]["fail"], 0);
 }
 
-/// Run `ement-e2ee ctl ARGS...` against a harness proxy, as the command
+/// Run `ematrix-e2ee ctl ARGS...` against a harness proxy, as the command
 /// line would (output goes to the test's captured stdout).
 async fn ctl(h: &Harness, args: &[&str]) -> anyhow::Result<()> {
     use clap::Parser as _;
-    let cli = crate::Cli::try_parse_from(["ement-e2ee", "ctl"].iter().chain(args)).unwrap();
+    let cli = crate::Cli::try_parse_from(["ematrix-e2ee", "ctl"].iter().chain(args)).unwrap();
     let Some(crate::Command::Ctl(args)) = cli.command else {
         panic!("not a ctl command");
     };

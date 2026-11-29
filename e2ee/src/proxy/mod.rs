@@ -23,7 +23,7 @@ use self::passthrough::passthrough;
 use self::routes::{Route, classify};
 
 /// Replaces the log filter of the running process (e.g. "debug",
-/// "ement_e2ee=trace").
+/// "ematrix_e2ee=trace").
 pub type LogControl = Arc<dyn Fn(&str) -> anyhow::Result<()> + Send + Sync>;
 
 #[derive(Clone)]
@@ -222,7 +222,7 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
         let body = serde_json::json!({
             "errcode": "M_FORBIDDEN",
             "error": format!(
-                "ement-e2ee: address the proxy as localhost or by IP address, not as {host:?}"
+                "ematrix-e2ee: address the proxy as localhost or by IP address, not as {host:?}"
             ),
         });
         return Ok((StatusCode::FORBIDDEN, axum::Json(body)).into_response());
@@ -230,7 +230,7 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
     if !path_reaches_upstream(&state.upstream, req.uri().path()) {
         tracing::warn!(path = %req.uri().path(), "refused a path the homeserver would read as another");
         return Err(ProxyError::BadRequest(format!(
-            "ement-e2ee: the path {:?} has dot segments or backslashes, which would reach the \
+            "ematrix-e2ee: the path {:?} has dot segments or backslashes, which would reach the \
              homeserver as another path",
             req.uri().path()
         )));
@@ -244,7 +244,7 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
     match route {
         Route::Admin(sub) => crate::admin::handle(&state, &sub, req).await,
         Route::Refused => Err(ProxyError::BadRequest(format!(
-            "ement-e2ee: {} {} is not a send or an upload the proxy can encrypt; passed \
+            "ematrix-e2ee: {} {} is not a send or an upload the proxy can encrypt; passed \
              through, it might reach the homeserver in the clear",
             req.method(),
             req.uri().path()
@@ -278,7 +278,7 @@ async fn handle(State(state): State<AppState>, req: Request) -> Result<Response,
             media_id,
             authenticated,
         } => {
-            // The legacy download path (used by ement for avatars) carries no
+            // The legacy download path (used by ematrix for avatars) carries no
             // Bearer token; borrow any active session's upstream credentials.
             let ctx = if authenticated {
                 optional_session(&state, token).await?
@@ -340,7 +340,7 @@ mod tests {
             Some("[::1]:8009"),
             Some("localhost:8009"),
             Some("LOCALHOST"),
-            Some("ement.localhost:8009"),
+            Some("ematrix.localhost:8009"),
             // Addresses cannot be rebound, whatever network they are on.
             Some("192.168.1.5:8009"),
             Some("[fe80::1]:8009"),
@@ -366,7 +366,7 @@ mod tests {
         }
         // An absolute-form URI does not get around it either.
         let req = Request::builder()
-            .uri("http://evil.example:8009/_ement/status")
+            .uri("http://evil.example:8009/_ematrix/status")
             .body(axum::body::Body::empty())
             .unwrap();
         assert_eq!(foreign_host(&req).as_deref(), Some("evil.example:8009"));
@@ -383,7 +383,7 @@ mod tests {
             "/_matrix/client/v1/media/download/example.org/abcd/cat%20pic.png",
             "/_matrix/client/r0/rooms/!a%3Ab/send/m.room.message/..x",
             "/_matrix/client/r0/rooms/!a%3Ab/send/m.room.message/a.b",
-            "/_ement/status",
+            "/_ematrix/status",
         ] {
             assert!(path_reaches_upstream(&upstream, path), "{path}");
         }

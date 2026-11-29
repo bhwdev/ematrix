@@ -1,7 +1,7 @@
-//! `ement-e2ee setup`: go from an installed binary to a working config.
+//! `ematrix-e2ee setup`: go from an installed binary to a working config.
 //! Finds the homeserver, writes the config, and prints how to run the proxy
-//! and connect ement through it. (ement-e2ee.el runs it for you, from
-//! `M-x ement-e2ee-install`, and then runs the proxy itself.)
+//! and connect ematrix through it. (ematrix-e2ee.el runs it for you, from
+//! `M-x ematrix-e2ee-install`, and then runs the proxy itself.)
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -25,7 +25,7 @@ pub struct SetupArgs {
     /// Address the proxy should listen on.
     #[arg(long, default_value_t = DEFAULT_LISTEN)]
     listen: SocketAddr,
-    /// Where to write the config (default: ~/.config/ement-e2ee/config.toml).
+    /// Where to write the config (default: ~/.config/ematrix-e2ee/config.toml).
     #[arg(long)]
     config: Option<PathBuf>,
     /// Replace an existing config file.
@@ -82,20 +82,20 @@ pub async fn run(args: SetupArgs) -> anyhow::Result<()> {
     };
 
     println!(
-        "\nWith the Emacs package ement-e2ee.el, `M-x ement-e2ee-install` takes it from \
-         here: it runs the proxy and routes `M-x ement-connect` through it."
+        "\nWith the Emacs package ematrix-e2ee.el, `M-x ematrix-e2ee-install` takes it from \
+         here: it runs the proxy and routes `M-x ematrix-connect` through it."
     );
     println!(
         "\nWithout it, start the proxy with:\n\n  {}\n\n\
-         and connect ement through it by evaluating this in Emacs:\n\n{}\n",
+         and connect ematrix through it by evaluating this in Emacs:\n\n{}\n",
         serve_command(args.config.as_deref())?,
         elisp_snippet(user_id.as_deref(), listen)
     );
     println!(
-        "Once ement is connected, join your encrypted identity and verify the device \
-         (M-x ement-e2ee-bootstrap and M-x ement-e2ee-verify, or):\n\n  \
-         ement-e2ee ctl bootstrap\n  ement-e2ee ctl verify\n\n\
-         `ement-e2ee ctl debug check` shows whether everything is in order."
+        "Once ematrix is connected, join your encrypted identity and verify the device \
+         (M-x ematrix-e2ee-bootstrap and M-x ematrix-e2ee-verify, or):\n\n  \
+         ematrix-e2ee ctl bootstrap\n  ematrix-e2ee ctl verify\n\n\
+         `ematrix-e2ee ctl debug check` shows whether everything is in order."
     );
     Ok(())
 }
@@ -168,28 +168,28 @@ pub async fn check_homeserver(http: &reqwest::Client, homeserver: &Url) -> anyho
 pub fn render_config(listen: SocketAddr, homeserver: &Url) -> String {
     let homeserver = homeserver.as_str().trim_end_matches('/');
     format!(
-        r#"# ement-e2ee configuration (written by `ement-e2ee setup`)
+        r#"# ematrix-e2ee configuration (written by `ematrix-e2ee setup`)
 
-# Where the proxy listens; point (ement-connect :uri-prefix ...) here.
+# Where the proxy listens; point (ematrix-connect :uri-prefix ...) here.
 listen = "{listen}"
 
 # Your real homeserver (the client-server API base URL).
 homeserver = "{homeserver}"
 
 # Where crypto stores and media key caches live.
-# store_dir = "~/.local/share/ement-e2ee"   # default
+# store_dir = "~/.local/share/ematrix-e2ee"   # default
 
-# tracing filter: error | warn | info | debug | trace, or e.g. "ement_e2ee=debug"
+# tracing filter: error | warn | info | debug | trace, or e.g. "ematrix_e2ee=debug"
 # log_level = "info"
 
 # Optional: encrypt the sqlite crypto store. Either the passphrase itself or,
 # better, a command that prints it (a password manager, secret-tool, ...).
-# store_passphrase_command = "pass show ement-e2ee/store"
+# store_passphrase_command = "pass show ematrix-e2ee/store"
 # store_passphrase = "..."
 
-# Optional: the token the /_ement admin API requires. Without it, the proxy
+# Optional: the token the /_ematrix admin API requires. Without it, the proxy
 # draws a new one each time it starts and writes it to .admin-token in the
-# store directory, where `ement-e2ee ctl` and Emacs find it.
+# store directory, where `ematrix-e2ee ctl` and Emacs find it.
 # admin_token = "..."
 "#
     )
@@ -224,10 +224,10 @@ fn render_serve_command(exe: &Path, custom_config: Option<&Path>) -> String {
     }
 }
 
-/// What to evaluate in Emacs. ement asks for the password itself.
+/// What to evaluate in Emacs. ematrix asks for the password itself.
 pub fn elisp_snippet(user_id: Option<&str>, listen: SocketAddr) -> String {
     format!(
-        "  (ement-connect :user-id \"{}\"\n                 :uri-prefix \"http://{}\")",
+        "  (ematrix-connect :user-id \"{}\"\n                 :uri-prefix \"http://{}\")",
         user_id.unwrap_or("@you:example.org"),
         config::connect_addr(listen)
     )
@@ -282,15 +282,15 @@ mod tests {
     #[test]
     fn serve_command_runs_this_binary_with_this_config() {
         assert_eq!(
-            render_serve_command(Path::new("/home/me/.cargo/bin/ement-e2ee"), None),
-            "/home/me/.cargo/bin/ement-e2ee serve"
+            render_serve_command(Path::new("/home/me/.cargo/bin/ematrix-e2ee"), None),
+            "/home/me/.cargo/bin/ematrix-e2ee serve"
         );
         assert_eq!(
             render_serve_command(
-                Path::new("/opt/my tools/ement-e2ee"),
-                Some(Path::new("/etc/ement e2ee.toml")),
+                Path::new("/opt/my tools/ematrix-e2ee"),
+                Some(Path::new("/etc/ematrix e2ee.toml")),
             ),
-            "\"/opt/my tools/ement-e2ee\" serve --config \"/etc/ement e2ee.toml\""
+            "\"/opt/my tools/ematrix-e2ee\" serve --config \"/etc/ematrix e2ee.toml\""
         );
     }
 

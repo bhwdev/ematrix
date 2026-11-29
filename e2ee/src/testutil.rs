@@ -1,7 +1,7 @@
 //! Test-only harness: a fake homeserver implementing just enough of the
 //! client-server API for matrix-sdk-crypto to run real key exchanges, plus a
 //! proxy instance wired to it. Both speak real HTTP over loopback, so tests
-//! drive the proxy exactly the way ement does.
+//! drive the proxy exactly the way ematrix does.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -1136,7 +1136,7 @@ impl Harness {
         body: Option<&Value>,
     ) -> (u16, Value) {
         let admin_token = path
-            .starts_with("/_ement")
+            .starts_with("/_ematrix")
             .then_some(&*self.state.admin_token);
         self.request_as(method, path, token.or(admin_token), body)
             .await
@@ -1181,7 +1181,7 @@ impl Harness {
     }
 
     /// Register a device on the homeserver, sync once through the proxy (as a
-    /// restored ement session would) and wait for its keys to be published.
+    /// restored ematrix session would) and wait for its keys to be published.
     /// Returns the access token.
     pub async fn connect(&self, user: &str, device: &str) -> String {
         let token = format!("token-{device}");
@@ -1195,7 +1195,7 @@ impl Harness {
         token
     }
 
-    /// Send an event the way ement does; returns the event ID.
+    /// Send an event the way ematrix does; returns the event ID.
     pub async fn send(
         &self,
         token: &str,
@@ -1236,7 +1236,7 @@ impl Harness {
         body
     }
 
-    /// Keep syncing like a running ement would: incremental long-polls, one
+    /// Keep syncing like a running ematrix would: incremental long-polls, one
     /// after the other, until the returned guard is dropped.
     pub async fn keep_syncing(&self, token: &str) -> SyncLoop {
         let mut since = self.sync(token).await["next_batch"]

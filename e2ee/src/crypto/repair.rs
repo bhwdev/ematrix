@@ -1,8 +1,8 @@
-//! Late-key repair. The proxy is a pass-through: once ement has rendered an
+//! Late-key repair. The proxy is a pass-through: once ematrix has rendered an
 //! "undecryptable" placeholder, a key that arrives later cannot rewrite it.
 //! So remember the events that were delivered as placeholders and, when
-//! their room key turns up, hand ement a synthetic `m.replace` edit through
-//! its next /sync: ement swaps the placeholder for the real content in place.
+//! their room key turns up, hand ematrix a synthetic `m.replace` edit through
+//! its next /sync: ematrix swaps the placeholder for the real content in place.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -202,7 +202,7 @@ pub async fn inject(ctx: &Arc<AccountContext>, body: &mut Value) -> usize {
 }
 
 /// The events this response delivers decrypted. One it delivers as a
-/// placeholder again (ement synced from scratch, say) still needs its
+/// placeholder again (ematrix synced from scratch, say) still needs its
 /// repair.
 fn delivered_event_ids(body: &Value) -> HashSet<String> {
     body.pointer("/rooms/join")
@@ -211,7 +211,9 @@ fn delivered_event_ids(body: &Value) -> HashSet<String> {
         .flat_map(|rooms| rooms.values())
         .filter_map(|room| room.pointer("/timeline/events")?.as_array())
         .flatten()
-        .filter(|event| event.pointer("/unsigned/ement_e2ee/utd") != Some(&Value::Bool(true)))
+        .filter(|event| {
+            event.pointer("/unsigned/io.github.bhwdev.ematrix.e2ee/utd") != Some(&Value::Bool(true))
+        })
         .filter_map(|event| event.get("event_id")?.as_str())
         .map(ToOwned::to_owned)
         .collect()
@@ -248,7 +250,7 @@ fn push_into_sync(
         return false;
     };
     if !join.contains_key(room_id.as_str()) {
-        // The homeserver had nothing to say about this room. ement replaces
+        // The homeserver had nothing to say about this room. ematrix replaces
         // a room's unread counts with whatever each room entry carries, so
         // an entry of our own must repeat the last ones it was given.
         let Some(unread) = last_unread else {
@@ -317,7 +319,7 @@ pub fn synthetic_edit(plain: &Value) -> Option<Value> {
         .remove("m.relates_to")
         .and_then(|relation| relation.get("m.in_reply_to").cloned());
 
-    // ement renders an edit from its top-level msgtype/url/info and takes
+    // ematrix renders an edit from its top-level msgtype/url/info and takes
     // the body from m.new_content, so carry the content in both places.
     let mut content = new_content.clone();
     content["m.new_content"] = new_content;
@@ -327,7 +329,7 @@ pub fn synthetic_edit(plain: &Value) -> Option<Value> {
     }
 
     let mut marker = plain
-        .pointer("/unsigned/ement_e2ee")
+        .pointer("/unsigned/io.github.bhwdev.ematrix.e2ee")
         .cloned()
         .unwrap_or_else(|| json!({}));
     marker["repairs"] = event_id.into();
@@ -336,7 +338,7 @@ pub fn synthetic_edit(plain: &Value) -> Option<Value> {
         "type": "m.room.message",
         "event_id": format!("{event_id}~decrypted"),
         "content": content,
-        "unsigned": { "ement_e2ee": marker },
+        "unsigned": { "io.github.bhwdev.ematrix.e2ee": marker },
     });
     for key in ["sender", "origin_server_ts", "room_id"] {
         if let Some(value) = plain.get(key) {
@@ -445,7 +447,7 @@ mod tests {
             "sender": "@alice:example.org",
             "origin_server_ts": 1234,
             "content": content,
-            "unsigned": { "age": 5, "ement_e2ee": { "decrypted": true } },
+            "unsigned": { "age": 5, "io.github.bhwdev.ematrix.e2ee": { "decrypted": true } },
         })
     }
 
@@ -454,7 +456,7 @@ mod tests {
         let edit =
             synthetic_edit(&plain_message(json!({ "msgtype": "m.text", "body": "hi" }))).unwrap();
         assert_eq!(edit["type"], "m.room.message");
-        // Its own ID, but the original's author and time: ement puts the
+        // Its own ID, but the original's author and time: ematrix puts the
         // edit where the placeholder was and shows the original timestamp.
         assert_eq!(edit["event_id"], "$orig~decrypted");
         assert_eq!(edit["sender"], "@alice:example.org");
@@ -467,11 +469,17 @@ mod tests {
             edit["content"]["m.new_content"],
             json!({ "msgtype": "m.text", "body": "hi" })
         );
-        // ement reads msgtype (and media fields) from the top level.
+        // ematrix reads msgtype (and media fields) from the top level.
         assert_eq!(edit["content"]["msgtype"], "m.text");
         assert_eq!(edit["content"]["body"], "hi");
-        assert_eq!(edit["unsigned"]["ement_e2ee"]["decrypted"], true);
-        assert_eq!(edit["unsigned"]["ement_e2ee"]["repairs"], "$orig");
+        assert_eq!(
+            edit["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["decrypted"],
+            true
+        );
+        assert_eq!(
+            edit["unsigned"]["io.github.bhwdev.ematrix.e2ee"]["repairs"],
+            "$orig"
+        );
     }
 
     #[test]
@@ -554,8 +562,8 @@ mod tests {
     #[test]
     fn placeholders_delivered_again_still_await_their_repair() {
         let body = json!({ "rooms": { "join": { "!a:hs": { "timeline": { "events": [
-            { "event_id": "$plain", "unsigned": { "ement_e2ee": { "decrypted": true } } },
-            { "event_id": "$utd", "unsigned": { "ement_e2ee": { "utd": true } } },
+            { "event_id": "$plain", "unsigned": { "io.github.bhwdev.ematrix.e2ee": { "decrypted": true } } },
+            { "event_id": "$utd", "unsigned": { "io.github.bhwdev.ematrix.e2ee": { "utd": true } } },
         ] } } } } });
         let ids = delivered_event_ids(&body);
         assert!(ids.contains("$plain"));

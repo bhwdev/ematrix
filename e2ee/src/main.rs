@@ -27,7 +27,7 @@ use tracing_subscriber::{EnvFilter, Layer as _};
 use crate::config::Config;
 
 #[derive(Parser)]
-#[command(name = "ement-e2ee", version, about)]
+#[command(name = "ematrix-e2ee", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -42,7 +42,7 @@ enum Command {
     /// Talk to a running proxy's admin API.
     Ctl(CtlArgs),
     /// First-time setup: find the homeserver, write the config, and print
-    /// how to run the proxy and connect ement through it.
+    /// how to run the proxy and connect ematrix through it.
     Setup(setup::SetupArgs),
     /// Show where a proxy started with this config would listen and keep
     /// its stores, without starting one.
@@ -51,7 +51,7 @@ enum Command {
 
 #[derive(Args, Default, Clone)]
 pub struct ServeArgs {
-    /// Path to config file (default: ~/.config/ement-e2ee/config.toml)
+    /// Path to config file (default: ~/.config/ematrix-e2ee/config.toml)
     #[arg(long)]
     config: Option<std::path::PathBuf>,
     /// Listen address, e.g. 127.0.0.1:8009
@@ -60,10 +60,10 @@ pub struct ServeArgs {
     /// Upstream homeserver URL, e.g. https://matrix.example.org
     #[arg(long)]
     homeserver: Option<String>,
-    /// Directory for crypto stores (default: ~/.local/share/ement-e2ee)
+    /// Directory for crypto stores (default: ~/.local/share/ematrix-e2ee)
     #[arg(long)]
     store_dir: Option<std::path::PathBuf>,
-    /// Log filter, e.g. info or ement_e2ee=debug
+    /// Log filter, e.g. info or ematrix_e2ee=debug
     #[arg(long)]
     log_level: Option<String>,
     /// Shut down when standard input reaches end of file: run as the child
@@ -75,7 +75,7 @@ pub struct ServeArgs {
 
 #[derive(Args)]
 pub struct InfoArgs {
-    /// Path to config file (default: ~/.config/ement-e2ee/config.toml)
+    /// Path to config file (default: ~/.config/ematrix-e2ee/config.toml)
     #[arg(long)]
     config: Option<std::path::PathBuf>,
     /// Print JSON, for programs.
@@ -86,7 +86,7 @@ pub struct InfoArgs {
 #[derive(Args)]
 pub struct CtlArgs {
     /// Path to the proxy's config file (default:
-    /// ~/.config/ement-e2ee/config.toml); its `listen` and `admin_token` tell
+    /// ~/.config/ematrix-e2ee/config.toml); its `listen` and `admin_token` tell
     /// ctl how to reach the proxy.
     #[arg(long)]
     config: Option<std::path::PathBuf>,
@@ -169,7 +169,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         Ok(())
     });
 
-    tracing::info!(listen = %config.listen, homeserver = %config.homeserver, "starting ement-e2ee");
+    tracing::info!(listen = %config.listen, homeserver = %config.homeserver, "starting ematrix-e2ee");
     if let Some(mode) = store_guard.tightened_from {
         tracing::warn!(
             store_dir = %config.store_dir.display(),
@@ -197,7 +197,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let router = proxy::router(state);
 
     // Stop accepting on a shutdown signal and let in-flight requests finish,
-    // but not forever: ement's /sync long-polls would hold the process open
+    // but not forever: ematrix's /sync long-polls would hold the process open
     // for up to their full timeout.
     let (signalled_tx, signalled_rx) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -311,7 +311,7 @@ mod tests {
     use clap::CommandFactory as _;
 
     fn parse(args: &[&str]) -> Cli {
-        Cli::try_parse_from(std::iter::once(&"ement-e2ee").chain(args)).unwrap()
+        Cli::try_parse_from(std::iter::once(&"ematrix-e2ee").chain(args)).unwrap()
     }
 
     #[test]
@@ -423,7 +423,7 @@ mod tests {
             &["ctl", "debug", "room", "!room:example.org"],
             &["ctl", "debug", "event", "!room:example.org", "$event"],
             &["ctl", "debug", "logs", "--level", "warn", "--limit", "5"],
-            &["ctl", "debug", "log-level", "ement_e2ee=trace"],
+            &["ctl", "debug", "log-level", "ematrix_e2ee=trace"],
             &["ctl", "debug", "report", "--output", "report.json"],
         ] {
             let cli = parse(args);
@@ -443,7 +443,7 @@ mod tests {
         let cli = parse(&[
             "ctl",
             "--config",
-            "/etc/ement.toml",
+            "/etc/ematrix.toml",
             "--proxy",
             "http://[::1]:9",
             "status",
@@ -452,7 +452,7 @@ mod tests {
             panic!("expected ctl");
         };
         assert_eq!(args.proxy.as_deref(), Some("http://[::1]:9"));
-        assert_eq!(args.config, Some("/etc/ement.toml".into()));
+        assert_eq!(args.config, Some("/etc/ematrix.toml".into()));
     }
 
     #[test]
@@ -491,7 +491,7 @@ mod tests {
             &["setup", "--yes"],
             &["frobnicate"],
         ] {
-            let result = Cli::try_parse_from(std::iter::once(&"ement-e2ee").chain(args));
+            let result = Cli::try_parse_from(std::iter::once(&"ematrix-e2ee").chain(args));
             assert!(result.is_err(), "{args:?}");
         }
     }

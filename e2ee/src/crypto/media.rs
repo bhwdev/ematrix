@@ -205,7 +205,7 @@ pub async fn handle_upload(
 }
 
 /// Intercept media downloads (both the authenticated client/v1 path and the
-/// legacy tokenless path ement uses for avatars): decrypt when the mxc is in
+/// legacy tokenless path ematrix uses for avatars): decrypt when the mxc is in
 /// the key cache, otherwise relay the plaintext bytes.
 pub async fn handle_download(
     state: &AppState,
@@ -347,7 +347,7 @@ pub fn rewrite_content_for_encrypted_room(ctx: &AccountContext, content: &mut Va
     };
     content_obj.remove("url");
     content_obj.insert("file".into(), file);
-    // Make sure the mimetype survives (ement may not set info at all).
+    // Make sure the mimetype survives (ematrix may not set info at all).
     if let Some(mimetype) = &entry.mimetype {
         let info = content_obj
             .entry("info")
@@ -360,7 +360,7 @@ pub fn rewrite_content_for_encrypted_room(ctx: &AccountContext, content: &mut Va
 }
 
 /// Incoming content rewrite after decryption: harvest keys from `file` /
-/// `info.thumbnail_file` and expose plain `url`s so ement's media rendering
+/// `info.thumbnail_file` and expose plain `url`s so ematrix's media rendering
 /// works unchanged (downloads come back through handle_download).
 pub fn harvest_and_rewrite_decrypted(ctx: &AccountContext, event: &mut Value) {
     let Some(content) = event.get_mut("content").and_then(Value::as_object_mut) else {
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn cache_round_trip() {
-        let dir = std::env::temp_dir().join(format!("ement-e2ee-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ematrix-e2ee-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cache = MediaKeyCache::open(&dir.join("media.sqlite")).unwrap();
 

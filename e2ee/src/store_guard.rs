@@ -106,7 +106,7 @@ pub fn check_crypto_store_schema(dir: &Path) -> anyhow::Result<()> {
     match schema {
         Some(schema) if schema > CRYPTO_STORE_SCHEMA => anyhow::bail!(
             "the crypto store {} has schema version {schema}, newer than the {CRYPTO_STORE_SCHEMA} \
-             this ement-e2ee {} can use: a newer ement-e2ee has used it. Install that one again \
+             this ematrix-e2ee {} can use: a newer ematrix-e2ee has used it. Install that one again \
              (or newer), or move {} away to start over as a new device",
             path.display(),
             env!("CARGO_PKG_VERSION"),
@@ -178,7 +178,7 @@ fn lock(store_dir: &Path) -> anyhow::Result<File> {
             let _ = file.read_to_string(&mut holder);
             let holder = match holder.trim() {
                 "" => "another process".to_owned(),
-                pid => format!("another ement-e2ee (pid {pid})"),
+                pid => format!("another ematrix-e2ee (pid {pid})"),
             };
             anyhow::bail!(
                 "the store directory {} is in use by {holder}; only one proxy may use it at a time",
@@ -206,14 +206,14 @@ fn raise_marker(store_dir: &Path, running: &str) -> anyhow::Result<()> {
             let recorded = text.trim();
             let Some(recorded_version) = parse_version(recorded) else {
                 anyhow::bail!(
-                    "{} does not hold a version ({recorded:?}); delete it if no ement-e2ee newer \
+                    "{} does not hold a version ({recorded:?}); delete it if no ematrix-e2ee newer \
                      than {running} has used this store",
                     path.display()
                 );
             };
             if recorded_version > running_version {
                 anyhow::bail!(
-                    "store was last used by ement-e2ee {recorded}, newer than this {running}; \
+                    "store was last used by ematrix-e2ee {recorded}, newer than this {running}; \
                      install ≥ {recorded} (if you are certain, delete {})",
                     path.display()
                 );
@@ -306,7 +306,7 @@ mod tests {
         drop(claim_as(dir.path(), "0.19.0").unwrap());
         let error = format!("{:#}", claim_as(dir.path(), "0.18.0").unwrap_err());
         assert!(
-            error.contains("store was last used by ement-e2ee 0.19.0, newer than this 0.18.0"),
+            error.contains("store was last used by ematrix-e2ee 0.19.0, newer than this 0.18.0"),
             "{error}"
         );
         assert!(error.contains("install ≥ 0.19.0"), "{error}");

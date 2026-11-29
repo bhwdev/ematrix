@@ -1,7 +1,7 @@
-#+title: ement-e2ee
+#+title: ematrix-e2ee
 #+options: ^:{}
 
-Enables full end-to-end encryption support for Emacs Matrix client [[https://github.com/alphapapa/ement.el][ement.el]]. It
+Enables full end-to-end encryption support for Emacs Matrix client [[https://github.com/alphapapa/ement.el][ematrix.el]]. It
 uses the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]] instead of the deprecated libolm/pantalaimon.
 
 Tested against the [[https://github.com/matrix-org/complement][official compliance test suite]].
@@ -11,13 +11,13 @@ Tested against the [[https://github.com/matrix-org/complement][official complian
 - [[https://github.com/matrix-org/matrix-spec-proposals/pull/2676][MSC2676]] (no unauthorized edits)
 - [[https://github.com/matrix-org/matrix-spec-proposals/pull/2399][MSC2399]] (withheld keys)
 
-The Emacs package =ement-e2ee.el=, in this repository, installs the proxy,
-runs it while ement needs it and routes ement through it: after
-~M-x ement-e2ee-install~, ~M-x ement-connect~ works as before, with
+The Emacs package =ematrix-e2ee.el=, in this repository, installs the proxy,
+runs it while ematrix needs it and routes ematrix through it: after
+~M-x ematrix-e2ee-install~, ~M-x ematrix-connect~ works as before, with
 encryption.
 
 #+begin_example
-Emacs / ement.el  ──plain HTTP──▶  ement-e2ee (localhost)  ──HTTPS──▶  homeserver
+Emacs / ematrix.el  ──plain HTTP──▶  ematrix-e2ee (localhost)  ──HTTPS──▶  homeserver
                                    · decrypts m.room.encrypted in sync/history
                                    · encrypts your sends (megolm)
                                    · device keys, to-device, key requests
@@ -34,48 +34,48 @@ Emacs / ement.el  ──plain HTTP──▶  ement-e2ee (localhost)  ──HTTPS
 - *Send*: transparently encrypts everything sent into encrypted rooms
   (messages, edits, reactions), including establishing olm sessions and
   sharing megolm keys with full (not lazy-loaded) room membership.
-- *Join your existing identity*: ~M-x ement-e2ee-bootstrap~ (or
+- *Join your existing identity*: ~M-x ematrix-e2ee-bootstrap~ (or
   ~ctl bootstrap~) takes your recovery key or passphrase, imports your
   cross-signing keys from SSSS, signs this device (green shield in Element),
   and restores your history keys from server-side key backup. New room keys
   are backed up automatically afterwards.
 - *Verification*: emoji (SAS) verification against your other devices via
-  ~M-x ement-e2ee-verify~ (~ctl verify~), which asks one question: do the
+  ~M-x ematrix-e2ee-verify~ (~ctl verify~), which asks one question: do the
   emoji match?
-- *Diagnostics*: ~M-x ement-e2ee-check~ (~ctl debug check~) tests the
+- *Diagnostics*: ~M-x ematrix-e2ee-check~ (~ctl debug check~) tests the
   whole chain and names the remedy for each problem; further subcommands look
   into a room, an event, the device lists or the logs.
 - *Media*: uploads are encrypted (spec ~EncryptedFile~, AES-CTR), downloads
-  decrypted on the fly — including ement's tokenless avatar fetches. Media
+  decrypted on the fly — including ematrix's tokenless avatar fetches. Media
   sent to unencrypted rooms is re-uploaded as plaintext automatically.
 - *Multi-account*: sessions are keyed by access token; each gets its own
-  sqlite crypto store under =~/.local/share/ement-e2ee/=.
+  sqlite crypto store under =~/.local/share/ematrix-e2ee/=.
 
 * Install
 
 ** The Emacs package
 
 Install it from Git, with whichever package manager you use (it needs Emacs
-28.1 or newer, ement 0.16 or newer, and plz):
+28.1 or newer, ematrix 0.16 or newer, and plz):
 
 #+begin_src emacs-lisp
 ;; package-vc (Emacs 29+)
-(package-vc-install "https://github.com/bhwdev/ement-e2ee")
+(package-vc-install "https://github.com/bhwdev/ematrix")
 ;; or, Emacs 30+:
-(use-package ement-e2ee
-  :vc (:url "https://github.com/bhwdev/ement-e2ee"))
+(use-package ematrix-e2ee
+  :vc (:url "https://github.com/bhwdev/ematrix"))
 
 ;; straight.el
-(straight-use-package '(ement-e2ee :host github :repo "bhwdev/ement-e2ee"))
+(straight-use-package '(ematrix-e2ee :host github :repo "bhwdev/ematrix"))
 
 ;; elpaca
-(elpaca (ement-e2ee :host github :repo "bhwdev/ement-e2ee"))
+(elpaca (ematrix-e2ee :host github :repo "bhwdev/ematrix"))
 #+end_src
 
 Then run:
 
 #+begin_example
-M-x ement-e2ee-install
+M-x ematrix-e2ee-install
 #+end_example
 
 It will
@@ -84,80 +84,80 @@ It will
    prebuilt binary (static Linux x86_64 and aarch64, Apple Silicon macOS),
    checked against the release's =SHA256SUMS= before it is used; or *build*
    it with ~cargo install --locked~ (Rust ≥ 1.96), from the package's own
-   checkout when its version matches. It goes to =ement-e2ee/VERSION/bin/=
-   under ~user-emacs-directory~ (~ement-e2ee-binary-directory~). A new
-   enough ~ement-e2ee~ on ~exec-path~, or ~ement-e2ee-program~, is used
+   checkout when its version matches. It goes to =ematrix-e2ee/VERSION/bin/=
+   under ~user-emacs-directory~ (~ematrix-e2ee-binary-directory~). A new
+   enough ~ematrix-e2ee~ on ~exec-path~, or ~ematrix-e2ee-program~, is used
    instead;
 2. asks for your Matrix user ID and writes the proxy's config, unless there
-   is one (~ement-e2ee setup~, below);
-3. turns on ~ement-e2ee-mode~, and offers to keep it on in future sessions
-   (with Customize). With use-package, ~:config (ement-e2ee-mode)~ does the
+   is one (~ematrix-e2ee setup~, below);
+3. turns on ~ematrix-e2ee-mode~, and offers to keep it on in future sessions
+   (with Customize). With use-package, ~:config (ematrix-e2ee-mode)~ does the
    same.
 
-Then ~M-x ement-connect~, as usual. Once connected, join your encrypted
-identity with ~M-x ement-e2ee-bootstrap~ (it asks for the recovery key) and,
-optionally, verify the device with ~M-x ement-e2ee-verify~; after the first
+Then ~M-x ematrix-connect~, as usual. Once connected, join your encrypted
+identity with ~M-x ematrix-e2ee-bootstrap~ (it asks for the recovery key) and,
+optionally, verify the device with ~M-x ematrix-e2ee-verify~; after the first
 sync, a device that is not cross-signed yet gets a hint to do so. c.f. [[*Manual Setup][Manual Setup]].
 
 The prebuilt binaries carry a build-provenance attestation, which ties them
 to the release workflow run that built them:
 
 #+begin_src sh
-gh attestation verify ement-e2ee-x86_64-unknown-linux-musl -R bhwdev/ement-e2ee
+gh attestation verify ematrix-e2ee-x86_64-unknown-linux-musl -R bhwdev/ematrix
 #+end_src
 
-Elsewhere (Intel macOS, other Unix systems) ~ement-e2ee-install~ offers the
+Elsewhere (Intel macOS, other Unix systems) ~ematrix-e2ee-install~ offers the
 cargo build only. Native Windows is not supported but WSL is.
 
 ** What the mode does
 
-- ~ement-connect~ starts the proxy when an account it routes needs it
-  (~ement-e2ee-accounts~: all, or a list of user IDs), points the session at
-  it (also a session ement saved earlier) and waits until it answers. A
-  missing binary or config is dealt with first, as ~ement-e2ee-auto-install~
+- ~ematrix-connect~ starts the proxy when an account it routes needs it
+  (~ematrix-e2ee-accounts~: all, or a list of user IDs), points the session at
+  it (also a session ematrix saved earlier) and waits until it answers. A
+  missing binary or config is dealt with first, as ~ematrix-e2ee-auto-install~
   says (ask, by default).
-- The proxy runs as a subprocess of Emacs, its output in the =*ement-e2ee*=
-  buffer (~M-x ement-e2ee-log~). When it dies, Emacs restarts it, backing off
-  (1 s, 2 s, 4 s, … at most 60 s), and resumes ement's syncs, which ement
+- The proxy runs as a subprocess of Emacs, its output in the =*ematrix-e2ee*=
+  buffer (~M-x ematrix-e2ee-log~). When it dies, Emacs restarts it, backing off
+  (1 s, 2 s, 4 s, … at most 60 s), and resumes ematrix's syncs, which ematrix
   itself gives up after a failed connection. After four failed starts in a
   row it stops trying and shows a warning with the proxy's last words.
 - When the last session using it disconnects, the proxy is stopped
-  (~ement-e2ee-stop-on-disconnect~). When Emacs exits, however it exits, the
+  (~ematrix-e2ee-stop-on-disconnect~). When Emacs exits, however it exits, the
   proxy follows: on SIGHUP, or when its standard input, a pipe from Emacs,
   reaches end of file.
 - A proxy already running on the configured port (from another Emacs, or
   started by hand) is used rather than a second one started, and replaced
   when it disappears. Only a proxy this Emacs started is stopped
   automatically.
-- Turning the mode off leaves a running proxy alone; ement's saved sessions
+- Turning the mode off leaves a running proxy alone; ematrix's saved sessions
   keep pointing at it.
-- After an update of the package, the first ~ement-connect~ gets the binary
-  the new version needs, as ~ement-e2ee-auto-install~ says (by default it
+- After an update of the package, the first ~ematrix-connect~ gets the binary
+  the new version needs, as ~ematrix-e2ee-auto-install~ says (by default it
   asks, naming the version installed), and restarts a proxy this Emacs runs
   with it, or replaces an older one found running, after asking. Once the
-  new proxy answers, the older binaries under ~ement-e2ee-binary-directory~
+  new proxy answers, the older binaries under ~ematrix-e2ee-binary-directory~
   are deleted: it has marked the store as its own, so they would refuse to
   start there anyway. The config, and the store with its device, are kept.
-- For multi-account support: see ement-e2ee-accounts. This defaults to 't' but
+- For multi-account support: see ematrix-e2ee-accounts. This defaults to 't' but
   can take an alist of accounts you want to route through the proxy.
 
 Commands:
 
 | Command                                 | What it does                                                                |
 |-----------------------------------------+-----------------------------------------------------------------------------|
-| ~ement-e2ee-install~                    | get the binary and config, turn the mode on (~C-u~: fetch the binary again) |
-| ~ement-e2ee-setup~                      | write the config afresh, for another account or homeserver                  |
-| ~ement-e2ee-bootstrap~                  | join your encrypted identity with the recovery key                          |
-| ~ement-e2ee-verify~                     | emoji-verify against another device, in a comint buffer                     |
-| ~ement-e2ee-check~                      | ~ctl debug check~: what is wrong, and the remedy                            |
-| ~ement-e2ee-status~                     | ~ctl status~: sessions, cross-signing, key backup                           |
-| ~ement-e2ee-log~                        | the proxy's log                                                             |
-| ~ement-e2ee-start~, ~-stop~, ~-restart~ | by hand                                                                     |
-| ~ement-e2ee-delete-old-binaries~        | remove binaries of older versions                                           |
+| ~ematrix-e2ee-install~                    | get the binary and config, turn the mode on (~C-u~: fetch the binary again) |
+| ~ematrix-e2ee-setup~                      | write the config afresh, for another account or homeserver                  |
+| ~ematrix-e2ee-bootstrap~                  | join your encrypted identity with the recovery key                          |
+| ~ematrix-e2ee-verify~                     | emoji-verify against another device, in a comint buffer                     |
+| ~ematrix-e2ee-check~                      | ~ctl debug check~: what is wrong, and the remedy                            |
+| ~ematrix-e2ee-status~                     | ~ctl status~: sessions, cross-signing, key backup                           |
+| ~ematrix-e2ee-log~                        | the proxy's log                                                             |
+| ~ematrix-e2ee-start~, ~-stop~, ~-restart~ | by hand                                                                     |
+| ~ematrix-e2ee-delete-old-binaries~        | remove binaries of older versions                                           |
 
-Settings are in ~M-x customize-group RET ement-e2ee~; among them
-~ement-e2ee-config-file~ (another config file), ~ement-e2ee-serve-arguments~
-(e.g. ~("--log-level" "debug")~) and ~ement-e2ee-startup-timeout~. One proxy
+Settings are in ~M-x customize-group RET ematrix-e2ee~; among them
+~ematrix-e2ee-config-file~ (another config file), ~ematrix-e2ee-serve-arguments~
+(e.g. ~("--log-level" "debug")~) and ~ematrix-e2ee-startup-timeout~. One proxy
 serves one homeserver: route only accounts on the homeserver in its config.
 
 ** Manual Setup
@@ -172,26 +172,26 @@ checkout =v0.18.0= or use a static prebuilt binary. That refuses a store 0.19
 or later has used.
 
 #+begin_src sh
-cargo install --locked --path .   # puts ement-e2ee on ~/.cargo/bin
+cargo install --locked --path .   # puts ematrix-e2ee on ~/.cargo/bin
 #+end_src
 
 Then
 
 #+begin_src sh
-ement-e2ee setup --user-id @you:example.org
+ematrix-e2ee setup --user-id @you:example.org
 #+end_src
 
 finds your homeserver (via =.well-known=), writes
-=~/.config/ement-e2ee/config.toml=, and prints how to start the proxy and the
-~ement-connect~ form to evaluate in Emacs. ~--homeserver URL~ skips
+=~/.config/ematrix-e2ee/config.toml=, and prints how to start the proxy and the
+~ematrix-connect~ form to evaluate in Emacs. ~--homeserver URL~ skips
 discovery, and an existing config is kept unless ~--force~ is given. Then run
-the proxy, connect ement through it and, with ement connected:
+the proxy, connect ematrix through it and, with ematrix connected:
 
 #+begin_src sh
-ement-e2ee serve             # in a terminal of its own
-ement-e2ee ctl bootstrap     # join your encrypted identity (asks for the recovery key)
-ement-e2ee ctl verify        # optional: emoji-verify against another device
-ement-e2ee ctl debug check   # is everything in order?
+ematrix-e2ee serve             # in a terminal of its own
+ematrix-e2ee ctl bootstrap     # join your encrypted identity (asks for the recovery key)
+ematrix-e2ee ctl verify        # optional: emoji-verify against another device
+ematrix-e2ee ctl debug check   # is everything in order?
 #+end_src
 
 ~ctl bootstrap~ imports your cross-signing keys from secret storage, signs
@@ -199,27 +199,27 @@ this device and restores your key backup; the recovery key is prompted for
 (or read from ~--recovery-key-file~), never passed via argv.
 
 ~ctl verify~ waits for a verification started on your other device (in
-Element: Settings → Sessions → the ement session → Verify), or starts one
+Element: Settings → Sessions → the ematrix session → Verify), or starts one
 itself with ~--device DEVICEID~. It shows the emoji, asks whether the other
-device shows the same, and reports the result. Keep ement connected while it
+device shows the same, and reports the result. Keep ematrix connected while it
 runs.
 
 To write the config by hand instead of with ~setup~:
 
 #+begin_src sh
-mkdir -p ~/.config/ement-e2ee
-cp config.example.toml ~/.config/ement-e2ee/config.toml
-$EDITOR ~/.config/ement-e2ee/config.toml   # set homeserver
+mkdir -p ~/.config/ematrix-e2ee
+cp config.example.toml ~/.config/ematrix-e2ee/config.toml
+$EDITOR ~/.config/ematrix-e2ee/config.toml   # set homeserver
 #+end_src
 
 and connect with
 
 #+begin_src emacs-lisp
-(ement-connect :user-id "@you:example.org"
+(ematrix-connect :user-id "@you:example.org"
                :uri-prefix "http://localhost:8009")
 #+end_src
 
-On first sync the proxy registers device keys for ement's device; it shows
+On first sync the proxy registers device keys for ematrix's device; it shows
 up in Element → Settings → Sessions.
 
 * Configuration
@@ -229,19 +229,19 @@ up in Element → Settings → Sessions.
 - ~store_passphrase_command~ — a shell command that prints the passphrase
   encrypting the crypto store (~pass show …~, ~secret-tool lookup …~), so it
   need not sit in the file. ~store_passphrase~ holds it directly instead.
-- ~admin_token~ — the token the ~/_ement~ admin API requires. Without it,
+- ~admin_token~ — the token the ~/_ematrix~ admin API requires. Without it,
   the proxy draws a new one each time it starts and writes it to
   =.admin-token= in the store directory. ~ctl~ finds it either way, and the
   listen address, through the same config file (~ctl --config FILE~ for a
   non-default one). By hand: ~curl -H "Authorization: Bearer $(cat
-  ~/.local/share/ement-e2ee/.admin-token)" http://127.0.0.1:8009/_ement/status~.
+  ~/.local/share/ematrix-e2ee/.admin-token)" http://127.0.0.1:8009/_ematrix/status~.
 - ~store_dir~ — a leading =~= is expanded.
 
 ~homeserver~ has to be https; plain http is accepted only for a homeserver on
 this machine (127.0.0.1, ::1, localhost), and redirects from https to http
 are not followed.
 
-~ement-e2ee info [--json]~ shows what a proxy started with the config would
+~ematrix-e2ee info [--json]~ shows what a proxy started with the config would
 use: the listen address and URL, the homeserver, the store directory.
 
 The proxy shuts down cleanly on SIGINT, SIGTERM and SIGHUP, and, with
@@ -251,44 +251,44 @@ reaches end of file; requests in flight get three seconds to finish.
 * Admin CLI
 
 #+begin_example
-ement-e2ee info [--json]
-ement-e2ee ctl status
-ement-e2ee ctl bootstrap [--recovery-key-file FILE]
-ement-e2ee ctl verify [--device DEVICEID] [--timeout SECS]
-ement-e2ee ctl verify list|start|show|accept|start-sas|sas-accept|confirm|mismatch|cancel
-ement-e2ee ctl keys export FILE   # passphrase-protected, Element-compatible
-ement-e2ee ctl keys import FILE
-ement-e2ee ctl debug check|session|devices|room|event|logs|log-level|report
+ematrix-e2ee info [--json]
+ematrix-e2ee ctl status
+ematrix-e2ee ctl bootstrap [--recovery-key-file FILE]
+ematrix-e2ee ctl verify [--device DEVICEID] [--timeout SECS]
+ematrix-e2ee ctl verify list|start|show|accept|start-sas|sas-accept|confirm|mismatch|cancel
+ematrix-e2ee ctl keys export FILE   # passphrase-protected, Element-compatible
+ematrix-e2ee ctl keys import FILE
+ematrix-e2ee ctl debug check|session|devices|room|event|logs|log-level|report
 #+end_example
 
-The CLI talks to ~/_ement/*~ on the proxy's listen address, which it takes
+The CLI talks to ~/_ematrix/*~ on the proxy's listen address, which it takes
 from the config file (~--proxy URL~ overrides it). The ~verify~ subcommands
-perform single steps of a flow, for scripting. ~GET /_ement/version~ (name,
+perform single steps of a flow, for scripting. ~GET /_ematrix/version~ (name,
 version and process ID) is the one route open without the admin token: it is
 how Emacs tells the proxy from anything else on the port. Asked with
 ~?nonce=HEX~, it adds a ~proof~: the HMAC-SHA256, keyed with the admin token,
-of =ement-e2ee version ADDRESS NONCE=. Emacs uses a proxy only if it can
+of =ematrix-e2ee version ADDRESS NONCE=. Emacs uses a proxy only if it can
 check that proof against the token file of its config's store directory,
 which only its owner can read. A process of another user, or a Windows one
 under WSL2, that takes the port first cannot pass it, and so never gets
-ement's password and access tokens.
+ematrix's password and access tokens.
 
 * Debugging
 
-Start with ~M-x ement-e2ee-check~ (~ement-e2ee ctl debug check~). It tests the homeserver connection,
+Start with ~M-x ematrix-e2ee-check~ (~ematrix-e2ee ctl debug check~). It tests the homeserver connection,
 the clock, the access token, the published device keys and one-time keys,
-cross-signing, the key backup, whether ement is syncing and the messages
+cross-signing, the key backup, whether ematrix is syncing and the messages
 still waiting for keys, and prints what to do about each problem; it exits non-zero
 if a check fails. Then, as needed:
 
 #+begin_example
-ement-e2ee ctl debug event ROOM_ID EVENT_ID   # why this message does (not) decrypt, and the fix
-ement-e2ee ctl debug room ROOM_ID             # encryption settings, recipients' devices, placeholders
-ement-e2ee ctl debug devices [USER_ID]        # devices and how far each is trusted
-ement-e2ee ctl debug session                  # sync activity, counters, pending work
-ement-e2ee ctl debug logs [--level warn]      # recent log lines, kept in memory
-ement-e2ee ctl debug log-level ement_e2ee=debug   # change the log filter without a restart
-ement-e2ee ctl debug report --output FILE     # all of it as JSON, for a bug report
+ematrix-e2ee ctl debug event ROOM_ID EVENT_ID   # why this message does (not) decrypt, and the fix
+ematrix-e2ee ctl debug room ROOM_ID             # encryption settings, recipients' devices, placeholders
+ematrix-e2ee ctl debug devices [USER_ID]        # devices and how far each is trusted
+ematrix-e2ee ctl debug session                  # sync activity, counters, pending work
+ematrix-e2ee ctl debug logs [--level warn]      # recent log lines, kept in memory
+ematrix-e2ee ctl debug log-level ematrix_e2ee=debug   # change the log filter without a restart
+ematrix-e2ee ctl debug report --output FILE     # all of it as JSON, for a bug report
 #+end_example
 
 Every subcommand takes ~--json~ for the proxy's raw answer and ~--user-id~
@@ -299,33 +299,33 @@ Matrix IDs and public keys, but no tokens, passphrases or private keys.
 
 - *Late keys repair placeholders in place, as edits.* When the key for an
   "undecryptable" placeholder arrives (from the sender, another device, a key
-  import or ~ctl bootstrap~), the proxy hands ement an edit that replaces the
-  placeholder, so the message carries ement's ~[edited]~ marker. Reactions
+  import or ~ctl bootstrap~), the proxy hands ematrix an edit that replaces the
+  placeholder, so the message carries ematrix's ~[edited]~ marker. Reactions
   and other non-message events become a one-line note instead; reopening the
   room renders them properly. Placeholders in the notifications buffer are
   not repaired, and the proxy forgets which placeholders it has handed out
   when it restarts.
-- *The proxy only pumps crypto while ement is syncing* (its long-poll is the
+- *The proxy only pumps crypto while ematrix is syncing* (its long-poll is the
   heartbeat): room keys and verification messages reach the proxy inside
-  ement's ~/sync~ responses. Keep ement connected during ~ctl verify~;
+  ematrix's ~/sync~ responses. Keep ematrix connected during ~ctl verify~;
   ~ctl debug check~ warns when it has not synced for two minutes.
-- *Session restore*: if you use ~ement-save-sessions~, the proxy re-learns
+- *Session restore*: if you use ~ematrix-save-sessions~, the proxy re-learns
   the session from the token via ~/account/whoami~ — nothing to do. If you
   log out (token invalidated), the session is evicted; log in through the
   proxy again. A saved session whose store is gone is refused: see
   [[#devices][Devices]].
-- *Tokenless media* (room avatars): ement fetches these without auth; the
+- *Tokenless media* (room avatars): ematrix fetches these without auth; the
   proxy borrows an active session's token upstream. With zero sessions they
   pass through untouched.
 - *Trust model*: the proxy decrypts regardless of sender-device trust
-  (ement has no UI to distinguish) and shares room keys with all devices in
+  (ematrix has no UI to distinguish) and shares room keys with all devices in
   the room, like other clients' defaults.
 - *Fail closed*: what the proxy cannot encrypt, it does not pass on. When
-  it cannot set up the session of ement's token (the store does not open,
+  it cannot set up the session of ematrix's token (the store does not open,
   the homeserver does not answer), syncs, sends and uploads get an error
   (502) instead of going through in the clear; the log says why. A request
   that a homeserver, or a reverse proxy in front of it, may take for a send
-  or an upload, but not in the form ement sends them (Synapse's
+  or an upload, but not in the form ematrix sends them (Synapse's
   ~POST .../send/TYPE~, asynchronous uploads, paths with dot segments,
   backslashes or doubled slashes), is turned away (400).
 - *WSL2*: keep the clock NTP-synced (crypto is timestamp-sensitive), bind
@@ -342,7 +342,7 @@ Matrix IDs and public keys, but no tokens, passphrases or private keys.
   relation (edit, reply, reaction) is the one in the clear, as the homeserver
   and Element see it. Encrypted events of types only the homeserver sends
   (state, redactions, receipts, typing) are shown as a notice saying so:
-  otherwise any member of a room could rename it for ement, change who is
+  otherwise any member of a room could rename it for ematrix, change who is
   in it and what they are called, or hide others' messages.
 
 * Devices
@@ -352,45 +352,45 @@ Matrix IDs and public keys, but no tokens, passphrases or private keys.
 
 A device keeps its identity keys for life. Other clients never accept new
 keys for a device ID they know, and Synapse keeps the cross-signing signature
-made over the old ones and ignores every later one. ement, though, asks for
+made over the old ones and ignores every later one. ematrix, though, asks for
 the same device ID on every login, whatever has become of the store. So the
 proxy decides which device a login is:
 
 - *There is a store for it*: the login continues that device, however often
-  ement logs in. If the session was signed out from another client in the
+  ematrix logs in. If the session was signed out from another client in the
   meantime, the proxy publishes the device's keys again; it is the same
   device as before.
 - *There is none* (the first login, or the store directory was deleted):
   the login is a new device, under an ID the homeserver assigns. Verify it
   (~ctl bootstrap~), and sign the old session out from another client.
 
-A session that arrives without a login — one ement saved and restored — is
+A session that arrives without a login — one ematrix saved and restored — is
 refused when its device has keys on the homeserver that the proxy does not
 hold: the store directory was deleted, or another program has used the
-session. Those keys cannot be replaced. ement's sync then fails, and
-~ctl debug check~ says why; ~C-u M-x ement-connect~ logs in again, as a new
+session. Those keys cannot be replaced. ematrix's sync then fails, and
+~ctl debug check~ says why; ~C-u M-x ematrix-connect~ logs in again, as a new
 device.
 
-To start over: sign the ement session out from another client, delete its
+To start over: sign the ematrix session out from another client, delete its
 store directory, connect again.
 
 * Storage
 
-=~/.local/share/ement-e2ee/{user}/{device}/=:
+=~/.local/share/ematrix-e2ee/{user}/{device}/=:
 
 - =matrix-sdk-crypto.sqlite3= — olm account, sessions, room keys, trust state
   (optionally encrypted with ~store_passphrase~).
 - =media.sqlite= — mxc → attachment encryption keys (needed to decrypt media
   you've received/sent; deleting it makes old encrypted media undownloadable
   until re-fetched keys arrive by other means).
-- =login.json= — the device ID ement asks for at login, where the proxy chose
+- =login.json= — the device ID ematrix asks for at login, where the proxy chose
   another: how the next login finds this device again.
 
 The store directory, which the proxy keeps accessible to its owner only
 (mode 700, and everything it creates in it 600), holds =.admin-token=, the
 admin token of the proxy using it; =.lock=, which keeps a second proxy (on
 another port, say) from using the same stores while one runs; and
-=.version=, the newest ement-e2ee that has used it: an older one refuses to
+=.version=, the newest ematrix-e2ee that has used it: an older one refuses to
 start there, since it cannot read what a newer one may have migrated. It
 says which version to install; delete =.version= only if you are certain.
 Each crypto store's own schema version is checked as well (stores from
@@ -422,15 +422,15 @@ signals and end of file on standard input, exit codes, the store lock and
 version marker, ~ctl~ against a live proxy, ~info~, ~setup~. None of it needs
 a network or an account.
 
-The Emacs package's tests (=test/ement-e2ee-test.el=, ERT) run in batch
-mode with ement, plz and ement's other dependencies on the ~load-path~; the
-ones that start a real proxy need ~EMENT_E2EE_TEST_PROGRAM~:
+The Emacs package's tests (=test/ematrix-e2ee-test.el=, ERT) run in batch
+mode with ematrix, plz and ematrix's other dependencies on the ~load-path~; the
+ones that start a real proxy need ~EMATRIX_E2EE_TEST_PROGRAM~:
 
 #+begin_src sh
 cargo build
-EMENT_E2EE_TEST_PROGRAM=target/debug/ement-e2ee \
-  emacs -Q --batch -L . -L PATH/TO/ement -L PATH/TO/plz ... \
-  -l test/ement-e2ee-test.el -f ert-run-tests-batch-and-exit
+EMATRIX_E2EE_TEST_PROGRAM=target/debug/ematrix-e2ee \
+  emacs -Q --batch -L . -L PATH/TO/ematrix -L PATH/TO/plz ... \
+  -l test/ematrix-e2ee-test.el -f ert-run-tests-batch-and-exit
 #+end_src
 
 CI (=.github/workflows/ci.yml=) runs ~cargo fmt~, clippy and the tests on
@@ -442,11 +442,11 @@ package-lint on 30.2.
 
 The version follows
 [[https://github.com/matrix-org/matrix-rust-sdk/releases][matrix-rust-sdk]]'s:
-ement-e2ee 0.20.x is built on matrix-sdk-crypto 0.20.
+ematrix-e2ee 0.20.x is built on matrix-sdk-crypto 0.20.
 
 1. In one commit, set the same version in =Cargo.toml= (~version~, then
-   ~cargo build~ to update =Cargo.lock=), in =ement-e2ee.el='s
-   ~;; Version:~ header and in its ~ement-e2ee-binary-version~.
+   ~cargo build~ to update =Cargo.lock=), in =ematrix-e2ee.el='s
+   ~;; Version:~ header and in its ~ematrix-e2ee-binary-version~.
 2. Tag that commit ~vX.Y.Z~ and push the tag alone
    (~git push origin vX.Y.Z~). The release workflow
    (=.github/workflows/release.yml=) checks that the three versions and the
@@ -459,7 +459,7 @@ ement-e2ee 0.20.x is built on matrix-sdk-crypto 0.20.
 
 Whoever installs the package from Git (package-vc, straight, elpaca, MELPA
 unstable) follows the main branch, so the elisp there must always work with
-the binary its ~ement-e2ee-binary-version~ names, and that binary must be
+the binary its ~ematrix-e2ee-binary-version~ names, and that binary must be
 downloadable: raise the version only in a release commit, and let main reach
 that commit only after its release is out (step 3). Pushed earlier, main
 sends everyone who updates meanwhile to a release that is not there (they
@@ -467,7 +467,7 @@ are told to try again later). The config must stay readable by newer
 versions too, since an update keeps it and unknown keys are an error
 (~deny_unknown_fields~): give a renamed key a serde alias for its old name,
 and keep accepting a dropped one. MELPA takes the recipe
-~(ement-e2ee :fetcher github :repo "bhwdev/ement-e2ee" :files ("ement-e2ee.el"))~.
+~(ematrix-e2ee :fetcher github :repo "bhwdev/ematrix" :files ("ematrix-e2ee.el"))~.
 
 * Licence
 

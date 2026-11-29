@@ -22,7 +22,7 @@ pub async fn handle_login(state: &AppState, req: Request) -> Result<Response, Pr
         .await
         .map_err(|e| ProxyError::BadRequest(format!("failed to read login body: {e}")))?;
 
-    // ement asks for the same device ID on every login. Which device this
+    // ematrix asks for the same device ID on every login. Which device this
     // login continues, if any, depends on the stores at hand.
     let plan = device::plan_login(&state.config.store_dir, &body_bytes);
     let upstream_body = match plan.body {

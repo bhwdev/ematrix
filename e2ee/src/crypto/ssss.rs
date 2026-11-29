@@ -110,7 +110,7 @@ fn open_as_recovery_key_only(
             format!(
                 "the recovery key does not match the secret storage key (a passphrase cannot \
                  be used here: secret storage asks for {rounds} key derivation rounds, more \
-                 than the {MAX_PBKDF2_ROUNDS} ement-e2ee computes)"
+                 than the {MAX_PBKDF2_ROUNDS} ematrix-e2ee computes)"
             )
         }),
     )
