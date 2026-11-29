@@ -1598,6 +1598,8 @@ Works in major-modes `ematrix-room-mode',
     (or (name-override)
         (latest-event "m.room.name" 'name)
         (latest-event "m.room.canonical_alias" 'alias)
+        ;; Computed by the server, with heroes' display names (sliding sync).
+        (alist-get 'server-name (ematrix-room-local room))
         (heroes-name)
         (member-events-name)
         (ematrix-room-id room))))

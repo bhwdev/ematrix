@@ -59,6 +59,7 @@
 ;; This package.
 (require 'ematrix-lib)
 (require 'ematrix-e2ee)
+(require 'ematrix-sss)
 (require 'ematrix-room)
 (require 'ematrix-notifications)
 (require 'ematrix-notify)
@@ -546,6 +547,21 @@ a filter ID).  When unspecified, the value of
           (ematrix-api-error (cl-assert (equal "curl process killed" (plz-error-message (cl-third err))))
                            (message "Ematrix: Forcing new sync")))
       (user-error "Ematrix: Already syncing this session")))
+  (pcase (ematrix-session-sync-protocol session)
+    ('nil
+     ;; Not known yet how this session syncs: find out first.
+     (ematrix-sss-choose-protocol
+      session (lambda ()
+                (ematrix--sync session :quiet quiet :timeout timeout :filter filter))))
+    ((pred ematrix-sss-p)
+     (ematrix-sss-sync session :quiet quiet))
+    (_ (ematrix--sync-v3 session :quiet quiet :timeout timeout :filter filter))))
+
+(cl-defun ematrix--sync-v3 (session &key quiet
+                                    (timeout 40) ;; Give the server an extra 10 seconds.
+                                    (filter ematrix-default-sync-filter))
+  "Send /v3/sync request for SESSION.
+See `ematrix--sync' for QUIET, TIMEOUT and FILTER."
   (pcase-let* (((cl-struct ematrix-session next-batch) session)
                (params (remove
                         nil (list (list "full_state" (if next-batch "false" "true"))

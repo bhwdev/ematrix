@@ -94,6 +94,13 @@ to sort events and update other slots."
 
 ;; TODO: Convert some of these buffer-local variables into keys in one buffer-local map variable.
 
+(defvar ematrix-room-buffer-functions nil
+  "Functions called with ROOM and SESSION when a buffer is made for ROOM.
+They run in the new buffer, after its events are inserted.")
+
+(defvar ematrix-room-buffer-kill-functions nil
+  "Functions called with ROOM and SESSION when ROOM's buffer is killed.")
+
 (defvar-local ematrix-room-retro-loading nil
   "Non-nil when earlier messages are being loaded.
 Used to avoid overlapping requests.")
@@ -1976,8 +1983,10 @@ BATCH-SIZE events up to a total of LIMIT."
                                           &key (batch-size 100) (limit 1000))
   "Retrieve messages in ROOM on SESSION back from FROM to TO.
 Retrieve batches of BATCH-SIZE up to total LIMIT.  FROM and TO
-are sync batch tokens.  Used for, e.g. filling gaps in
-\"limited\" sync responses."
+are sync batch tokens; TO may be nil (sliding sync has none to
+give).  Stop at a batch with an event SESSION has already seen:
+the gap is filled.  Used for, e.g. filling gaps in \"limited\"
+sync responses."
   ;; NOTE: We don't set `ematrix-room-retro-loading' since the room may
   ;; not have a buffer.  This could theoretically allow a user to
   ;; overlap manual scrollback-induced loading of old messages with
@@ -1987,16 +1996,21 @@ are sync batch tokens.  Used for, e.g. filling gaps in
                (endpoint (format "rooms/%s/messages" (url-hexify-string id)))
                (then
                 (lambda (data)
-                  (ematrix-room-retro-callback room session data
-                                             :set-prev-batch nil)
-                  (pcase-let* (((map end chunk) data))
-		    ;; HACK: Comparing the END and TO tokens ought to
-		    ;; work for determining whether we are done
-		    ;; filling, but it isn't (maybe the server isn't
-		    ;; returning the TO token as END when there are no
-		    ;; more events), so instead we'll check the length
-		    ;; of the chunk.
-                    (unless (< (length chunk) batch-size)
+                  (let ((reached-known-p
+                         (cl-some (lambda (event)
+                                    (gethash (alist-get 'event_id event)
+                                             (ematrix-session-events session)))
+                                  (alist-get 'chunk data))))
+                    (ematrix-room-retro-callback room session data
+                                                 :set-prev-batch nil)
+                    (pcase-let* (((map end chunk) data))
+		      ;; HACK: Comparing the END and TO tokens ought to
+		      ;; work for determining whether we are done
+		      ;; filling, but it isn't (maybe the server isn't
+		      ;; returning the TO token as END when there are no
+		      ;; more events), so instead we'll check the length
+		      ;; of the chunk, and whether it reached events we have.
+                      (unless (or reached-known-p (< (length chunk) batch-size))
                       ;; More pages remain to be loaded.
                       (let ((remaining-limit (- limit batch-size)))
                         (if (not (> remaining-limit 0))
@@ -2016,18 +2030,18 @@ are sync batch tokens.  Used for, e.g. filling gaps in
                                        (ematrix-room-id room))
                                    remaining-limit)
                           (ematrix-room-retro-to-token
-                           room session end to :limit remaining-limit))))))))
+                           room session end to :limit remaining-limit)))))))))
     ;; FIXME: Remove this message after further testing.
     (message "Ematrix: Filling gap in %S (%S)"
 	     (ematrix-room-display-name room)
              (or (ematrix-room-canonical-alias room)
                  (ematrix-room-id room)))
     (ematrix-api session endpoint :timeout 30
-      :params (list (list "from" from)
-                    (list "to" to)
-                    (list "dir" "b")
+      :params (remq nil (list (list "from" from)
+                              (when to (list "to" to))
+                              (list "dir" "b")
                     (list "limit" (number-to-string batch-size))
-                    (list "filter" (json-encode ematrix-room-messages-filter)))
+                              (list "filter" (json-encode ematrix-room-messages-filter))))
       :then then
       :else (lambda (plz-error)
               (signal 'ematrix-api-error
@@ -2782,6 +2796,7 @@ data slot."
                 (map-elt (ematrix-room-local room) 'buffer) (current-buffer))
           (add-hook 'kill-buffer-hook
                     (lambda ()
+                      (run-hook-with-args 'ematrix-room-buffer-kill-functions room session)
                       (setf (map-elt (ematrix-room-local room) 'buffer) nil)
                       ;; Discard downloaded image data, which is only used for display
                       ;; in the room buffer.  The events are also stored in the
@@ -2861,7 +2876,8 @@ data slot."
             :read-event (when-let* ((event (alist-get "m.read" (ematrix-room-account-data room) nil nil #'equal)))
                           (map-nested-elt event '(content event_id)))
             :fully-read-event (when-let* ((event (alist-get "m.fully_read" (ematrix-room-account-data room) nil nil #'equal)))
-                                (map-nested-elt event '(content event_id)))))
+                                (map-nested-elt event '(content event_id))))
+          (run-hook-with-args 'ematrix-room-buffer-functions room session))
         ;; Return the buffer!
         new-buffer)))
 

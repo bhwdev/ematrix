@@ -102,14 +102,16 @@ JSON-READ-FN (passed as AS), CONNECT-TIMEOUT, TIMEOUT.
 
 Other arguments include PARAMS (used as the URL's query
 parameters), ENDPOINT-CATEGORY (added to the endpoint URL), and
-VERSION (added to the endpoint URL).
+VERSION (added to the endpoint URL, unless nil).
 
 Note that most Matrix requests expect JSON-encoded data, so
 usually the DATA argument should be passed through
 `json-encode'."
   (declare (indent defun))
   (pcase-let* (((cl-struct ematrix-session token) session)
-               (path (format "/_matrix/%s/%s/%s" endpoint-category version endpoint))
+               (path (if version
+                         (format "/_matrix/%s/%s/%s" endpoint-category version endpoint)
+                       (format "/_matrix/%s/%s" endpoint-category endpoint)))
                (query (url-build-query-string params))
                (url (concat (ematrix--base-url session) path "?" query))
                (headers (ematrix-alist "Content-Type" content-type))

@@ -11,7 +11,7 @@ trap 'rm -rf "$out"' EXIT
 cd "$root"
 if [ $# -eq 0 ]; then
   # Libraries first, in dependency order; then everything else.
-  order="ematrix-macros.el ematrix-structs.el ematrix-api.el ematrix-lib.el ematrix-room.el ematrix-notify.el ematrix-notifications.el ematrix-room-list.el"
+  order="ematrix-macros.el ematrix-structs.el ematrix-api.el ematrix-lib.el ematrix-sss-codec.el ematrix-room.el ematrix-notify.el ematrix-notifications.el ematrix-room-list.el"
   rest=$(ls *.el | grep -v -e '-autoloads\.el$' -e '-pkg\.el$')
   for f in $rest; do
     case " $order " in *" $f "*) ;; *) order="$order $f" ;; esac
