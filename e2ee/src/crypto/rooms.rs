@@ -11,14 +11,22 @@ use crate::session::AccountContext;
 
 const MEMBER_CACHE_TTL: Duration = Duration::from_secs(600);
 
+/// How long a room found unencrypted is believed to stay so. Encryption
+/// cannot be turned off, so that a room is encrypted is known for good; but
+/// that it is not may change any time, and the client's sync does not always
+/// say so: a room outside a sliding sync window, or whose m.room.encryption
+/// event a sync's state omits, would get messages sent in the clear.
+const UNENCRYPTED_CACHE_TTL: Duration = Duration::from_secs(300);
+
 /// Per-account room metadata the proxy tracks from sync traffic.
 #[derive(Default)]
 pub struct RoomTracker {
     history_visibility: RwLock<HashMap<OwnedRoomId, HistoryVisibility>>,
     members: RwLock<HashMap<OwnedRoomId, MemberCache>>,
-    /// Rooms confirmed to have no m.room.encryption state (negative cache,
-    /// invalidated when an encryption event shows up in sync).
-    unencrypted: RwLock<HashSet<OwnedRoomId>>,
+    /// Rooms confirmed to have no m.room.encryption state, and when (negative
+    /// cache, invalidated when an encryption event shows up in sync, and
+    /// after `UNENCRYPTED_CACHE_TTL`).
+    unencrypted: RwLock<HashMap<OwnedRoomId, Instant>>,
     /// Megolm session IDs for which a room key request was already sent.
     pub requested_sessions: Mutex<HashSet<String>>,
     /// Rooms the client is joined to according to its own sync stream, with
@@ -57,11 +65,22 @@ impl RoomTracker {
     }
 
     pub async fn is_known_unencrypted(&self, room_id: &RoomId) -> bool {
-        self.unencrypted.read().await.contains(room_id)
+        self.unencrypted
+            .read()
+            .await
+            .get(room_id)
+            .is_some_and(|at| at.elapsed() < UNENCRYPTED_CACHE_TTL)
     }
 
     pub async fn mark_unencrypted(&self, room_id: &RoomId) {
-        self.unencrypted.write().await.insert(room_id.to_owned());
+        self.mark_unencrypted_at(room_id, Instant::now()).await;
+    }
+
+    async fn mark_unencrypted_at(&self, room_id: &RoomId, at: Instant) {
+        self.unencrypted
+            .write()
+            .await
+            .insert(room_id.to_owned(), at);
     }
 
     async fn mark_encrypted(&self, room_id: &RoomId) {
@@ -267,6 +286,25 @@ pub async fn scan_state_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unencrypted_rooms_are_checked_again_after_a_while() {
+        let tracker = RoomTracker::default();
+        let room = ruma::room_id!("!r:example.org");
+        assert!(!tracker.is_known_unencrypted(room).await);
+        tracker.mark_unencrypted(room).await;
+        assert!(tracker.is_known_unencrypted(room).await);
+        // Found unencrypted too long ago: not believed any more.
+        let long_ago = Instant::now()
+            .checked_sub(UNENCRYPTED_CACHE_TTL + Duration::from_secs(1))
+            .unwrap();
+        tracker.mark_unencrypted_at(room, long_ago).await;
+        assert!(!tracker.is_known_unencrypted(room).await);
+        // An encryption event is believed at once.
+        tracker.mark_unencrypted(room).await;
+        tracker.mark_encrypted(room).await;
+        assert!(!tracker.is_known_unencrypted(room).await);
+    }
 
     #[test]
     fn parse_encryption_content() {
