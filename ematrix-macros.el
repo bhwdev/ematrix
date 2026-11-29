@@ -1,9 +1,10 @@
-;;; ement-macros.el --- Ement macros                 -*- lexical-binding: t; -*-
+;;; ematrix-macros.el --- Ematrix macros                 -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -33,7 +34,7 @@
 (require 'warnings)
 
 ;; NOTE: Uncomment this form and `emacs-lisp-byte-compile-and-load' the file to enable
-;; `ement-debug' messages.  This is commented out by default because, even though the
+;; `ematrix-debug' messages.  This is commented out by default because, even though the
 ;; messages are only displayed when `warning-minimum-log-level' is `:debug' at runtime, if
 ;; that is so at expansion time, the expanded macro calls format the message and check the
 ;; log level at runtime, which is not zero-cost.
@@ -42,7 +43,7 @@
 ;;   (setq-local warning-minimum-log-level nil)
 ;;   (setq-local warning-minimum-log-level :debug))
 
-(cl-defmacro ement-debug (&rest args)
+(cl-defmacro ematrix-debug (&rest args)
   "Display a debug warning showing the runtime value of ARGS.
 The warning automatically includes the name of the containing
 function, and it is only displayed if `warning-minimum-log-level'
@@ -110,7 +111,7 @@ keywords are supported:
 
 ;;;; Macros
 
-(defmacro ement-alist (&rest pairs)
+(defmacro ematrix-alist (&rest pairs)
   "Expand to an alist of the keys and values in PAIRS."
   `(list ,@(cl-loop for (key value) on pairs by #'cddr
                     collect `(cons ,key ,value))))
@@ -120,7 +121,7 @@ keywords are supported:
 ;; We could just depend on dash.el and use --first, and anaphora.el (only
 ;; on MELPA, not ELPA) has aprog1, but in order to reduce dependencies...
 
-(defmacro ement-afirst (form list)
+(defmacro ematrix-afirst (form list)
   ;; Sometimes checkdoc is really annoying.  If I use "FORM returns" or
   ;; "FORM evaluates", it complains, so I can't have a clean linting.
   "Return the first element of LIST for which FORM is non-nil.
@@ -131,14 +132,14 @@ In FORM, `it' is bound to the element being tested."
             do (when ,form
                  (cl-return it))))
 
-(defmacro ement-aprog1 (first &rest body)
+(defmacro ematrix-aprog1 (first &rest body)
   "Like `prog1', but FIRST's value is bound to `it' around BODY."
   (declare (indent 1))
   `(let ((it ,first))
      ,@body
      it))
 
-(defmacro ement-singly (place-form &rest body)
+(defmacro ematrix-singly (place-form &rest body)
   "If PLACE-FORM is nil, set it non-nil and eval BODY.
 BODY should set PLACE-FORM to nil when BODY is eligible to run
 again."
@@ -151,12 +152,12 @@ again."
 
 ;; MAYBE: Submit a `with-progress-reporter' macro to Emacs.
 
-(defalias 'ement-progress-update #'ignore
+(defalias 'ematrix-progress-update #'ignore
   "By default, this function does nothing.  But inside
-`ement-with-progress-reporter', it's bound to a function that
+`ematrix-with-progress-reporter', it's bound to a function that
 updates the current progress reporter.")
 
-(defmacro ement-with-progress-reporter (args &rest body)
+(defmacro ematrix-with-progress-reporter (args &rest body)
   "Eval BODY with a progress reporter according to ARGS.
 ARGS is a plist of these values:
 
@@ -167,7 +168,7 @@ ARGS is a plist of these values:
   :reporter  A list of arguments passed to
              `make-progress-reporter', which see.
 
-Around BODY, the function `ement-progress-update' is set to a
+Around BODY, the function `ematrix-progress-update' is set to a
 function that calls `progress-reporter-update' on the progress
 reporter (or if the :when form evaluates to nil, the function is
 set to `ignore').  It optionally takes a VALUE argument, and
@@ -181,7 +182,7 @@ reporter's min-value to its max-value."
                (`(,_message ,min-value ,_max-value) reporter-args)
                (update-fn `(cl-function
                             (lambda (&optional (value (cl-incf ,progress-value-sym)))
-                              (ement-debug "Updating progress reporter to" value)
+                              (ematrix-debug "Updating progress reporter to" value)
                               (progress-reporter-update ,progress-reporter-sym value)))))
     `(let* ((,start-time-sym (current-time))
             (,progress-value-sym (or ,min-value 0))
@@ -190,15 +191,15 @@ reporter's min-value to its max-value."
                                             (make-progress-reporter ,@reporter-args))
                                        `(make-progress-reporter ,@reporter-args))))
        ;; We use `cl-letf' rather than `cl-labels', because labels expand to lambdas and funcalls,
-       ;; so other functions that call `ement-progress-update' wouldn't call this definition.
-       (cl-letf (((symbol-function 'ement-progress-update)
+       ;; so other functions that call `ematrix-progress-update' wouldn't call this definition.
+       (cl-letf (((symbol-function 'ematrix-progress-update)
                   ,(if when-form
                        `(if ,when-form
                             ,update-fn
                           #'ignore)
                      update-fn)))
          ,@body
-         (ement-debug (format "Ement: Progress reporter done (took %.2f seconds)"
+         (ematrix-debug (format "Ematrix: Progress reporter done (took %.2f seconds)"
                               (float-time (time-subtract (current-time) ,start-time-sym))))))))
 
 ;;;;; Room-related macros
@@ -206,36 +207,36 @@ reporter's min-value to its max-value."
 ;; Prevent compiler from complaining that `value' is an unknown slot.
 (require 'magit-section)
 
-(cl-defmacro ement-with-room-and-session (&rest body)
-  "Eval BODY with `ement-room' and `ement-session' bound.
-If in an `ement-room-list-mode' buffer and `current-prefix-arg'
-is nil, use the room and session at point.  If in an `ement-room'
+(cl-defmacro ematrix-with-room-and-session (&rest body)
+  "Eval BODY with `ematrix-room' and `ematrix-session' bound.
+If in an `ematrix-room-list-mode' buffer and `current-prefix-arg'
+is nil, use the room and session at point.  If in an `ematrix-room'
 buffer and `current-prefix-arg' is nil, use buffer-local value of
-`ement-room' and `ement-session'.  Otherwise, prompt for them
-with `ement-complete-room' or that given with :prompt-form.
+`ematrix-room' and `ematrix-session'.  Otherwise, prompt for them
+with `ematrix-complete-room' or that given with :prompt-form.
 
 BODY may begin with property list arguments, including:
 
   :prompt-form  A Lisp form evaluated for the binding of
-                `ement-room'."
+                `ematrix-room'."
   (declare (indent defun))
   (pcase-let* ((plist (cl-loop while (keywordp (car body))
                                append (list (car body) (cadr body))
                                and do (setf body (cddr body))))
                (prompt-form (or (plist-get plist :prompt-form)
-                                '(ement-complete-room :suggest t))))
-    `(pcase-let* ((`[,list-room ,list-session] (if (eq 'ement-room-list-mode major-mode)
+                                '(ematrix-complete-room :suggest t))))
+    `(pcase-let* ((`[,list-room ,list-session] (if (eq 'ematrix-room-list-mode major-mode)
                                                    (oref (magit-current-section) value)
                                                  [nil nil]))
-                  (ement-room (or list-room ement-room))
-                  (ement-session (or list-session ement-session)))
-       (when (or current-prefix-arg (not ement-room))
+                  (ematrix-room (or list-room ematrix-room))
+                  (ematrix-session (or list-session ematrix-session)))
+       (when (or current-prefix-arg (not ematrix-room))
          (pcase-let ((`(,room ,session) ,prompt-form))
-           (setf ement-room room
-                 ement-session session)))
+           (setf ematrix-room room
+                 ematrix-session session)))
        ,@body)))
 
-(defmacro ement-propertize (string &rest properties)
+(defmacro ematrix-propertize (string &rest properties)
   "Like `propertize', but auto-set `font-lock-face' property.
 If the `face' property is set, also set the `font-lock-face' property to
 the same value."
@@ -254,7 +255,7 @@ the same value."
         (_
          ;; Not an atom: avoid evaluating the 'face property's form twice.
          (let ((value-form (plist-get properties ''face #'equal))
-               (value-var (gensym "ement-propertize-")))
+               (value-var (gensym "ematrix-propertize-")))
            (setf (plist-get properties ''face #'equal) value-var
                  (plist-get properties ''font-lock-face #'equal) value-var)
            `(let ((,value-var ,value-form))
@@ -276,6 +277,6 @@ the same value."
 
 ;;;; Footer
 
-(provide 'ement-macros)
+(provide 'ematrix-macros)
 
-;;; ement-macros.el ends here
+;;; ematrix-macros.el ends here

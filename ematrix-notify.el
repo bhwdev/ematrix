@@ -1,9 +1,10 @@
-;;; ement-notify.el --- Notifications for Ement events  -*- lexical-binding: t; -*-
+;;; ematrix-notify.el --- Notifications for Ematrix events  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -20,7 +21,7 @@
 
 ;;; Commentary:
 
-;; This library implements notifications for Ement events.
+;; This library implements notifications for Ematrix events.
 
 ;;; Code:
 
@@ -30,15 +31,15 @@
 (require 'map)
 (require 'notifications)
 
-(require 'ement-lib)
-(require 'ement-room)
+(require 'ematrix-lib)
+(require 'ematrix-room)
 
 (eval-when-compile
-  (require 'ement-structs))
+  (require 'ematrix-structs))
 
 ;;;; Variables
 
-(defvar ement-notify-dbus-p
+(defvar ematrix-notify-dbus-p
   (and (featurep 'dbusbind)
        (require 'dbus nil :no-error)
        (dbus-ignore-errors (dbus-get-unique-name :session))
@@ -50,85 +51,85 @@
 
 ;;;; Customization
 
-(defgroup ement-notify nil
+(defgroup ematrix-notify nil
   "Notification options."
-  :group 'ement)
+  :group 'ematrix)
 
-(defcustom ement-notify-ignore-predicates
-  '(ement-notify--event-not-message-p ement-notify--event-from-session-user-p)
+(defcustom ematrix-notify-ignore-predicates
+  '(ematrix-notify--event-not-message-p ematrix-notify--event-from-session-user-p)
   "Display notification if none of these return non-nil for an event.
 Each predicate is called with three arguments: the event, the
 room, and the session (each the respective struct)."
-  :type '(repeat (choice (function-item ement-notify--event-not-message-p)
-                         (function-item ement-notify--event-from-session-user-p)
+  :type '(repeat (choice (function-item ematrix-notify--event-not-message-p)
+                         (function-item ematrix-notify--event-from-session-user-p)
                          (function :tag "Custom predicate"))))
 
-(defcustom ement-notify-log-predicates
-  '(ement-notify--event-mentions-session-user-p
-    ement-notify--event-mentions-room-p
-    ement-notify--room-buffer-live-p
-    ement-notify--room-unread-p)
+(defcustom ematrix-notify-log-predicates
+  '(ematrix-notify--event-mentions-session-user-p
+    ematrix-notify--event-mentions-room-p
+    ematrix-notify--room-buffer-live-p
+    ematrix-notify--room-unread-p)
   "Predicates to determine whether to log an event to the notifications buffer.
 If one of these returns non-nil for an event, the event is logged."
   :type 'hook
-  :options '(ement-notify--event-mentions-session-user-p
-             ement-notify--event-mentions-room-p
-             ement-notify--room-buffer-live-p
-             ement-notify--room-unread-p))
+  :options '(ematrix-notify--event-mentions-session-user-p
+             ematrix-notify--event-mentions-room-p
+             ematrix-notify--room-buffer-live-p
+             ematrix-notify--room-unread-p))
 
-(defcustom ement-notify-mark-frame-urgent-predicates
-  '(ement-notify--event-mentions-session-user-p
-    ement-notify--event-mentions-room-p)
+(defcustom ematrix-notify-mark-frame-urgent-predicates
+  '(ematrix-notify--event-mentions-session-user-p
+    ematrix-notify--event-mentions-room-p)
   "Predicates to determine whether to mark a frame as urgent.
 If one of these returns non-nil for an event, the frame that most
 recently showed the event's room's buffer is marked
 urgent.  (Only works on X, not other GUI platforms.)"
   :type 'hook
-  :options '(ement-notify--event-mentions-session-user-p
-             ement-notify--event-mentions-room-p))
+  :options '(ematrix-notify--event-mentions-session-user-p
+             ematrix-notify--event-mentions-room-p))
 
-(defcustom ement-notify-mention-predicates
-  '(ement-notify--event-mentions-session-user-p
-    ement-notify--event-mentions-room-p)
+(defcustom ematrix-notify-mention-predicates
+  '(ematrix-notify--event-mentions-session-user-p
+    ematrix-notify--event-mentions-room-p)
   "Predicates to determine whether to log an event to the mentions buffer.
 If one of these returns non-nil for an event, the event is logged."
   :type 'hook
-  :options '(ement-notify--event-mentions-session-user-p
-             ement-notify--event-mentions-room-p))
+  :options '(ematrix-notify--event-mentions-session-user-p
+             ematrix-notify--event-mentions-room-p))
 
-(defcustom ement-notify-notification-predicates
-  '(ement-notify--event-mentions-session-user-p
-    ement-notify--event-mentions-room-p
-    ement-notify--room-buffer-live-p
-    ement-notify--room-unread-p)
+(defcustom ematrix-notify-notification-predicates
+  '(ematrix-notify--event-mentions-session-user-p
+    ematrix-notify--event-mentions-room-p
+    ematrix-notify--room-buffer-live-p
+    ematrix-notify--room-unread-p)
   "Predicates to determine whether to send a desktop notification.
 If one of these returns non-nil for an event, the notification is sent."
   :type 'hook
-  :options '(ement-notify--event-mentions-session-user-p
-             ement-notify--event-mentions-room-p
-             ement-notify--room-buffer-live-p
-             ement-notify--room-unread-p))
+  :options '(ematrix-notify--event-mentions-session-user-p
+             ematrix-notify--event-mentions-room-p
+             ematrix-notify--room-buffer-live-p
+             ematrix-notify--room-unread-p))
 
-(defcustom ement-notify-sound nil
+(defcustom ematrix-notify-sound nil
   "Sound to play for notifications."
   :type '(choice (file :tag "Sound file")
                  (string :tag "XDG sound name")
                  (const :tag "Default XDG message sound" "message-new-instant")
                  (const :tag "Don't play a sound" nil)))
 
-(defcustom ement-notify-limit-room-name-width nil
+(defcustom ematrix-notify-limit-room-name-width nil
   "Limit the width of room display names in mentions and notifications buffers.
 This prevents the margin from being made excessively wide."
   :type '(choice (integer :tag "Maximum width")
                  (const :tag "Unlimited width" nil)))
 
-(defcustom ement-notify-prism-background nil
+(defcustom ematrix-notify-prism-background nil
   "Add distinct background color by room to messages in notification buffers.
 The color is specific to each room, generated automatically, and
 can help distinguish messages by room."
   :type 'boolean)
 
-(defcustom ement-notify-room-avatars t
+(defcustom ematrix-notify-room-avatars t
   "Show room avatars in the notifications buffers.
 This shows room avatars at the left of the window margin in
 notification buffers.  It's not customizable beyond that due to
@@ -138,64 +139,64 @@ margins in Emacs.  But it's useful, anyway."
 
 ;;;; Commands
 
-(declare-function ement-room-goto-event "ement-room")
-(defun ement-notify-button-action (button)
+(declare-function ematrix-room-goto-event "ematrix-room")
+(defun ematrix-notify-button-action (button)
   "Show BUTTON's event in its room buffer."
   ;; TODO: Is `interactive' necessary here?
   (interactive)
   (let* ((session (button-get button 'session))
          (room (button-get button 'room))
          (event (button-get button 'event)))
-    (ement-view-room room session)
-    (ement-room-goto-event event)))
+    (ematrix-view-room room session)
+    (ematrix-room-goto-event event)))
 
-(defun ement-notify-reply ()
+(defun ematrix-notify-reply ()
   "Send a reply to event at point."
   (interactive)
   (save-window-excursion
     ;; Not sure why `call-interactively' doesn't work for `push-button' but oh well.
     (push-button)
-    (call-interactively #'ement-room-write-reply)))
+    (call-interactively #'ematrix-room-write-reply)))
 
-(defun ement-notify-switch-to-notifications-buffer ()
-  "Switch to \"*Ement Notifications*\" buffer."
-  (declare (function ement-notifications "ement-notifications"))
+(defun ematrix-notify-switch-to-notifications-buffer ()
+  "Switch to \"*Ematrix Notifications*\" buffer."
+  (declare (function ematrix-notifications "ematrix-notifications"))
   (interactive)
-  (call-interactively #'ement-notifications))
+  (call-interactively #'ematrix-notifications))
 
-(defvar ement-notifications-mode-map)
-(defun ement-notify-switch-to-mentions-buffer ()
-  "Switch to \"*Ement Mentions*\" buffer."
-  (declare (function ement-notifications--log-buffer "ement-notifications"))
+(defvar ematrix-notifications-mode-map)
+(defun ematrix-notify-switch-to-mentions-buffer ()
+  "Switch to \"*Ematrix Mentions*\" buffer."
+  (declare (function ematrix-notifications--log-buffer "ematrix-notifications"))
   (interactive)
-  (switch-to-buffer (ement-notifications--log-buffer :name "*Ement Mentions*"))
+  (switch-to-buffer (ematrix-notifications--log-buffer :name "*Ematrix Mentions*"))
   ;; HACK: Undo remapping of scroll commands which don't apply in this buffer.
-  (let ((map (copy-keymap ement-notifications-mode-map)))
+  (let ((map (copy-keymap ematrix-notifications-mode-map)))
     (define-key map [remap scroll-down-command] nil)
     (define-key map [remap mwheel-scroll] nil)
     (use-local-map map)))
 
 ;;;; Functions
 
-(defun ement-notify (event room session)
+(defun ematrix-notify (event room session)
   "Send notifications for EVENT in ROOM on SESSION.
-Sends if all of `ement-notify-ignore-predicates' return nil.
+Sends if all of `ematrix-notify-ignore-predicates' return nil.
 Does not do anything if session hasn't finished initial sync."
-  (with-demoted-errors "ement-notify: Error: %S"
-    (when (and (ement-session-has-synced-p session)
-               (cl-loop for pred in ement-notify-ignore-predicates
+  (with-demoted-errors "ematrix-notify: Error: %S"
+    (when (and (ematrix-session-has-synced-p session)
+               (cl-loop for pred in ematrix-notify-ignore-predicates
                         never (funcall pred event room session)))
-      (when (and ement-notify-dbus-p
-                 (run-hook-with-args-until-success 'ement-notify-notification-predicates event room session))
-        (ement-notify--notifications-notify event room session))
-      (when (run-hook-with-args-until-success 'ement-notify-log-predicates event room session)
-        (ement-notify--log-to-buffer event room session))
-      (when (run-hook-with-args-until-success 'ement-notify-mention-predicates event room session)
-        (ement-notify--log-to-buffer event room session :buffer-name "*Ement Mentions*"))
-      (when (run-hook-with-args-until-success 'ement-notify-mark-frame-urgent-predicates event room session)
-        (ement-notify--mark-frame-urgent event room session)))))
+      (when (and ematrix-notify-dbus-p
+                 (run-hook-with-args-until-success 'ematrix-notify-notification-predicates event room session))
+        (ematrix-notify--notifications-notify event room session))
+      (when (run-hook-with-args-until-success 'ematrix-notify-log-predicates event room session)
+        (ematrix-notify--log-to-buffer event room session))
+      (when (run-hook-with-args-until-success 'ematrix-notify-mention-predicates event room session)
+        (ematrix-notify--log-to-buffer event room session :buffer-name "*Ematrix Mentions*"))
+      (when (run-hook-with-args-until-success 'ematrix-notify-mark-frame-urgent-predicates event room session)
+        (ematrix-notify--mark-frame-urgent event room session)))))
 
-(defun ement-notify--mark-frame-urgent (_event room _session)
+(defun ematrix-notify--mark-frame-urgent (_event room _session)
   "Mark frame showing ROOM's buffer as urgent.
 If ROOM has no existing buffer, do nothing."
   (declare
@@ -211,7 +212,7 @@ If ROOM has no existing buffer, do nothing."
                                'list)))
                   (setf (car hints) (logior (car hints) 256))
                   (x-change-window-property prop hints nil prop 32 t))))
-    (when-let* ((buffer (alist-get 'buffer (ement-room-local room)))
+    (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
                 (frames (cl-loop for frame in (frame-list)
                                  when (eq 'x (framep frame))
                                  collect frame))
@@ -229,40 +230,40 @@ If ROOM has no existing buffer, do nothing."
                                                (b-pos))))))))))
       (mark-frame-urgent frame))))
 
-(defun ement-notify--notifications-notify (event room _session)
+(defun ematrix-notify--notifications-notify (event room _session)
   "Call `notifications-notify' for EVENT in ROOM on SESSION."
-  (pcase-let* (((cl-struct ement-event sender content) event)
-               ((cl-struct ement-room avatar (display-name room-displayname)) room)
+  (pcase-let* (((cl-struct ematrix-event sender content) event)
+               ((cl-struct ematrix-room avatar (display-name room-displayname)) room)
                ((map body) content)
-               (room-name (or room-displayname (ement--room-display-name room)))
-               (sender-name (ement--user-displayname-in room sender))
+               (room-name (or room-displayname (ematrix--room-display-name room)))
+               (sender-name (ematrix--user-displayname-in room sender))
                (title (format "%s in %s" sender-name room-name)))
     ;; TODO: Encode HTML entities.
     (when (stringp body)
       ;; If event has no body, it was probably redacted or something, so don't notify.
       (truncate-string-to-width body 60)
       (notifications-notify :title title :body body
-                            :app-name "Ement.el"
+                            :app-name "ematrix"
                             :app-icon (when avatar
-                                        (ement-notify--temp-file
+                                        (ematrix-notify--temp-file
                                          (plist-get (cdr (get-text-property 0 'display avatar)) :data)))
                             :category "im.received"
                             :timeout 5000
                             ;; FIXME: Using :sound-file seems to do nothing, ever.  Maybe a bug in notifications-notify?
-                            :sound-file (when (and ement-notify-sound
-                                                   (file-name-absolute-p ement-notify-sound))
-                                          ement-notify-sound)
-                            :sound-name (when (and ement-notify-sound
-                                                   (not (file-name-absolute-p ement-notify-sound)))
-                                          ement-notify-sound)
+                            :sound-file (when (and ematrix-notify-sound
+                                                   (file-name-absolute-p ematrix-notify-sound))
+                                          ematrix-notify-sound)
+                            :sound-name (when (and ematrix-notify-sound
+                                                   (not (file-name-absolute-p ematrix-notify-sound)))
+                                          ematrix-notify-sound)
                             ;; TODO: Show when action used.
                             ;; :actions '("default" "Show")
-                            ;; :on-action #'ement-notify-show
+                            ;; :on-action #'ematrix-notify-show
                             ))))
 
-(cl-defun ement-notify--temp-file (content &key (timeout 5))
+(cl-defun ematrix-notify--temp-file (content &key (timeout 5))
   "Return a filename holding CONTENT, and delete it after TIMEOUT seconds."
-  (let ((filename (make-temp-file "ement-notify--temp-file-"))
+  (let ((filename (make-temp-file "ematrix-notify--temp-file-"))
         (coding-system-for-write 'no-conversion))
     (with-temp-file filename
       (insert content))
@@ -270,50 +271,50 @@ If ROOM has no existing buffer, do nothing."
                                (delete-file filename)))
     filename))
 
-(cl-defun ement-notify--log-to-buffer (event room session &key (buffer-name "*Ement Notifications*"))
-  "Log EVENT in ROOM on SESSION to \"*Ement Notifications*\" buffer."
-  (declare (function ement-notifications-log-to-buffer "ement-notifications")
-           (function make-ement-notification "ement-notifications"))
-  (pcase-let* (((cl-struct ement-room (id room-id)) room)
-               (notification (make-ement-notification :room-id room-id :event event)))
-    (ement-notifications-log-to-buffer session notification :buffer-name buffer-name)))
+(cl-defun ematrix-notify--log-to-buffer (event room session &key (buffer-name "*Ematrix Notifications*"))
+  "Log EVENT in ROOM on SESSION to \"*Ematrix Notifications*\" buffer."
+  (declare (function ematrix-notifications-log-to-buffer "ematrix-notifications")
+           (function make-ematrix-notification "ematrix-notifications"))
+  (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
+               (notification (make-ematrix-notification :room-id room-id :event event)))
+    (ematrix-notifications-log-to-buffer session notification :buffer-name buffer-name)))
 
 ;;;;; Predicates
 
-(defun ement-notify--event-mentions-session-user-p (event room session)
+(defun ematrix-notify--event-mentions-session-user-p (event room session)
   "Return non-nil if EVENT in ROOM mentions SESSION's user.
 If EVENT's sender is SESSION's user, returns nil."
-  (pcase-let* (((cl-struct ement-session user) session)
-               ((cl-struct ement-event sender) event))
-    (unless (equal (ement-user-id user) (ement-user-id sender))
-      (ement-room--event-mentions-user-p event user room))))
+  (pcase-let* (((cl-struct ematrix-session user) session)
+               ((cl-struct ematrix-event sender) event))
+    (unless (equal (ematrix-user-id user) (ematrix-user-id sender))
+      (ematrix-room--event-mentions-user-p event user room))))
 
-(defun ement-notify--room-buffer-live-p (_event room _session)
+(defun ematrix-notify--room-buffer-live-p (_event room _session)
   "Return non-nil if ROOM has a live buffer."
-  (buffer-live-p (alist-get 'buffer (ement-room-local room))))
+  (buffer-live-p (alist-get 'buffer (ematrix-room-local room))))
 
-(defun ement-notify--room-unread-p (_event room _session)
+(defun ematrix-notify--room-unread-p (_event room _session)
   "Return non-nil if ROOM has unread notifications.
 According to the room's notification configuration on the server."
-  (pcase-let* (((cl-struct ement-room unread-notifications) room)
+  (pcase-let* (((cl-struct ematrix-room unread-notifications) room)
                ((map notification_count highlight_count) unread-notifications))
     (not (and (zerop (or notification_count 0))
               (zerop (or highlight_count 0))))))
 
-(defun ement-notify--event-message-p (event _room _session)
+(defun ematrix-notify--event-message-p (event _room _session)
   "Return non-nil if EVENT is an \"m.room.message\" event."
-  (equal "m.room.message" (ement-event-type event)))
+  (equal "m.room.message" (ematrix-event-type event)))
 
-(defun ement-notify--event-not-message-p (event _room _session)
+(defun ematrix-notify--event-not-message-p (event _room _session)
   "Return non-nil if EVENT is not an \"m.room.message\" event."
-  (not (equal "m.room.message" (ement-event-type event))))
+  (not (equal "m.room.message" (ematrix-event-type event))))
 
-(defun ement-notify--event-from-session-user-p (event _room session)
+(defun ematrix-notify--event-from-session-user-p (event _room session)
   "Return non-nil if EVENT is sent by SESSION's user."
-  (equal (ement-user-id (ement-session-user session))
-         (ement-user-id (ement-event-sender event))))
+  (equal (ematrix-user-id (ematrix-session-user session))
+         (ematrix-user-id (ematrix-event-sender event))))
 
-(defalias 'ement-notify--event-mentions-room-p #'ement--event-mentions-room-p)
+(defalias 'ematrix-notify--event-mentions-room-p #'ematrix--event-mentions-room-p)
 
 ;;;; Bookmark support
 
@@ -321,22 +322,22 @@ According to the room's notification configuration on the server."
 
 (require 'bookmark)
 
-(defun ement-notify-bookmark-make-record ()
-  "Return a bookmark record for the current `ement-notify' buffer."
+(defun ematrix-notify-bookmark-make-record ()
+  "Return a bookmark record for the current `ematrix-notify' buffer."
   (list (buffer-name)
         ;; It seems silly to have to record the buffer name twice, but the
         ;; `bookmark-make-record' function seems to override the bookmark name sometimes,
         ;; which makes the result useless unless we save the buffer name separately.
         (cons 'buffer-name (buffer-name))
-        (cons 'handler #'ement-notify-bookmark-handler)))
+        (cons 'handler #'ematrix-notify-bookmark-handler)))
 
-(defun ement-notify-bookmark-handler (bookmark)
-  "Show Ement notifications buffer for BOOKMARK."
+(defun ematrix-notify-bookmark-handler (bookmark)
+  "Show Ematrix notifications buffer for BOOKMARK."
   (pcase-let ((`(,_bookmark-name . ,(map buffer-name)) bookmark))
-    (switch-to-buffer (ement-notifications--log-buffer :name buffer-name))))
+    (switch-to-buffer (ematrix-notifications--log-buffer :name buffer-name))))
 
 ;;;; Footer
 
-(provide 'ement-notify)
+(provide 'ematrix-notify)
 
-;;; ement-notify.el ends here
+;;; ematrix-notify.el ends here

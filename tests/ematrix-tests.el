@@ -1,4 +1,4 @@
-;;; ement-tests.el --- Tests for Ement.el                  -*- lexical-binding: t; -*-
+;;; ematrix-tests.el --- Tests for Ematrix.el                  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2023  Free Software Foundation, Inc.
 
@@ -26,36 +26,36 @@
 (require 'ert)
 (require 'map)
 
-(require 'ement-lib)
-(require 'ement-room)
-(require 'ement-room-list)
+(require 'ematrix-lib)
+(require 'ematrix-room)
+(require 'ematrix-room-list)
 
 ;;;; Tests
 
-(ert-deftest ement--format-body-mentions ()
-  (let ((room (make-ement-room
+(ert-deftest ematrix--format-body-mentions ()
+  (let ((room (make-ematrix-room
                :members (map-into
-                         `(("@foo:matrix.org" . ,(make-ement-user :id "@foo:matrix.org"
+                         `(("@foo:matrix.org" . ,(make-ematrix-user :id "@foo:matrix.org"
                                                                   :displayname "foo"))
-                           ("@bar:matrix.org" . ,(make-ement-user :id "@bar:matrix.org"
+                           ("@bar:matrix.org" . ,(make-ematrix-user :id "@bar:matrix.org"
                                                                   :displayname "bar")))
                          '(hash-table :test equal)))))
-    (should (equal (ement--format-body-mentions "@foo: hi" room)
+    (should (equal (ematrix--format-body-mentions "@foo: hi" room)
                    "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>: hi"))
-    (should (equal (ement--format-body-mentions "@foo:matrix.org: hi" room)
+    (should (equal (ematrix--format-body-mentions "@foo:matrix.org: hi" room)
                    "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>: hi"))
-    (should (equal (ement--format-body-mentions "foo: hi" room)
+    (should (equal (ematrix--format-body-mentions "foo: hi" room)
                    "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>: hi"))
-    (should (equal (ement--format-body-mentions "@foo and @bar:matrix.org: hi" room)
+    (should (equal (ematrix--format-body-mentions "@foo and @bar:matrix.org: hi" room)
                    "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a> and <a href=\"https://matrix.to/#/@bar:matrix.org\">bar</a>: hi"))
-    (should (equal (ement--format-body-mentions "foo: how about you and @bar ..." room)
+    (should (equal (ematrix--format-body-mentions "foo: how about you and @bar ..." room)
                    "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>: how about you and <a href=\"https://matrix.to/#/@bar:matrix.org\">bar</a> ..."))
-    (should (equal (ement--format-body-mentions "Hello, @foo:matrix.org." room)
+    (should (equal (ematrix--format-body-mentions "Hello, @foo:matrix.org." room)
                    "Hello, <a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>."))
-    (should (equal (ement--format-body-mentions "Hello, @foo:matrix.org, how are you?" room)
+    (should (equal (ematrix--format-body-mentions "Hello, @foo:matrix.org, how are you?" room)
                    "Hello, <a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>, how are you?"))))
 
-(ert-deftest ement-unread-column-accepts-omitted-counters ()
+(ert-deftest ematrix-unread-column-accepts-omitted-counters ()
   (dolist (case '((nil . "")
                   (((notification_count . 6)) . "6:0")
                   (((highlight_count . 2)) . "0:2")
@@ -63,135 +63,135 @@
                   (((notification_count . 0) (highlight_count . 0)) . "")))
     (should
      (equal (substring-no-properties
-             (ement-room-list-column-format-unread
-              (vector (make-ement-room :unread-notifications (car case)) nil)
+             (ematrix-room-list-column-format-unread
+              (vector (make-ematrix-room :unread-notifications (car case)) nil)
               nil))
             (cdr case)))))
 
-(ert-deftest ement-user-mentions-respect-structured-mentions ()
-  (let ((user (make-ement-user :id "@i:example.org" :username "i")))
+(ert-deftest ematrix-user-mentions-respect-structured-mentions ()
+  (let ((user (make-ematrix-user :id "@i:example.org" :username "i")))
     (dolist (case '((((body . "Hello")
                      (m.mentions (user_ids . ["@i:example.org"]))) . t)
                    (((body . "@i:example.org") (m.mentions)) . nil)
                    (((body . "@i:example.org")
                      (m.mentions (user_ids . ["@other:example.org"]))) . nil)
                    (((m.mentions (user_ids . ["@i:example.org"]))) . t)))
-      (should (eq (not (null (ement-room--event-mentions-user-p
-                             (make-ement-event :content (car case)) user nil)))
+      (should (eq (not (null (ematrix-room--event-mentions-user-p
+                             (make-ematrix-event :content (car case)) user nil)))
                   (cdr case))))))
 
-(ert-deftest ement-user-mentions-do-not-match-inside-words ()
-  (let ((user (make-ement-user :id "@i:example.org" :username "i")))
-    (cl-letf (((symbol-function 'ement--user-displayname-in)
+(ert-deftest ematrix-user-mentions-do-not-match-inside-words ()
+  (let ((user (make-ematrix-user :id "@i:example.org" :username "i")))
+    (cl-letf (((symbol-function 'ematrix--user-displayname-in)
                (lambda (_room _user) "Alice")))
       (dolist (case '(("This is fine" . nil)
                      ("malice" . nil)
                      ("Hello, Alice!" . t)
                      ("i: hello" . t)
                      ("Hello @i:example.org!" . t)))
-        (should (eq (not (null (ement-room--event-mentions-user-p
-                               (make-ement-event :content `((body . ,(car case))))
+        (should (eq (not (null (ematrix-room--event-mentions-user-p
+                               (make-ematrix-event :content `((body . ,(car case))))
                                user nil)))
                     (cdr case)))))))
 
-(ert-deftest ement-user-mentions-ignore-empty-names-and-html-markup ()
-  (let ((user (make-ement-user :id "@i:example.org" :username "")))
-    (cl-letf (((symbol-function 'ement--user-displayname-in)
+(ert-deftest ematrix-user-mentions-ignore-empty-names-and-html-markup ()
+  (let ((user (make-ematrix-user :id "@i:example.org" :username "")))
+    (cl-letf (((symbol-function 'ematrix--user-displayname-in)
                (lambda (_room _user) "")))
-      (should-not (ement-room--event-mentions-user-p
-                   (make-ement-event :content '((body . "Hello"))) user nil))))
-  (let ((user (make-ement-user :id "@i:example.org" :username "i")))
-    (cl-letf (((symbol-function 'ement--user-displayname-in)
+      (should-not (ematrix-room--event-mentions-user-p
+                   (make-ematrix-event :content '((body . "Hello"))) user nil))))
+  (let ((user (make-ematrix-user :id "@i:example.org" :username "i")))
+    (cl-letf (((symbol-function 'ematrix--user-displayname-in)
                (lambda (_room _user) "@i:example.org")))
-      (should-not (ement-room--event-mentions-user-p
-                   (make-ement-event :content '((body . "Hello")
+      (should-not (ematrix-room--event-mentions-user-p
+                   (make-ematrix-event :content '((body . "Hello")
                                                (formatted_body . "<i>Hello</i>")))
                    user nil)))))
 
-(ert-deftest ement--room-unread-p-accepts-omitted-counters ()
-  (let ((session (make-ement-session :user (make-ement-user :id "@me:example.org")))
-        (ement-room-unread-only-counts-notifications t))
+(ert-deftest ematrix--room-unread-p-accepts-omitted-counters ()
+  (let ((session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")))
+        (ematrix-room-unread-only-counts-notifications t))
     (dolist (case '((nil . nil)
                     (((notification_count . 6)) . t)
                     (((highlight_count . 2)) . t)
                     (((notification_count . 0)) . nil)
                     (((notification_count . 0) (highlight_count . 0)) . nil)))
       (should (eq (cdr case)
-                  (and (ement--room-unread-p
-                        (make-ement-room :unread-notifications (car case)) session)
+                  (and (ematrix--room-unread-p
+                        (make-ematrix-room :unread-notifications (car case)) session)
                        t))))))
 
-(ert-deftest ement--alias-prompt-uses-server-name ()
+(ert-deftest ematrix--alias-prompt-uses-server-name ()
   (should (equal "New room alias (e.g. \"foo\" for \"#foo:example.org\"): "
-                 (ement--alias-prompt
+                 (ematrix--alias-prompt
                   "New room alias"
-                  (make-ement-session
-                   :server (make-ement-server :name "example.org"
+                  (make-ematrix-session
+                   :server (make-ematrix-server :name "example.org"
                                               :uri-prefix "https://matrix.example.org"))))))
 
-(ert-deftest ement-room-list-keeps-prev-buffer-point ()
+(ert-deftest ematrix-room-list-keeps-prev-buffer-point ()
   "Refreshing the room list keeps window point markers (#175, bug#64911)."
-  (let* ((ement-sessions nil)
+  (let* ((ematrix-sessions nil)
          (inhibit-message t)
-         (list-buffer-name "*Ement Room List test*")
-         (session (make-ement-session
-                   :user (make-ement-user :id "@me:example.org")
-                   :server (make-ement-server :name "example.org"
+         (list-buffer-name "*Ematrix Room List test*")
+         (session (make-ematrix-session
+                   :user (make-ematrix-user :id "@me:example.org")
+                   :server (make-ematrix-server :name "example.org"
                                               :uri-prefix "https://example.org")
                    :events (make-hash-table :test #'equal))))
-    (setf (ement-session-rooms session)
+    (setf (ematrix-session-rooms session)
           (cl-loop for i from 1 to 30
-                   collect (make-ement-room :id (format "!r%d:example.org" i)
+                   collect (make-ematrix-room :id (format "!r%d:example.org" i)
                                             :display-name (format "Room %d" i)
                                             :status 'join :latest-ts (* i 1000)))
-          ement-sessions (list (cons "@me:example.org" session)))
+          ematrix-sessions (list (cons "@me:example.org" session)))
     (save-window-excursion
       (unwind-protect
           (progn
-            (ement-room-list :buffer-name list-buffer-name
+            (ematrix-room-list :buffer-name list-buffer-name
                              :display-buffer-action '(display-buffer-same-window))
             (goto-char (point-max))
             (forward-line -3)
             (let ((pos (point)))
-              (switch-to-buffer (get-buffer-create " *ement-test-other*"))
-              (ement-room-list :buffer-name list-buffer-name :display-buffer-action nil)
+              (switch-to-buffer (get-buffer-create " *ematrix-test-other*"))
+              (ematrix-room-list :buffer-name list-buffer-name :display-buffer-action nil)
               (should (= pos (marker-position
                               (caddr (assq (get-buffer list-buffer-name)
                                            (window-prev-buffers))))))))
         (kill-buffer list-buffer-name)
-        (kill-buffer " *ement-test-other*")))))
+        (kill-buffer " *ematrix-test-other*")))))
 
-(ert-deftest ement-room-list-timestamp-colors-follow-theme ()
+(ert-deftest ematrix-room-list-timestamp-colors-follow-theme ()
   "Enabling a theme recomputes room list timestamp colors (PR #346)."
-  (let ((buffer (generate-new-buffer " *ement-room-list-theme-test*"))
-        (ement-sessions nil))
+  (let ((buffer (generate-new-buffer " *ematrix-room-list-theme-test*"))
+        (ematrix-sessions nil))
     (unwind-protect
         (with-current-buffer buffer
-          (ement-room-list-mode)
-          (setq-local ement-room-list-timestamp-colors 'stale)
-          (custom-declare-theme 'ement-test-theme nil)
-          (put 'ement-test-theme 'theme-settings nil)
+          (ematrix-room-list-mode)
+          (setq-local ematrix-room-list-timestamp-colors 'stale)
+          (custom-declare-theme 'ematrix-test-theme nil)
+          (put 'ematrix-test-theme 'theme-settings nil)
           (unwind-protect
-              (enable-theme 'ement-test-theme)
-            (disable-theme 'ement-test-theme))
-          (should (vectorp ement-room-list-timestamp-colors)))
+              (enable-theme 'ematrix-test-theme)
+            (disable-theme 'ematrix-test-theme))
+          (should (vectorp ematrix-room-list-timestamp-colors)))
       (kill-buffer buffer))))
 
 ;;; Spoilers
 
-(ert-deftest ement-room--org-spoiler-fallback ()
+(ert-deftest ematrix-room--org-spoiler-fallback ()
   (should
-   (equal "~[[spoiler:][literal]]~ [Spoiler]"
-          (ement-room--org-spoiler-fallback
-           "~[[spoiler:][literal]]~ [[spoiler:][hidden]]"))))
+   (equal "~[[ematrix-spoiler:][literal]]~ [Spoiler]"
+          (ematrix-room--org-spoiler-fallback
+           "~[[ematrix-spoiler:][literal]]~ [[ematrix-spoiler:][hidden]]"))))
 
-(ert-deftest ement-room-send-org-filter-spoiler ()
-  (let* ((room (make-ement-room))
-         (content (ement-alist
+(ert-deftest ematrix-room-send-org-filter-spoiler ()
+  (let* ((room (make-ematrix-room))
+         (content (ematrix-alist
                    "msgtype" "m.text"
-                   "body" (concat "before [[spoiler:][plain]] and "
-                                  "[[spoiler:a \\] & \" reason][*secret*]] after")))
-         (filtered (ement-room-send-org-filter content room))
+                   "body" (concat "before [[ematrix-spoiler:][plain]] and "
+                                  "[[ematrix-spoiler:a \\] & \" reason][*secret*]] after")))
+         (filtered (ematrix-room-send-org-filter content room))
          (formatted-body (alist-get "formatted_body" filtered nil nil #'equal)))
     (should (equal "before [Spoiler] and [Spoiler: a ] & \" reason] after"
                    (alist-get "body" filtered nil nil #'equal)))
@@ -204,14 +204,14 @@
        "<span data-mx-spoiler=\"a ] &amp; &quot; reason\"><b>secret</b></span>")
       formatted-body))))
 
-(ert-deftest ement-room--normalize-spoiler-attributes ()
+(ert-deftest ematrix-room--normalize-spoiler-attributes ()
   (with-temp-buffer
     (insert
      (concat "<span title=\"foo data-mx-spoiler bar\">visible</span>"
              "<span title='data-mx-spoiler' "
              "data-mx-spoiler>hidden</span>"
              "<span data-mx-spoiler = \"reason\">reasoned</span>"))
-    (ement-room--normalize-spoiler-attributes)
+    (ematrix-room--normalize-spoiler-attributes)
     (should
      (equal
       (concat "<span title=\"foo data-mx-spoiler bar\">visible</span>"
@@ -220,12 +220,12 @@
               "<span data-mx-spoiler = \"reason\">reasoned</span>")
       (buffer-string)))))
 
-(ert-deftest ement-room--render-spoiler ()
+(ert-deftest ematrix-room--render-spoiler ()
   ;; Spoiler normalization must not disturb ordinary HTML rendering.
-  (should (equal "visible" (ement-room--render-html "<p>visible</p>")))
+  (should (equal "visible" (ematrix-room--render-html "<p>visible</p>")))
   ;; Rich contents keep their original buttons after revelation.
   (let ((rendered
-         (ement-room--render-html
+         (ematrix-room--render-html
           (concat "<span data-mx-spoiler><strong>"
                   "<a href=\"https://example.org\">secret</a>"
                   "</strong></span>"))))
@@ -240,13 +240,13 @@
         (should (stringp mask))
         (should (string-blank-p (substring-no-properties mask)))
         (should (equal "https://example.org" (get-text-property pos 'shr-url)))
-        (ement-room--reveal-spoiler button)
+        (ematrix-room--reveal-spoiler button)
         (should-not (get-text-property pos 'display))
         (should (equal "https://example.org" (get-text-property pos 'shr-url)))
         (should (button-at pos)))))
   ;; Plain revealed contents remain a button so the spoiler can be hidden again.
   (let ((rendered
-         (ement-room--render-html
+         (ematrix-room--render-html
           "<span data-mx-spoiler=\"reason\">plain secret</span>")))
     (with-temp-buffer
       (insert rendered)
@@ -270,9 +270,9 @@
           (should-not (buffer-modified-p))
           (should (stringp (get-text-property (point) 'display))))))))
 
-(ert-deftest ement-room--render-nested-spoiler ()
+(ert-deftest ematrix-room--render-nested-spoiler ()
   (let ((rendered
-         (ement-room--render-html
+         (ematrix-room--render-html
           (concat "<span data-mx-spoiler=\"outer\">outer "
                   "<span data-mx-spoiler=\"inner\">inner</span></span>"))))
     (with-temp-buffer
@@ -284,15 +284,15 @@
         (should (string-match-p
                  (rx "outer")
                  (substring-no-properties (get-text-property inner-pos 'display))))
-        (ement-room--reveal-spoiler outer-button)
+        (ematrix-room--reveal-spoiler outer-button)
         (let ((inner-mask (get-text-property inner-pos 'display)))
           (should (stringp inner-mask))
           (should (string-match-p (rx "inner") (substring-no-properties inner-mask)))
           (let ((inner-button (button-at inner-pos)))
             (should inner-button)
-            (ement-room--reveal-spoiler inner-button)
+            (ematrix-room--reveal-spoiler inner-button)
             (should-not (get-text-property inner-pos 'display))))))))
 
-(provide 'ement-tests)
+(provide 'ematrix-tests)
 
-;;; ement-tests.el ends here
+;;; ematrix-tests.el ends here

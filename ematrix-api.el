@@ -1,9 +1,10 @@
-;;; ement-api.el --- Matrix API library              -*- lexical-binding: t; -*-
+;;; ematrix-api.el --- Matrix API library              -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -27,7 +28,7 @@
 ;;;; Debugging
 
 ;; NOTE: Uncomment this form and `emacs-lisp-byte-compile-and-load' the file to enable
-;; `ement-debug' messages.  This is commented out by default because, even though the
+;; `ematrix-debug' messages.  This is commented out by default because, even though the
 ;; messages are only displayed when `warning-minimum-log-level' is `:debug' at runtime, if
 ;; that is so at expansion time, the expanded macro calls format the message and check the
 ;; log level at runtime, which is not zero-cost.
@@ -44,8 +45,8 @@
 
 (require 'plz)
 
-(require 'ement-macros)
-(require 'ement-structs)
+(require 'ematrix-macros)
+(require 'ematrix-structs)
 
 ;;;; Variables
 
@@ -58,11 +59,11 @@
 
 ;;;; Functions
 
-(cl-defun ement-api (session endpoint
+(cl-defun ematrix-api (session endpoint
                              &key then data params queue
                              (content-type "application/json")
                              (data-type 'text)
-                             (else #'ement-api-error) (method 'get)
+                             (else #'ematrix-api-error) (method 'get)
                              ;; FIXME: What's the right term for the URL part after "/_matrix/"?
                              (endpoint-category "client")
                              (json-read-fn #'json-read)
@@ -88,15 +89,15 @@ Note that most Matrix requests expect JSON-encoded data, so
 usually the DATA argument should be passed through
 `json-encode'."
   (declare (indent defun))
-  (pcase-let* (((cl-struct ement-session server token) session)
-               ((cl-struct ement-server uri-prefix) server)
+  (pcase-let* (((cl-struct ematrix-session server token) session)
+               ((cl-struct ematrix-server uri-prefix) server)
                ((cl-struct url type host portspec) (url-generic-parse-url uri-prefix))
                (path (format "/_matrix/%s/%s/%s" endpoint-category version endpoint))
                (query (url-build-query-string params))
                (filename (concat path "?" query))
                (url (url-recreate-url
                      (url-parse-make-urlobj type nil nil host portspec filename nil data t)))
-               (headers (ement-alist "Content-Type" content-type))
+               (headers (ematrix-alist "Content-Type" content-type))
                (plz-args))
     (when token
       ;; Almost every request will require a token (only a few, like checking login flows, don't),
@@ -108,16 +109,16 @@ usually the DATA argument should be passed through
     ;; Omit `then' from debugging because if it's a partially applied
     ;; function on the session object, which may be very large, it
     ;; will take a very long time to print into the warnings buffer.
-    ;;  (ement-debug (current-time) method url headers)
+    ;;  (ematrix-debug (current-time) method url headers)
     (if queue
         (plz-run
          (apply #'plz-queue queue plz-args))
       (apply #'plz plz-args))))
 
-(define-error 'ement-api-error "Ement API error" 'error)
+(define-error 'ematrix-api-error "Ematrix API error" 'error)
 
-(defun ement-api-error (plz-error)
-  "Signal an Ement API error for PLZ-ERROR."
+(defun ematrix-api-error (plz-error)
+  "Signal an Ematrix API error for PLZ-ERROR."
   ;; This feels a little messy, but it seems to be reasonable.
   (pcase-let* (((cl-struct plz-error response
                            (message plz-message) (curl-error `(,curl-exit-code . ,curl-message)))
@@ -136,10 +137,10 @@ usually the DATA argument should be passed through
                                           curl-message
                                           plz-message))))
 
-    (signal 'ement-api-error (list error-message))))
+    (signal 'ematrix-api-error (list error-message))))
 
 ;;;; Footer
 
-(provide 'ement-api)
+(provide 'ematrix-api)
 
-;;; ement-api.el ends here
+;;; ematrix-api.el ends here

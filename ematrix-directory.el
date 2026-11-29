@@ -1,9 +1,10 @@
-;;; ement-directory.el --- Public room directory support                       -*- lexical-binding: t; -*-
+;;; ematrix-directory.el --- Public room directory support                       -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -29,74 +30,74 @@
 
 ;;;; Requirements
 
-(require 'ement)
-(require 'ement-room-list)
+(require 'ematrix)
+(require 'ematrix-room-list)
 
 (require 'taxy)
 (require 'taxy-magit-section)
 
 ;;;; Variables
 
-(defvar ement-directory-mode-map
+(defvar ematrix-directory-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'ement-directory-RET)
-    (define-key map [mouse-1] #'ement-directory-mouse-1)
-    (define-key map (kbd "+") #'ement-directory-next)
+    (define-key map (kbd "RET") #'ematrix-directory-RET)
+    (define-key map [mouse-1] #'ematrix-directory-mouse-1)
+    (define-key map (kbd "+") #'ematrix-directory-next)
     map))
 
-(defgroup ement-directory nil
+(defgroup ematrix-directory nil
   "Options for room directories."
-  :group 'ement)
+  :group 'ematrix)
 
 ;;;; Mode
 
-(define-derived-mode ement-directory-mode magit-section-mode "Ement-Directory"
+(define-derived-mode ematrix-directory-mode magit-section-mode "Ematrix-Directory"
   :global nil)
 
-(defvar-local ement-directory-etc nil
-  "Alist storing information in `ement-directory' buffers.")
+(defvar-local ematrix-directory-etc nil
+  "Alist storing information in `ematrix-directory' buffers.")
 
 ;;;;; Keys
 
 (eval-and-compile
-  (taxy-define-key-definer ement-directory-define-key
-    ement-directory-keys "ement-directory-key" "FIXME: Docstring."))
+  (taxy-define-key-definer ematrix-directory-define-key
+    ematrix-directory-keys "ematrix-directory-key" "FIXME: Docstring."))
 
 ;; TODO: Other keys like guest_can_join, world_readable, etc.  (Last-updated time would be
 ;; nice, but the server doesn't include that in the results.)
 
-(ement-directory-define-key joined-p ()
+(ematrix-directory-define-key joined-p ()
   (pcase-let (((map ('room_id id)) item)
-              ((map session) ement-directory-etc))
-    (when (cl-find id (ement-session-rooms session)
-                   :key #'ement-room-id :test #'equal)
+              ((map session) ematrix-directory-etc))
+    (when (cl-find id (ematrix-session-rooms session)
+                   :key #'ematrix-room-id :test #'equal)
       "Joined")))
 
-(ement-directory-define-key size (&key < >)
+(ematrix-directory-define-key size (&key < >)
   (pcase-let (((map ('num_joined_members size)) item))
     (cond ((and < (< size <))
            (format "< %s members" <))
           ((and > (> size >))
            (format "> %s members" >)))))
 
-(ement-directory-define-key space-p ()
+(ematrix-directory-define-key space-p ()
   "Groups rooms that are themselves spaces."
   (pcase-let (((map ('room_type type)) item))
     (when (equal "m.space" type)
       "Spaces")))
 
-(ement-directory-define-key people-p ()
+(ematrix-directory-define-key people-p ()
   (pcase-let (((map ('room_id id) ('room_type type)) item)
-              ((map session) ement-directory-etc))
+              ((map session) ematrix-directory-etc))
     (pcase type
       ("m.space" nil)
-      (_ (when-let* ((room (cl-find id (ement-session-rooms session)
-                                   :key #'ement-room-id :test #'equal))
-                    ((ement--room-direct-p room session)))
-           (ement-propertize "People"
-             'face 'ement-room-list-direct))))))
+      (_ (when-let* ((room (cl-find id (ematrix-session-rooms session)
+                                   :key #'ematrix-room-id :test #'equal))
+                    ((ematrix--room-direct-p room session)))
+           (ematrix-propertize "People"
+             'face 'ematrix-room-list-direct))))))
 
-(defcustom ement-directory-default-keys
+(defcustom ematrix-directory-default-keys
   '((joined-p
      (people-p)
      (and :name "Rooms"
@@ -112,69 +113,69 @@
 
 ;;;; Columns
 
-(defvar-local ement-directory-room-avatar-cache (make-hash-table)
+(defvar-local ematrix-directory-room-avatar-cache (make-hash-table)
   ;; Use a buffer-local variable so that the cache is cleared when the buffer is closed.
-  "Hash table caching room avatars for the `ement-directory' room list.")
+  "Hash table caching room avatars for the `ematrix-directory' room list.")
 
 (eval-and-compile
-  (taxy-magit-section-define-column-definer "ement-directory")
+  (taxy-magit-section-define-column-definer "ematrix-directory")
   ;; HACK: The column macro made by taxy-magit-section 0.14 expands to `if-let',
   ;; which is obsolete as of Emacs 31.1; suppress that warning in its expansions.
-  (let ((definer (symbol-function 'ement-directory-define-column)))
-    (defalias 'ement-directory-define-column
+  (let ((definer (symbol-function 'ematrix-directory-define-column)))
+    (defalias 'ematrix-directory-define-column
       (cons 'macro (lambda (&rest args)
                      (list 'with-suppressed-warnings '((obsolete if-let))
                            (apply (cdr definer) args)))))))
 
 ;; TODO: Fetch avatars (with queueing and async updating/insertion?).
 
-(ement-directory-define-column #("✓" 0 1 (help-echo "Joined")) ()
+(ematrix-directory-define-column #("✓" 0 1 (help-echo "Joined")) ()
   (pcase-let (((map ('room_id id)) item)
-              ((map session) ement-directory-etc))
-    (if (cl-find id (ement-session-rooms session)
-                 :key #'ement-room-id :test #'equal)
+              ((map session) ematrix-directory-etc))
+    (if (cl-find id (ematrix-session-rooms session)
+                 :key #'ematrix-room-id :test #'equal)
         "✓"
       " ")))
 
-(ement-directory-define-column "Name" (:max-width 25)
+(ematrix-directory-define-column "Name" (:max-width 25)
   (pcase-let* (((map name ('room_id id) ('room_type type)
                      ('canonical_alias canonical-alias))
                 item)
-               ((map session) ement-directory-etc)
+               ((map session) ematrix-directory-etc)
                (room)
                (face (pcase type
-                       ("m.space" 'ement-room-list-space)
-                       (_ (if (and (setf room (cl-find id (ement-session-rooms session)
-                                                       :key #'ement-room-id :test #'equal))
-                                   (ement--room-direct-p room session))
-                              'ement-room-list-direct
-                            'ement-room-list-name)))))
-    ;; NOTE: We can't use `ement--room-display-name' because these aren't room structs,
+                       ("m.space" 'ematrix-room-list-space)
+                       (_ (if (and (setf room (cl-find id (ematrix-session-rooms session)
+                                                       :key #'ematrix-room-id :test #'equal))
+                                   (ematrix--room-direct-p room session))
+                              'ematrix-room-list-direct
+                            'ematrix-room-list-name)))))
+    ;; NOTE: We can't use `ematrix--room-display-name' because these aren't room structs,
     ;; and we don't have membership data.
-    (ement-propertize (or name canonical-alias "[unnamed]")
+    (ematrix-propertize (or name canonical-alias "[unnamed]")
       'face face)))
 
-(ement-directory-define-column "Alias" (:max-width 25)
+(ematrix-directory-define-column "Alias" (:max-width 25)
   (pcase-let (((map ('canonical_alias alias)) item))
     (or alias "")))
 
-(ement-directory-define-column "Size" (:align 'right)
+(ematrix-directory-define-column "Size" (:align 'right)
   (pcase-let (((map ('num_joined_members size)) item))
     (number-to-string size)))
 
-(ement-directory-define-column "Topic" (:max-width 50)
+(ematrix-directory-define-column "Topic" (:max-width 50)
   (pcase-let (((map topic) item))
     (if topic
         (replace-regexp-in-string "\n" " | " topic nil t)
       "")))
 
-(ement-directory-define-column "ID" ()
+(ematrix-directory-define-column "ID" ()
   (pcase-let (((map ('room_id id)) item))
     id))
 
-(unless ement-directory-columns
+(unless ematrix-directory-columns
   ;; TODO: Automate this or document it
-  (setq-default ement-directory-columns
+  (setq-default ematrix-directory-columns
                 '("Name" "Alias" "Size" "Topic" "ID")))
 
 ;;;; Commands
@@ -182,17 +183,17 @@
 ;; TODO: Pagination of results.
 
 ;;;###autoload
-(cl-defun ement-directory (&key server session since (limit 100))
+(cl-defun ematrix-directory (&key server session since (limit 100))
   "View the public room directory on SERVER with SESSION.
 Show up to LIMIT rooms.  Interactively, with prefix, prompt for
 server and LIMIT.
 
 SINCE may be a next-batch token."
-  (interactive (let* ((session (ement-complete-session :prompt "Search on session: "))
+  (interactive (let* ((session (ematrix-complete-session :prompt "Search on session: "))
                       (server (if current-prefix-arg
                                   (read-string "Search on server: " nil nil
-                                               (ement-server-name (ement-session-server session)))
-                                (ement-server-name (ement-session-server session))))
+                                               (ematrix-server-name (ematrix-session-server session)))
+                                (ematrix-server-name (ematrix-session-server session))))
                       (args (list :server server :session session)))
                  (when current-prefix-arg
                    (cl-callf plist-put args
@@ -200,24 +201,24 @@ SINCE may be a next-batch token."
                  args))
   (pcase-let ((revert-function (lambda (&rest _ignore)
                                  (interactive)
-                                 (ement-directory :server server :session session :limit limit)))
+                                 (ematrix-directory :server server :session session :limit limit)))
               (endpoint "publicRooms")
               (params (list (list "limit" limit))))
     (when since
       (cl-callf append params (list (list "since" since))))
-    (ement-api session endpoint :params params
+    (ematrix-api session endpoint :params params
       :then (lambda (results)
               (pcase-let (((map ('chunk rooms) ('next_batch next-batch)
                                 ('total_room_count_estimate remaining))
                            results))
-                (ement-directory--view rooms :append-p since
-                  :buffer-name (format "*Ement Directory: %s*" server)
-                  :root-section-name (format "Ement Directory: %s" server)
+                (ematrix-directory--view rooms :append-p since
+                  :buffer-name (format "*Ematrix Directory: %s*" server)
+                  :root-section-name (format "Ematrix Directory: %s" server)
                   :init-fn (lambda ()
-                             (setf (alist-get 'server ement-directory-etc) server
-                                   (alist-get 'session ement-directory-etc) session
-                                   (alist-get 'next-batch ement-directory-etc) next-batch
-                                   (alist-get 'limit ement-directory-etc) limit)
+                             (setf (alist-get 'server ematrix-directory-etc) server
+                                   (alist-get 'session ematrix-directory-etc) session
+                                   (alist-get 'next-batch ematrix-directory-etc) next-batch
+                                   (alist-get 'limit ematrix-directory-etc) limit)
                              (setq-local revert-buffer-function revert-function)
                              (when remaining
                                ;; FIXME: The server seems to report all of the rooms on
@@ -227,19 +228,19 @@ SINCE may be a next-batch token."
                                ;; header or footer).
                                (message
                                 (substitute-command-keys
-                                 "%s rooms remaining (use \\[ement-directory-next] to fetch more)")
+                                 "%s rooms remaining (use \\[ematrix-directory-next] to fetch more)")
                                 remaining)))))))
-    (ement-message "Listing %s rooms on %s..." limit server)))
+    (ematrix-message "Listing %s rooms on %s..." limit server)))
 
 ;;;###autoload
-(cl-defun ement-directory-search (query &key server session since (limit 1000))
+(cl-defun ematrix-directory-search (query &key server session since (limit 1000))
   "View public rooms on SERVER matching QUERY.
 QUERY is a string used to filter results."
-  (interactive (let* ((session (ement-complete-session :prompt "Search on session: "))
+  (interactive (let* ((session (ematrix-complete-session :prompt "Search on session: "))
                       (server (if current-prefix-arg
                                   (read-string "Search on server: " nil nil
-                                               (ement-server-name (ement-session-server session)))
-                                (ement-server-name (ement-session-server session))))
+                                               (ematrix-server-name (ematrix-session-server session)))
+                                (ematrix-server-name (ematrix-session-server session))))
                       (query (read-string (format "Search for rooms on %s matching: " server)))
                       (args (list query :server server :session session)))
                  (when current-prefix-arg
@@ -249,91 +250,91 @@ QUERY is a string used to filter results."
   ;; TODO: Handle "include_all_networks" and "third_party_instance_id".  See § 10.5.4.
   (pcase-let* ((revert-function (lambda (&rest _ignore)
                                   (interactive)
-                                  (ement-directory-search query :server server :session session)))
+                                  (ematrix-directory-search query :server server :session session)))
                (endpoint "publicRooms")
                (data (rassq-delete-all nil
-                                       (ement-alist "limit" limit
-                                                    "filter" (ement-alist "generic_search_term" query)
+                                       (ematrix-alist "limit" limit
+                                                    "filter" (ematrix-alist "generic_search_term" query)
                                                     "since" since))))
-    (ement-api session endpoint :method 'post :data (json-encode data)
+    (ematrix-api session endpoint :method 'post :data (json-encode data)
       :then (lambda (results)
               (pcase-let (((map ('chunk rooms) ('next_batch next-batch)
                                 ('total_room_count_estimate remaining))
                            results))
-                (ement-directory--view rooms :append-p since
-                  :buffer-name (format "*Ement Directory: \"%s\" on %s*" query server)
-                  :root-section-name (format "Ement Directory: \"%s\" on %s" query server)
+                (ematrix-directory--view rooms :append-p since
+                  :buffer-name (format "*Ematrix Directory: \"%s\" on %s*" query server)
+                  :root-section-name (format "Ematrix Directory: \"%s\" on %s" query server)
                   :init-fn (lambda ()
-                             (setf (alist-get 'server ement-directory-etc) server
-                                   (alist-get 'session ement-directory-etc) session
-                                   (alist-get 'next-batch ement-directory-etc) next-batch
-                                   (alist-get 'limit ement-directory-etc) limit
-                                   (alist-get 'query ement-directory-etc) query)
+                             (setf (alist-get 'server ematrix-directory-etc) server
+                                   (alist-get 'session ematrix-directory-etc) session
+                                   (alist-get 'next-batch ematrix-directory-etc) next-batch
+                                   (alist-get 'limit ematrix-directory-etc) limit
+                                   (alist-get 'query ematrix-directory-etc) query)
                              (setq-local revert-buffer-function revert-function)
                              (when remaining
                                (message
                                 (substitute-command-keys
-                                 "%s rooms remaining (use \\[ement-directory-next] to fetch more)")
+                                 "%s rooms remaining (use \\[ematrix-directory-next] to fetch more)")
                                 remaining)))))))
-    (ement-message "Searching for %S on %s..." query server)))
+    (ematrix-message "Searching for %S on %s..." query server)))
 
-(defun ement-directory-next ()
-  "Fetch next batch of results in `ement-directory' buffer."
+(defun ematrix-directory-next ()
+  "Fetch next batch of results in `ematrix-directory' buffer."
   (interactive)
-  (pcase-let (((map next-batch query limit server session) ement-directory-etc))
+  (pcase-let (((map next-batch query limit server session) ematrix-directory-etc))
     (unless next-batch
       (user-error "No more results"))
     (if query
-        (ement-directory-search query :server server :session session :limit limit :since next-batch)
-      (ement-directory :server server :session session :limit limit :since next-batch))))
+        (ematrix-directory-search query :server server :session session :limit limit :since next-batch)
+      (ematrix-directory :server server :session session :limit limit :since next-batch))))
 
-(defun ement-directory-mouse-1 (event)
-  "Call `ement-directory-RET' at EVENT."
+(defun ematrix-directory-mouse-1 (event)
+  "Call `ematrix-directory-RET' at EVENT."
   (interactive "e")
   (mouse-set-point event)
-  (call-interactively #'ement-directory-RET))
+  (call-interactively #'ematrix-directory-RET))
 
-(defun ement-directory-RET ()
+(defun ematrix-directory-RET ()
   "View or join room at point, or cycle section at point."
   (interactive)
   (cl-etypecase (oref (magit-current-section) value)
     (null nil)
     (list (pcase-let* (((map ('name name) ('room_id room-id)) (oref (magit-current-section) value))
-                       ((map session) ement-directory-etc)
-                       (room (cl-find room-id (ement-session-rooms session)
-                                      :key #'ement-room-id :test #'equal)))
+                       ((map session) ematrix-directory-etc)
+                       (room (cl-find room-id (ematrix-session-rooms session)
+                                      :key #'ematrix-room-id :test #'equal)))
             (if room
-                (ement-view-room room session)
+                (ematrix-view-room room session)
               ;; Room not joined: prompt to join.  (Don't use the alias in the prompt,
               ;; because multiple rooms might have the same alias, e.g. when one is
               ;; upgraded or tombstoned.)
               (when (yes-or-no-p (format "Join room \"%s\" <%s>? " name room-id))
-                (ement-join-room room-id session)))))
+                (ematrix-join-room room-id session)))))
     (taxy-magit-section (call-interactively #'magit-section-cycle))))
 
 ;;;; Functions
 
-(cl-defun ement-directory--view (rooms &key init-fn append-p
-                                       (buffer-name "*Ement Directory*")
-                                       (root-section-name "Ement Directory")
-                                       (keys ement-directory-default-keys)
+(cl-defun ematrix-directory--view (rooms &key init-fn append-p
+                                       (buffer-name "*Ematrix Directory*")
+                                       (root-section-name "Ematrix Directory")
+                                       (keys ematrix-directory-default-keys)
                                        (display-buffer-action '(display-buffer-same-window)))
-  "View ROOMS in an `ement-directory-mode' buffer.
+  "View ROOMS in an `ematrix-directory-mode' buffer.
 ROOMS should be a list of rooms from an API request.  Calls
 INIT-FN immediately after activating major mode.  Sets
 BUFFER-NAME and ROOT-SECTION-NAME, and uses
 DISPLAY-BUFFER-ACTION.  KEYS are a list of `taxy' keys.  If
 APPEND-P, add ROOMS to buffer rather than replacing existing
-contents.  To be called by `ement-directory-search'."
+contents.  To be called by `ematrix-directory-search'."
   (declare (indent defun))
   (let (column-sizes window-start)
     (cl-labels ((format-item (item)
-                  ;; NOTE: We use the buffer-local variable `ement-directory-etc' rather
+                  ;; NOTE: We use the buffer-local variable `ematrix-directory-etc' rather
                   ;; than a closure variable because the taxy-magit-section struct's format
                   ;; table is not stored in it, and we can't reuse closures' variables.
                   ;; (It would be good to store the format table in the taxy-magit-section
                   ;; in the future, to make this cleaner.)
-                  (gethash item (alist-get 'format-table ement-directory-etc)))
+                  (gethash item (alist-get 'format-table ematrix-directory-etc)))
                 ;; NOTE: Since these functions take an "item" (which is a [room session]
                 ;; vector), they're prefixed "item-" rather than "room-".
                 (size (item)
@@ -345,24 +346,24 @@ contents.  To be called by `ement-directory-search'."
                   (apply #'make-taxy-magit-section
                          :make #'make-fn
                          :format-fn #'format-item
-                         ;; FIXME: Should we reuse `ement-room-list-level-indent' here?
-                         :level-indent ement-room-list-level-indent
+                         ;; FIXME: Should we reuse `ematrix-room-list-level-indent' here?
+                         :level-indent ematrix-room-list-level-indent
                          ;; :visibility-fn #'visible-p
                          ;; :heading-indent 2
                          :item-indent 2
                          ;; :heading-face-fn #'heading-face
                          args)))
       (with-current-buffer (get-buffer-create buffer-name)
-        (unless (eq 'ement-directory-mode major-mode)
+        (unless (eq 'ematrix-directory-mode major-mode)
           ;; Don't obliterate buffer-local variables.
-          (ement-directory-mode))
+          (ematrix-directory-mode))
         (when init-fn
           (funcall init-fn))
         (pcase-let* ((taxy (if append-p
-                               (alist-get 'taxy ement-directory-etc)
+                               (alist-get 'taxy ematrix-directory-etc)
                              (make-fn
                               :name root-section-name
-                              :take (taxy-make-take-function keys ement-directory-keys))))
+                              :take (taxy-make-take-function keys ematrix-directory-keys))))
                      (taxy-magit-section-insert-indent-items nil)
                      (inhibit-read-only t)
                      (pos (point))
@@ -373,13 +374,13 @@ contents.  To be called by `ement-directory-search'."
                                   (taxy-fill (cl-coerce rooms 'list))
                                   (taxy-sort #'> #'size)
                                   (taxy-sort* #'string> #'taxy-name))
-                (alist-get 'taxy ement-directory-etc) taxy
+                (alist-get 'taxy ematrix-directory-etc) taxy
                 format-cons (taxy-magit-section-format-items
-                             ement-directory-columns ement-directory-column-formatters taxy)
-                (alist-get 'format-table ement-directory-etc) (car format-cons)
+                             ematrix-directory-columns ematrix-directory-column-formatters taxy)
+                (alist-get 'format-table ematrix-directory-etc) (car format-cons)
                 column-sizes (cdr format-cons)
                 header-line-format (taxy-magit-section-format-header
-                                    column-sizes ement-directory-column-formatters)
+                                    column-sizes ematrix-directory-column-formatters)
                 window-start (if (get-buffer-window buffer-name)
                                  (window-start (get-buffer-window buffer-name))
                                0))
@@ -404,47 +405,47 @@ contents.  To be called by `ement-directory-search'."
 ;; Viewing spaces and the rooms in them.
 
 ;;;###autoload
-(defun ement-view-space (space session)
-  ;; TODO: Use this for spaces instead of `ement-view-room' (or something like that).
+(defun ematrix-view-space (space session)
+  ;; TODO: Use this for spaces instead of `ematrix-view-room' (or something like that).
   ;; TODO: Display space's topic in the header or something.
   "View child rooms in SPACE on SESSION.
-SPACE may be a room ID or an `ement-room' struct."
+SPACE may be a room ID or an `ematrix-room' struct."
   ;; TODO: "from" query parameter.
-  (interactive (ement-complete-room :predicate #'ement--space-p
+  (interactive (ematrix-complete-room :predicate #'ematrix--space-p
                  :prompt "Space: "))
   (pcase-let* ((id (cl-typecase space
                      (string space)
-                     (ement-room (ement-room-id space))))
+                     (ematrix-room (ematrix-room-id space))))
                (endpoint (format "rooms/%s/hierarchy" id))
                (revert-function (lambda (&rest _ignore)
                                   (interactive)
-                                  (ement-view-space space session))))
-    (ement-api session endpoint :version "v1"
+                                  (ematrix-view-space space session))))
+    (ematrix-api session endpoint :version "v1"
       :then (lambda (results)
               (pcase-let (((map rooms ('next_batch next-batch))
                            results))
-                (ement-directory--view rooms ;; :append-p since
+                (ematrix-directory--view rooms ;; :append-p since
                   ;; TODO: Use space's alias where possible.
-                  :buffer-name (format "*Ement Directory: space %s" (ement--format-room space session))
-                  :root-section-name (format "*Ement Directory: rooms in %s %s"
-                                             (ement-propertize "space"
+                  :buffer-name (format "*Ematrix Directory: space %s" (ematrix--format-room space session))
+                  :root-section-name (format "*Ematrix Directory: rooms in %s %s"
+                                             (ematrix-propertize "space"
                                                'face 'font-lock-type-face)
-                                             (ement--format-room space session))
+                                             (ematrix--format-room space session))
                   :init-fn (lambda ()
-                             (setf (alist-get 'session ement-directory-etc) session
-                                   (alist-get 'next-batch ement-directory-etc) next-batch
-                                   ;; (alist-get 'limit ement-directory-etc) limit
-                                   (alist-get 'space ement-directory-etc) space)
+                             (setf (alist-get 'session ematrix-directory-etc) session
+                                   (alist-get 'next-batch ematrix-directory-etc) next-batch
+                                   ;; (alist-get 'limit ematrix-directory-etc) limit
+                                   (alist-get 'space ematrix-directory-etc) space)
                              (setq-local revert-buffer-function revert-function)
                              ;; TODO: Handle next batches.
                              ;; (when remaining
                              ;;   (message
                              ;;    (substitute-command-keys
-                             ;;     "%s rooms remaining (use \\[ement-directory-next] to fetch more)")
+                             ;;     "%s rooms remaining (use \\[ematrix-directory-next] to fetch more)")
                              ;;    remaining))
                              )))))))
 
 ;;;; Footer
 
-(provide 'ement-directory)
-;;; ement-directory.el ends here
+(provide 'ematrix-directory)
+;;; ematrix-directory.el ends here

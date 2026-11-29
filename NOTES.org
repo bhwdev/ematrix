@@ -1,1 +1,23 @@
-worktrees/meta/notes/NOTES.org
+#+TITLE: ematrix development notes
+
+* Provenance
+
+ematrix began as a hard fork; no upstream history was imported.
+
+| Component    | Upstream                              | Commit    |
+|--------------+---------------------------------------+-----------|
+| Elisp client | https://github.com/alphapapa/ement.el | =790aee7= |
+
+Commits taken from upstream pull requests keep their original authors and
+carry an =Upstream-PR:= trailer; reworked ones say so in the message.
+
+(Ement.el's own =NOTES.org= lives on its =meta/notes= branch.)
+
+The plan, with its decisions, is in [[file:plan.md][plan.md]].
+
+* Porting upstream patches
+
+#+begin_src sh
+  sed -f scripts/ement-to-ematrix.sed upstream.patch > ported.patch
+  git am -3 ported.patch
+#+end_src

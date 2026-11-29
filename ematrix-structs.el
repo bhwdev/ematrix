@@ -1,9 +1,10 @@
-;;; ement-structs.el --- Ement structs               -*- lexical-binding: t; -*-
+;;; ematrix-structs.el --- Ematrix structs               -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -27,7 +28,7 @@
 ;;;; Debugging
 
 ;; NOTE: Uncomment this form and `emacs-lisp-byte-compile-and-load' the file to enable
-;; `ement-debug' messages.  This is commented out by default because, even though the
+;; `ematrix-debug' messages.  This is commented out by default because, even though the
 ;; messages are only displayed when `warning-minimum-log-level' is `:debug' at runtime, if
 ;; that is so at expansion time, the expanded macro calls format the message and check the
 ;; log level at runtime, which is not zero-cost.
@@ -42,7 +43,7 @@
 
 ;;;; Structs
 
-(cl-defstruct ement-user
+(cl-defstruct ematrix-user
   id displayname account-data
   (color nil :documentation "Color in which to display user's name.")
   (message-color nil :documentation "Color in which to display user's messages.")
@@ -52,23 +53,23 @@
   (avatar-url nil :documentation "MXC URL to user's avatar.")
   (avatar nil :documentation "One-space string with avatar image in display property."))
 
-(cl-defstruct ement-event
+(cl-defstruct ematrix-event
   id sender content origin-server-ts type unsigned state-key
   receipts
   ;; The local slot is an alist used by the local client only.
   local)
 
-(cl-defstruct ement-server
+(cl-defstruct ematrix-server
   name uri-prefix)
 
-(cl-defstruct ement-session
+(cl-defstruct ematrix-session
   user server token transaction-id rooms next-batch
   device-id initial-device-display-name has-synced-p
   account-data
   ;; Hash table of all seen events, keyed on event ID.
   events)
 
-(cl-defstruct ement-room
+(cl-defstruct ematrix-room
   id display-name prev-batch
   summary state timeline ephemeral account-data unread-notifications
   latest-ts topic canonical-alias avatar status type invite-state
@@ -92,6 +93,6 @@
 
 ;;;; Footer
 
-(provide 'ement-structs)
+(provide 'ematrix-structs)
 
-;;; ement-structs.el ends here
+;;; ematrix-structs.el ends here

@@ -1,9 +1,10 @@
-;;; ement-room.el --- Ement room buffers             -*- lexical-binding: t; -*-
+;;; ematrix-room.el --- Ematrix room buffers             -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2022-2023  Free Software Foundation, Inc.
+;; Copyright (C) 2026  Ben H. W.
 
 ;; Author: Adam Porter <adam@alphapapa.net>
-;; Maintainer: Adam Porter <adam@alphapapa.net>
+;; Maintainer: Ben H. W. <foss@bhw.name>
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -31,7 +32,7 @@
 ;;;; Debugging
 
 ;; NOTE: Uncomment this form and `emacs-lisp-byte-compile-and-load' the file to enable
-;; `ement-debug' messages.  This is commented out by default because, even though the
+;; `ematrix-debug' messages.  This is commented out by default because, even though the
 ;; messages are only displayed when `warning-minimum-log-level' is `:debug' at runtime, if
 ;; that is so at expansion time, the expanded macro calls format the message and check the
 ;; log level at runtime, which is not zero-cost.
@@ -50,106 +51,106 @@
 (require 'mwheel)
 (require 'dnd)
 
-(require 'ement-api)
-(require 'ement-lib)
-(require 'ement-macros)
-(require 'ement-structs)
+(require 'ematrix-api)
+(require 'ematrix-lib)
+(require 'ematrix-macros)
+(require 'ematrix-structs)
 
 ;;;; Structs
 
-(cl-defstruct ement-room-membership-events
+(cl-defstruct ematrix-room-membership-events
   "Struct grouping membership events.
-After adding events, use `ement-room-membership-events--update'
+After adding events, use `ematrix-room-membership-events--update'
 to sort events and update other slots."
   (events nil :documentation "Membership events, latest first.")
   (earliest-ts nil :documentation "Timestamp of earliest event.")
   (latest-ts nil :documentation "Timestamp of latest event."))
 
-(defun ement-room-membership-events--update (struct)
+(defun ematrix-room-membership-events--update (struct)
   "Return STRUCT having sorted its events and updated its slots."
   ;; Like the room timeline slot, events are sorted latest-first.  We also deduplicate
   ;; them , because it seems that we can end up with multiple copies of a membership event
   ;; (e.g. when loading old messages).
-  (setf (ement-room-membership-events-events struct) (cl-delete-duplicates (ement-room-membership-events-events struct)
-                                                                           :key #'ement-event-id :test #'equal)
-        (ement-room-membership-events-events struct) (cl-sort (ement-room-membership-events-events struct) #'>
-                                                              :key #'ement-event-origin-server-ts)
-        (ement-room-membership-events-earliest-ts struct) (ement-event-origin-server-ts
-                                                           (car (last (ement-room-membership-events-events struct))))
-        (ement-room-membership-events-latest-ts struct) (ement-event-origin-server-ts
-                                                         (car (ement-room-membership-events-events struct))))
+  (setf (ematrix-room-membership-events-events struct) (cl-delete-duplicates (ematrix-room-membership-events-events struct)
+                                                                           :key #'ematrix-event-id :test #'equal)
+        (ematrix-room-membership-events-events struct) (cl-sort (ematrix-room-membership-events-events struct) #'>
+                                                              :key #'ematrix-event-origin-server-ts)
+        (ematrix-room-membership-events-earliest-ts struct) (ematrix-event-origin-server-ts
+                                                           (car (last (ematrix-room-membership-events-events struct))))
+        (ematrix-room-membership-events-latest-ts struct) (ematrix-event-origin-server-ts
+                                                         (car (ematrix-room-membership-events-events struct))))
   struct)
 
 ;;;; Variables
 
-(defvar-local ement-ewoc nil
-  "EWOC for Ement room buffers.")
+(defvar-local ematrix-ewoc nil
+  "EWOC for Ematrix room buffers.")
 
-(defvar-local ement-room nil
-  "Ement room for current buffer.")
+(defvar-local ematrix-room nil
+  "Ematrix room for current buffer.")
 
-(defvar-local ement-session nil
-  "Ement session for current buffer.")
+(defvar-local ematrix-session nil
+  "Ematrix session for current buffer.")
 
 ;; TODO: Convert some of these buffer-local variables into keys in one buffer-local map variable.
 
-(defvar-local ement-room-retro-loading nil
+(defvar-local ematrix-room-retro-loading nil
   "Non-nil when earlier messages are being loaded.
 Used to avoid overlapping requests.")
 
-(defvar-local ement-room-editing-event nil
+(defvar-local ematrix-room-editing-event nil
   "When non-nil, the user is editing this event.
-Used by `ement-room-send-message'.")
+Used by `ematrix-room-send-message'.")
 
-(defvar-local ement-room-replying-to-event nil
+(defvar-local ematrix-room-replying-to-event nil
   "When non-nil, the user is replying to this event.
-Used by `ement-room-send-message'.")
+Used by `ematrix-room-send-message'.")
 
-(defvar-local ement-room-replying-to-overlay nil
-  "Used by `ement-room-write-reply'.")
+(defvar-local ematrix-room-replying-to-overlay nil
+  "Used by `ematrix-room-write-reply'.")
 
-(defvar-local ement-room-read-receipt-request nil
+(defvar-local ematrix-room-read-receipt-request nil
   "Maps event ID to request updating read receipt to that event.
 An alist of one entry.")
 
-(defvar ement-room-read-string-setup-hook nil
-  "Normal hook run by `ement-room-read-string' after switching to minibuffer.
+(defvar ematrix-room-read-string-setup-hook nil
+  "Normal hook run by `ematrix-room-read-string' after switching to minibuffer.
 Should be used to, e.g. propagate variables to the minibuffer.")
 
-(defvar ement-room-compose-hook nil
+(defvar ematrix-room-compose-hook nil
   "Hook run in compose buffers when created.
-Used to, e.g. call `ement-room-compose-org'.")
+Used to, e.g. call `ematrix-room-compose-org'.")
 
-(declare-function ement-room-list "ement-room-list.el")
-(declare-function ement-notify-switch-to-mentions-buffer "ement-notify")
-(declare-function ement-notify-switch-to-notifications-buffer "ement-notify")
+(declare-function ematrix-room-list "ematrix-room-list.el")
+(declare-function ematrix-notify-switch-to-mentions-buffer "ematrix-notify")
+(declare-function ematrix-notify-switch-to-notifications-buffer "ematrix-notify")
 
-(defvar ement-room-mode-self-insert-keymap (make-sparse-keymap)
-  "The `ement-room-mode' keymap under `ement-room-self-insert-mode'.
+(defvar ematrix-room-mode-self-insert-keymap (make-sparse-keymap)
+  "The `ematrix-room-mode' keymap under `ematrix-room-self-insert-mode'.
 
-Set as the parent keymap of `ement-room-mode-effective-keymap'
-when `ement-room-self-insert-mode' is enabled.
+Set as the parent keymap of `ematrix-room-mode-effective-keymap'
+when `ematrix-room-self-insert-mode' is enabled.
 
-This keymap is derived from the `ement-room-self-insert-chars'
-and `ement-room-self-insert-commands' user options, along with
-`ement-room-mode-map-prefix-key' which provides access to the
-full `ement-room-mode-map'.  (Non-conflicting key bindings from
-`ement-room-mode-map' are also available directly).
+This keymap is derived from the `ematrix-room-self-insert-chars'
+and `ematrix-room-self-insert-commands' user options, along with
+`ematrix-room-mode-map-prefix-key' which provides access to the
+full `ematrix-room-mode-map'.  (Non-conflicting key bindings from
+`ematrix-room-mode-map' are also available directly).
 
-This keymap is generated when `ement-room-self-insert-mode' is
+This keymap is generated when `ematrix-room-self-insert-mode' is
 enabled, and after customizing any of the above options when the
 minor mode is enabled.
 
-The hook `ement-room-mode-self-insert-keymap-update-hook' runs
+The hook `ematrix-room-mode-self-insert-keymap-update-hook' runs
 after generating this keymap.
 
 Note: Emacs bug#66792 may cause `describe-keymap' to include
-unreachable key bindings from the parent `ement-room-mode-map' in
+unreachable key bindings from the parent `ematrix-room-mode-map' in
 its help output.  This problem affects only the help, and we work
-around it for the `ement-room-mode' help; but when viewing the
+around it for the `ematrix-room-mode' help; but when viewing the
 keymap directly the issue may be visible.")
 
-(defvar ement-room-mode-map
+(defvar ematrix-room-mode-map
   (let ((map (make-sparse-keymap))
         (prefixes '(("M-g" . "group:switching")
                     ("s" . "group:messages")
@@ -162,101 +163,101 @@ keymap directly the issue may be visible.")
         (define-key map (kbd (car prefix)) cmd)))
 
     ;; Menu
-    (define-key map (kbd "?") #'ement-room-transient)
+    (define-key map (kbd "?") #'ematrix-room-transient)
 
     ;; Movement
-    (define-key map (kbd "n") #'ement-room-goto-next)
+    (define-key map (kbd "n") #'ematrix-room-goto-next)
     (define-key map (kbd "N") #'end-of-buffer)
-    (define-key map (kbd "p") #'ement-room-goto-prev)
-    (define-key map (kbd "SPC") #'ement-room-scroll-up-mark-read)
-    (define-key map (kbd "S-SPC") #'ement-room-scroll-down-command)
-    (define-key map (kbd "M-g M-p") #'ement-room-goto-fully-read-marker)
-    (define-key map (kbd "m") #'ement-room-mark-read)
-    (define-key map [remap scroll-down-command] #'ement-room-scroll-down-command)
-    (define-key map [remap mwheel-scroll] #'ement-room-mwheel-scroll)
+    (define-key map (kbd "p") #'ematrix-room-goto-prev)
+    (define-key map (kbd "SPC") #'ematrix-room-scroll-up-mark-read)
+    (define-key map (kbd "S-SPC") #'ematrix-room-scroll-down-command)
+    (define-key map (kbd "M-g M-p") #'ematrix-room-goto-fully-read-marker)
+    (define-key map (kbd "m") #'ematrix-room-mark-read)
+    (define-key map [remap scroll-down-command] #'ematrix-room-scroll-down-command)
+    (define-key map [remap mwheel-scroll] #'ematrix-room-mwheel-scroll)
     (define-key map (kbd "<tab>") #'forward-button)
     (define-key map (kbd "<backtab>") #'backward-button)
 
     ;; Switching
-    (define-key map (kbd "M-g M-l") #'ement-room-list)
-    (define-key map (kbd "M-g M-r") #'ement-view-room)
-    (define-key map (kbd "M-g M-m") #'ement-notify-switch-to-mentions-buffer)
-    (define-key map (kbd "M-g M-n") #'ement-notify-switch-to-notifications-buffer)
+    (define-key map (kbd "M-g M-l") #'ematrix-room-list)
+    (define-key map (kbd "M-g M-r") #'ematrix-view-room)
+    (define-key map (kbd "M-g M-m") #'ematrix-notify-switch-to-mentions-buffer)
+    (define-key map (kbd "M-g M-n") #'ematrix-notify-switch-to-notifications-buffer)
     (define-key map (kbd "q") #'quit-window)
 
     ;; Messages
-    (define-key map (kbd "RET") #'ement-room-dispatch-new-message)
-    (define-key map (kbd "M-RET") #'ement-room-dispatch-new-message-alt)
-    (define-key map (kbd "S-<return>") #'ement-room-dispatch-reply-to-message)
-    (define-key map (kbd "<insert>") #'ement-room-dispatch-edit-message)
-    (define-key map (kbd "C-k") #'ement-room-delete-message)
-    (define-key map (kbd "s r") #'ement-room-send-reaction)
-    (define-key map (kbd "s e") #'ement-room-send-emote)
-    (define-key map (kbd "s f") #'ement-room-send-file)
-    (define-key map (kbd "s i") #'ement-room-send-image)
-    (define-key map (kbd "v") #'ement-room-view-event)
-    (define-key map (kbd "D") #'ement-room-download-file)
+    (define-key map (kbd "RET") #'ematrix-room-dispatch-new-message)
+    (define-key map (kbd "M-RET") #'ematrix-room-dispatch-new-message-alt)
+    (define-key map (kbd "S-<return>") #'ematrix-room-dispatch-reply-to-message)
+    (define-key map (kbd "<insert>") #'ematrix-room-dispatch-edit-message)
+    (define-key map (kbd "C-k") #'ematrix-room-delete-message)
+    (define-key map (kbd "s r") #'ematrix-room-send-reaction)
+    (define-key map (kbd "s e") #'ematrix-room-send-emote)
+    (define-key map (kbd "s f") #'ematrix-room-send-file)
+    (define-key map (kbd "s i") #'ematrix-room-send-image)
+    (define-key map (kbd "v") #'ematrix-room-view-event)
+    (define-key map (kbd "D") #'ematrix-room-download-file)
 
     ;; Users
-    (define-key map (kbd "u RET") #'ement-send-direct-message)
-    (define-key map (kbd "u i") #'ement-invite-user)
-    (define-key map (kbd "u I") #'ement-ignore-user)
+    (define-key map (kbd "u RET") #'ematrix-send-direct-message)
+    (define-key map (kbd "u i") #'ematrix-invite-user)
+    (define-key map (kbd "u I") #'ematrix-ignore-user)
 
     ;; Room
-    (define-key map (kbd "M-s o") #'ement-room-occur)
-    (define-key map (kbd "r d") #'ement-describe-room)
-    (define-key map (kbd "r m") #'ement-list-members)
-    (define-key map (kbd "r t") #'ement-room-set-topic)
-    (define-key map (kbd "r f") #'ement-room-set-message-format)
-    (define-key map (kbd "r n") #'ement-room-set-notification-state)
-    (define-key map (kbd "r N") #'ement-room-override-name)
-    (define-key map (kbd "r T") #'ement-tag-room)
+    (define-key map (kbd "M-s o") #'ematrix-room-occur)
+    (define-key map (kbd "r d") #'ematrix-describe-room)
+    (define-key map (kbd "r m") #'ematrix-list-members)
+    (define-key map (kbd "r t") #'ematrix-room-set-topic)
+    (define-key map (kbd "r f") #'ematrix-room-set-message-format)
+    (define-key map (kbd "r n") #'ematrix-room-set-notification-state)
+    (define-key map (kbd "r N") #'ematrix-room-override-name)
+    (define-key map (kbd "r T") #'ematrix-tag-room)
 
     ;; Room membership
-    (define-key map (kbd "R c") #'ement-create-room)
-    (define-key map (kbd "R j") #'ement-join-room)
-    (define-key map (kbd "R l") #'ement-leave-room)
-    (define-key map (kbd "R F") #'ement-forget-room)
-    (define-key map (kbd "R n") #'ement-room-set-display-name)
-    (define-key map (kbd "R s") #'ement-room-toggle-space)
+    (define-key map (kbd "R c") #'ematrix-create-room)
+    (define-key map (kbd "R j") #'ematrix-join-room)
+    (define-key map (kbd "R l") #'ematrix-leave-room)
+    (define-key map (kbd "R F") #'ematrix-forget-room)
+    (define-key map (kbd "R n") #'ematrix-room-set-display-name)
+    (define-key map (kbd "R s") #'ematrix-room-toggle-space)
 
     ;; Other
-    (define-key map (kbd "g") #'ement-room-sync)
+    (define-key map (kbd "g") #'ematrix-room-sync)
     map)
-  "Keymap for Ement room buffers.")
+  "Keymap for Ematrix room buffers.")
 
-(defvar ement-room-mode-effective-keymap
+(defvar ematrix-room-mode-effective-keymap
   (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map ement-room-mode-map)
+    (set-keymap-parent map ematrix-room-mode-map)
     map)
-  "The actual keymap used in `ement-room-mode'.
+  "The actual keymap used in `ematrix-room-mode'.
 
-This keymap reflects the state of `ement-room-self-insert-mode',
-with a parent of `ement-room-mode-map' when the mode is disabled,
-or `ement-room-mode-self-insert-keymap' when the mode is enabled.")
+This keymap reflects the state of `ematrix-room-self-insert-mode',
+with a parent of `ematrix-room-mode-map' when the mode is disabled,
+or `ematrix-room-mode-self-insert-keymap' when the mode is enabled.")
 
-(defvar ement-room-mode--advertised-keymap ement-room-mode-map
-  "The keymap advertised by `ement-room-mode'.
+(defvar ematrix-room-mode--advertised-keymap ematrix-room-mode-map
+  "The keymap advertised by `ematrix-room-mode'.
 
 This keymap should represent the functional behaviour of
-`ement-room-mode-effective-keymap' without the confusion arising
+`ematrix-room-mode-effective-keymap' without the confusion arising
 from Emacs bug#66792 on account of the effective keymap having
-`ement-room-mode-map' as a parent if `ement-room-self-insert-mode'
+`ematrix-room-mode-map' as a parent if `ematrix-room-self-insert-mode'
 is enabled.
 
-Because it does not always have `ement-room-mode-map' as a
+Because it does not always have `ematrix-room-mode-map' as a
 parent, it is possible for that map to get out of sync with the
-advertised map, but `ement-room-mode-self-insert-keymap-update'
+advertised map, but `ematrix-room-mode-self-insert-keymap-update'
 makes a best effort to keep it accurate.")
 
-(defvar ement-room-minibuffer-map
+(defvar ematrix-room-minibuffer-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map minibuffer-local-map)
-    (define-key map (kbd "C-c '") #'ement-room-compose-from-minibuffer)
+    (define-key map (kbd "C-c '") #'ematrix-room-compose-from-minibuffer)
     map)
-  "Keymap used in `ement-room-read-string'.")
+  "Keymap used in `ematrix-room-read-string'.")
 
-(defvar ement-room-reaction-map
+(defvar ematrix-room-reaction-map
   (let ((map (make-sparse-keymap)))
     (define-key map "c" #'insert-char)
     (when (commandp 'emoji-insert)
@@ -264,24 +265,24 @@ makes a best effort to keep it accurate.")
     (when (commandp 'emoji-search)
       (define-key map "s" 'emoji-search))
     (when (assoc "emoji" input-method-alist)
-      (define-key map "m" 'ement-room-use-emoji-input-method))
+      (define-key map "m" 'ematrix-room-use-emoji-input-method))
     map)
-  "Keymap used in `ement-room-send-reaction'.")
+  "Keymap used in `ematrix-room-send-reaction'.")
 
-(defvar ement-room-sender-in-headers nil
+(defvar ematrix-room-sender-in-headers nil
   "Non-nil when sender is displayed in headers.
 In that case, sender names are aligned to the margin edge.")
 
-(defvar ement-room-messages-filter
+(defvar ematrix-room-messages-filter
   '((lazy_load_members . t))
   ;; NOTE: The confusing differences between what /sync and /messages
   ;; expect.  See <https://github.com/matrix-org/matrix-doc/issues/706>.
   "Default RoomEventFilter for /messages requests.")
 
-(defvar ement-room-typing-timer nil
+(defvar ematrix-room-typing-timer nil
   "Timer used to send notifications while typing.")
 
-(defvar ement-room-matrix.to-url-regexp
+(defvar ematrix-room-matrix.to-url-regexp
   (rx "http" (optional "s") "://"
       "matrix.to" "/#/"
       (group (or "!" "#") (1+ (not (any "/"))))
@@ -289,55 +290,55 @@ In that case, sender names are aligned to the margin edge.")
       (optional "?" (group (1+ anything))))
   "Regexp matching \"matrix.to\" URLs.")
 
-(defvar ement-room-message-history nil
-  "History list of messages entered with `ement-room' commands.
+(defvar ematrix-room-message-history nil
+  "History list of messages entered with `ematrix-room' commands.
 Does not include filenames, emotes, etc.")
 
-(defvar ement-room-emote-history nil
-  "History list of emotes entered with `ement-room' commands.")
+(defvar ematrix-room-emote-history nil
+  "History list of emotes entered with `ematrix-room' commands.")
 
 ;; Variables from other files.
-(defvar ement-sessions)
-(defvar ement-syncs)
-(defvar ement-auto-sync)
-(defvar ement-users)
-(defvar ement-images-queue)
-(defvar ement-notify-limit-room-name-width)
-(defvar ement-view-room-display-buffer-action)
+(defvar ematrix-sessions)
+(defvar ematrix-syncs)
+(defvar ematrix-auto-sync)
+(defvar ematrix-users)
+(defvar ematrix-images-queue)
+(defvar ematrix-notify-limit-room-name-width)
+(defvar ematrix-view-room-display-buffer-action)
 
 ;; Defined in Emacs 28.1: silence byte-compilation warning in earlier versions.
 (defvar browse-url-handlers)
 
 ;;;; Customization
 
-(defgroup ement-room-faces nil
+(defgroup ematrix-room-faces nil
   "Faces for room buffers."
-  :group 'ement-room
-  :group 'ement-faces)
+  :group 'ematrix-room
+  :group 'ematrix-faces)
 
-(defgroup ement-room nil
+(defgroup ematrix-room nil
   "Options for room buffers."
-  :group 'ement)
+  :group 'ematrix)
 
-(defcustom ement-room-timestamp-header-align 'right
+(defcustom ematrix-room-timestamp-header-align 'right
   "Where to align timestamp headers."
   :type '(choice (const :tag "Left" left)
                  (const :tag "Center" center)
                  (const :tag "Right" right)))
 
-(defcustom ement-room-view-hook
-  '(ement-room-view-hook-room-list-auto-update)
-  "Functions called when `ement-room-view' is called.
+(defcustom ematrix-room-view-hook
+  '(ematrix-room-view-hook-room-list-auto-update)
+  "Functions called when `ematrix-room-view' is called.
 Called with two arguments, the room and the session."
   :type 'hook)
 
-(defcustom ement-room-reaction-names-limit 3
+(defcustom ematrix-room-reaction-names-limit 3
   "Up to this many users, show a reaction's senders' names.
 If more than this many users have sent a reaction, show the
 number of senders instead (and the names in a tooltip)."
   :type 'natnum)
 
-(defcustom ement-room-hide-redacted-message-content t
+(defcustom ematrix-room-hide-redacted-message-content t
   "Hide content in redacted messages.
 If nil, redacted messages' content will remain visible with a
 strikethrough face until the session is terminated (a new session
@@ -356,115 +357,115 @@ reopened for existing messages to be rendered accordingly."
 
 ;;;;; Faces
 
-(defface ement-room-name
+(defface ematrix-room-name
   '((t (:inherit font-lock-function-name-face)))
   "Room name shown in header line."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-membership
+(defface ematrix-room-membership
   '((t (:height 0.8 :inherit font-lock-comment-face)))
   "Membership events (join/part)."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-reactions
+(defface ematrix-room-reactions
   '((t (:inherit font-lock-comment-face :height 0.9)))
   "Reactions to messages (including the user count)."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-reactions-key
-  '((t (:inherit ement-room-reactions :height 1.5)))
+(defface ematrix-room-reactions-key
+  '((t (:inherit ematrix-room-reactions :height 1.5)))
   "Reactions to messages (the key, i.e. the emoji part).
 Uses a separate face to allow the key to be shown at a different
 size, because in some fonts, emojis are too small relative to
 normal text."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-timestamp
+(defface ematrix-room-timestamp
   '((t (:inherit font-lock-comment-face)))
   "Event timestamps."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-user
+(defface ematrix-room-user
   '((t (:inherit font-lock-function-name-face :weight bold :overline t)))
   "Usernames."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-self
-  '((t (:inherit (font-lock-variable-name-face ement-room-user) :weight bold)))
+(defface ematrix-room-self
+  '((t (:inherit (font-lock-variable-name-face ematrix-room-user) :weight bold)))
   "Own username."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-message-text
+(defface ematrix-room-message-text
   '((t (:inherit default)))
   "Text message bodies."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-message-emote
+(defface ematrix-room-message-emote
   '((t (:inherit italic)))
   "Emote message bodies."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-quote
+(defface ematrix-room-quote
   '((t (:height 0.9 :inherit font-lock-comment-face)))
   "Quoted parts of messages.
 Anything wrapped by HTML BLOCKQUOTE tag."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-redacted
+(defface ematrix-room-redacted
   '((t (:strike-through t)))
   "Redacted messages."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-self-message
+(defface ematrix-room-self-message
   '((t (:inherit (font-lock-variable-name-face))))
   "Oneself's message bodies.
 Note that this does not need to inherit
-`ement-room-message-text', because that face is combined with
+`ematrix-room-message-text', because that face is combined with
 this one automatically."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-timestamp-header
+(defface ematrix-room-timestamp-header
   '((t (:inherit header-line :weight bold :height 1.1)))
   "Timestamp headers."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-mention
+(defface ematrix-room-mention
   ;; TODO(30.1): Remove when not supporting Emacs 27 anymore.
   (if (version< emacs-version "27.1")
       '((t (:inherit hl-line)))
     '((t (:inherit hl-line :extend t))))
   "Messages that mention the local user."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-wrap-prefix
+(defface ematrix-room-wrap-prefix
   `((t :inherit highlight))
-  "Face applied to `ement-room-wrap-prefix', which see."
-  :group 'ement-room-faces)
+  "Face applied to `ematrix-room-wrap-prefix', which see."
+  :group 'ematrix-room-faces)
 
-(defface ement-room-spoiler
+(defface ematrix-room-spoiler
   '((t (:inherit highlight)))
   "Face for concealed spoilers."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
 ;;;;; Options
 
-(defcustom ement-room-ellipsis "⋮"
+(defcustom ematrix-room-ellipsis "⋮"
   "String used when abbreviating certain strings."
   :type 'string)
 
-(defcustom ement-room-avatars (display-images-p)
+(defcustom ematrix-room-avatars (display-images-p)
   "Show room avatars."
   :type 'boolean)
 
-(defcustom ement-room-avatar-max-width 32
+(defcustom ematrix-room-avatar-max-width 32
   "Maximum width in pixels of room avatars shown in header lines."
   :type 'integer)
 
-(defcustom ement-room-avatar-max-height 32
+(defcustom ematrix-room-avatar-max-height 32
   "Maximum height in pixels of room avatars shown in header lines."
   :type 'integer)
 
-(defcustom ement-room-coalesce-events 100
+(defcustom ematrix-room-coalesce-events 100
   "Coalesce certain events in room buffers.
 For example, membership events can be overwhelming in large
 rooms, especially ones bridged to IRC.  This option groups them
@@ -485,59 +486,59 @@ rendered event may be limited."
                         t)
                  (const :tag "Don't coalesce" nil)))
 
-(defcustom ement-room-header-line-format
+(defcustom ematrix-room-header-line-format
   ;; TODO: Show in new screenshots.
-  '(:eval (concat (if ement-room-avatars
-                      (or (ement-room-avatar ement-room)
+  '(:eval (concat (if ematrix-room-avatars
+                      (or (ematrix-room-avatar ematrix-room)
                           "")
                     "")
-                  " " (propertize (ement-room--escape-%
-                                   (or (ement-room-display-name ement-room)
+                  " " (propertize (ematrix-room--escape-%
+                                   (or (ematrix-room-display-name ematrix-room)
                                        "[no room name]"))
-                                  'face 'ement-room-name)
-                  ": " (propertize (ement-room--escape-%
-                                    (or (ement-room-topic ement-room)
+                                  'face 'ematrix-room-name)
+                  ": " (propertize (ematrix-room--escape-%
+                                    (or (ematrix-room-topic ematrix-room)
                                         "[no topic]"))
                                    ;; Also set help-echo in case the topic is too wide to fit.
-                                   'help-echo (ement-room-topic ement-room))))
+                                   'help-echo (ematrix-room-topic ematrix-room))))
   "Header line format for room buffers.
 See Info node `(elisp)Header lines'."
   :type 'sexp)
-(put 'ement-room-header-line-format 'risky-local-variable t)
+(put 'ematrix-room-header-line-format 'risky-local-variable t)
 
-(defcustom ement-room-buffer-name-prefix "*Ement Room: "
-  "Prefix for Ement room buffer names."
+(defcustom ematrix-room-buffer-name-prefix "*Ematrix Room: "
+  "Prefix for Ematrix room buffer names."
   :type 'string)
 
-(defcustom ement-room-buffer-name-suffix "*"
-  "Suffix for Ement room buffer names."
+(defcustom ematrix-room-buffer-name-suffix "*"
+  "Suffix for Ematrix room buffer names."
   :type 'string)
 
-(defcustom ement-room-timestamp-format "%H:%M:%S"
+(defcustom ematrix-room-timestamp-format "%H:%M:%S"
   "Format string for event timestamps.
 See function `format-time-string'."
   :type '(choice (const "%H:%M:%S")
                  (const "%Y-%m-%d %H:%M:%S")
                  string))
 
-(defcustom ement-room-left-margin-width 0
+(defcustom ematrix-room-left-margin-width 0
   "Width of left margin in room buffers.
 When using a non-graphical display, this should be set slightly
 wider than when using a graphical display, to prevent sender
 display names from colliding with event text."
   :type 'integer)
 
-(defcustom ement-room-right-margin-width (length ement-room-timestamp-format)
+(defcustom ematrix-room-right-margin-width (length ematrix-room-timestamp-format)
   "Width of right margin in room buffers."
   :type 'integer)
 
-(defcustom ement-room-sender-headers t
+(defcustom ematrix-room-sender-headers t
   "Show sender headers.
-Automatically set by setting `ement-room-message-format-spec',
+Automatically set by setting `ematrix-room-message-format-spec',
 but may be overridden manually."
   :type 'boolean)
 
-(defcustom ement-room-unread-only-counts-notifications t
+(defcustom ematrix-room-unread-only-counts-notifications t
   "Only use notification counts to mark rooms unread.
 Notification counts are set by the server based on each room's
 notification settings.  Otherwise, whether a room is marked
@@ -545,12 +546,12 @@ unread depends on the room's fully-read marker, read-receipt
 marker, whether the local user sent the latest events, etc."
   :type 'boolean)
 
-(defcustom ement-room-compose-method 'minibuffer
+(defcustom ematrix-room-compose-method 'minibuffer
   "How to compose messages.
 
 The value `minibuffer' means the minibuffer will be used to write
 and edit messages.  You can use \
-\\<ement-room-minibuffer-map>\\[ement-room-compose-from-minibuffer] \
+\\<ematrix-room-minibuffer-map>\\[ematrix-room-compose-from-minibuffer] \
 to switch from the minibuffer
 to a separate compose buffer, and \\[save-buffer] in the compose buffer
 will then return you to the minibuffer to confirm the message
@@ -562,33 +563,33 @@ sends the composed message directly."
   :type '(choice (const :tag "Minibuffer" minibuffer)
                  (const :tag "Compose buffer" compose-buffer)))
 
-(defcustom ement-room-compose-buffer-display-action
+(defcustom ematrix-room-compose-buffer-display-action
   (cons 'display-buffer-below-selected
         '((window-height . 3)
           (inhibit-same-window . t)
           (reusable-frames . nil)))
   "`display-buffer' action for displaying compose buffers.
 
-See also option `ement-room-compose-buffer-window-auto-height'
-and `ement-room-compose-buffer-window-dedicated'."
+See also option `ematrix-room-compose-buffer-window-auto-height'
+and `ematrix-room-compose-buffer-window-dedicated'."
   :type display-buffer--action-custom-type
   :risky t)
 
-(defcustom ement-room-compose-buffer-window-dedicated 'created
+(defcustom ematrix-room-compose-buffer-window-dedicated 'created
   "Whether windows for compose buffers should be dedicated.
 
 A dedicated compose buffer window will not be used to display any
 other buffer, and will be deleted once the message has been sent
-or aborted (see `ement-room-compose-buffer-quit-restore-window').
+or aborted (see `ematrix-room-compose-buffer-quit-restore-window').
 
 The values t and nil mean \"always\" and \"never\" respectively.
 
 The value `created' means newly-created windows are dedicated.
-\(The default `ement-room-compose-buffer-display-action' always
+\(The default `ematrix-room-compose-buffer-display-action' always
 creates a new window.)
 
 The value `auto-height' means that windows will be dedicated if
-the option `ement-room-compose-buffer-window-auto-height' is
+the option `ematrix-room-compose-buffer-window-auto-height' is
 enabled (this option generally keeps the windows too small to
 usefully display other buffers).
 
@@ -604,63 +605,63 @@ See also `set-window-dedicated-p' and
                 (const :tag "Newly-created windows" created)
                 (const :tag "When auto-height enabled" auto-height)))
 
-(defcustom ement-room-compose-buffer-window-auto-height t
+(defcustom ematrix-room-compose-buffer-window-auto-height t
   "Dynamically match the compose buffer window height to its contents.
-See also `ement-room-compose-buffer-window-auto-height-max' and
-`ement-room-compose-buffer-window-auto-height-min'."
+See also `ematrix-room-compose-buffer-window-auto-height-max' and
+`ematrix-room-compose-buffer-window-auto-height-min'."
   :type 'boolean)
 
 ;; Experimental.  Disabled by default.  Set to 'height to use this.
-(defvar ement-room-compose-buffer-window-auto-height-fixed nil
+(defvar ematrix-room-compose-buffer-window-auto-height-fixed nil
   "The buffer-local `window-size-fixed' value in compose buffers.")
 
-(defvar ement-room-compose-buffer-window-auto-height-pixelwise t
+(defvar ematrix-room-compose-buffer-window-auto-height-pixelwise t
   "Whether to adjust the window height for pixel-precise lines.")
 
 ;; This is a mutex to ensure that auto-height resizing cannot trigger itself
 ;; recursively.  This may prevent desirable resizing in certain cases, but we
 ;; get the correct result in the majority of situations, and it is simple.
-(defvar ement-room-compose-buffer-window-auto-height-resizing-p)
+(defvar ematrix-room-compose-buffer-window-auto-height-resizing-p)
 
-(defcustom ement-room-compose-buffer-window-auto-height-min nil
+(defcustom ematrix-room-compose-buffer-window-auto-height-min nil
   "If non-nil, limits the body height of the compose buffer window.
 
-See also option `ement-room-compose-buffer-window-auto-height'
-and `ement-room-compose-buffer-window-auto-height-max'."
+See also option `ematrix-room-compose-buffer-window-auto-height'
+and `ematrix-room-compose-buffer-window-auto-height-max'."
   :type '(choice (const :tag "Default" nil)
                  (natnum :tag "Lines")))
 
-(defcustom ement-room-compose-buffer-window-auto-height-max nil
+(defcustom ematrix-room-compose-buffer-window-auto-height-max nil
   "If non-nil, limits the body height of the compose buffer window.
 
-See also option `ement-room-compose-buffer-window-auto-height'
-and `ement-room-compose-buffer-window-auto-height-min'."
+See also option `ematrix-room-compose-buffer-window-auto-height'
+and `ematrix-room-compose-buffer-window-auto-height-min'."
   :type '(choice (const :tag "Default" nil)
                  (natnum :tag "Lines")))
 
-(defcustom ement-room-mode-self-insert-keymap-update-hook nil
-  "Hook run after rebuilding `ement-room-mode-self-insert-keymap'.
+(defcustom ematrix-room-mode-self-insert-keymap-update-hook nil
+  "Hook run after rebuilding `ematrix-room-mode-self-insert-keymap'.
 
-This happens at the time `ement-room-self-insert-mode' is
-enabled, and also if user options `ement-room-self-insert-chars',
-`ement-room-self-insert-commands', or
-`ement-room-mode-map-prefix-key' are customized while the mode is
+This happens at the time `ematrix-room-self-insert-mode' is
+enabled, and also if user options `ematrix-room-self-insert-chars',
+`ematrix-room-self-insert-commands', or
+`ematrix-room-mode-map-prefix-key' are customized while the mode is
 enabled.
 
 You can use this hook to define any desired custom bindings which
 are not accounted for by those user options."
   :type 'hook)
 
-(defvar ement-room-self-insert-mode)
-(defvar ement-room-self-insert-chars)
-(defvar ement-room-self-insert-commands)
-(defun ement-room-mode-self-insert-keymap-update ()
-  "Rebuilds `ement-room-mode-self-insert-keymap'.
-Also rebuilds `ement-room-mode--advertised-keymap'."
-  ;; Must be defined ahead of `ement-room-self-insert-option-setter'.
+(defvar ematrix-room-self-insert-mode)
+(defvar ematrix-room-self-insert-chars)
+(defvar ematrix-room-self-insert-commands)
+(defun ematrix-room-mode-self-insert-keymap-update ()
+  "Rebuilds `ematrix-room-mode-self-insert-keymap'.
+Also rebuilds `ematrix-room-mode--advertised-keymap'."
+  ;; Must be defined ahead of `ematrix-room-self-insert-option-setter'.
   (let ((map (make-sparse-keymap)))
-    ;; Ensure that `ement-room-self-insert-chars' start a message.
-    (dolist (range ement-room-self-insert-chars)
+    ;; Ensure that `ematrix-room-self-insert-chars' start a message.
+    (dolist (range ematrix-room-self-insert-chars)
       (if (consp range)
           ;; Process a range the same way that `global-map' does.
           (let ((vec1 (make-vector 1 nil))
@@ -668,33 +669,33 @@ Also rebuilds `ement-room-mode--advertised-keymap'."
                 (to (cdr range)))
             (while (<= from to)
               (aset vec1 0 from)
-              (define-key map vec1 #'ement-room-self-insert-new-message)
+              (define-key map vec1 #'ematrix-room-self-insert-new-message)
               (setq from (1+ from))))
         ;; Else `range' is a single character.
-        (define-key map (vector range) #'ement-room-self-insert-new-message)))
-    ;; Provide access to `ement-room-mode-map' via a prefix binding.
-    (when (bound-and-true-p ement-room-mode-map-prefix-key)
-      (define-key map ement-room-mode-map-prefix-key ement-room-mode-map))
-    ;; This is now the basis for `ement-room-mode-self-insert-keymap' and also
-    ;; `ement-room-mode--advertised-keymap' (when `ement-room-self-insert-mode'
+        (define-key map (vector range) #'ematrix-room-self-insert-new-message)))
+    ;; Provide access to `ematrix-room-mode-map' via a prefix binding.
+    (when (bound-and-true-p ematrix-room-mode-map-prefix-key)
+      (define-key map ematrix-room-mode-map-prefix-key ematrix-room-mode-map))
+    ;; This is now the basis for `ematrix-room-mode-self-insert-keymap' and also
+    ;; `ematrix-room-mode--advertised-keymap' (when `ematrix-room-self-insert-mode'
     ;; is enabled), but we need to keep the remaining differences between them
     ;; separate.  (We do still need some identical `remap' bindings for both
     ;; keymaps, but we can't do that just yet.)
-    (setq ement-room-mode-self-insert-keymap (copy-keymap map))
-    ;; To `ement-room-mode-self-insert-keymap', add `ement-room-mode-map'
+    (setq ematrix-room-mode-self-insert-keymap (copy-keymap map))
+    ;; To `ematrix-room-mode-self-insert-keymap', add `ematrix-room-mode-map'
     ;; as the keymap parent.  (This is the keymap which is actually used.)
-    (set-keymap-parent ement-room-mode-self-insert-keymap ement-room-mode-map)
-    (if (not (bound-and-true-p ement-room-self-insert-mode))
-        ;; Advertise the real `ement-room-mode-map'.
-        (setq ement-room-mode--advertised-keymap ement-room-mode-map)
-      ;; Otherwise we base `ement-room-mode--advertised-keymap' on the same base
-      ;; map previously copied to `ement-room-mode-self-insert-keymap'.
-      (setq ement-room-mode--advertised-keymap map)
-      ;; To `ement-room-mode--advertised-keymap' (the keymap displayed when
+    (set-keymap-parent ematrix-room-mode-self-insert-keymap ematrix-room-mode-map)
+    (if (not (bound-and-true-p ematrix-room-self-insert-mode))
+        ;; Advertise the real `ematrix-room-mode-map'.
+        (setq ematrix-room-mode--advertised-keymap ematrix-room-mode-map)
+      ;; Otherwise we base `ematrix-room-mode--advertised-keymap' on the same base
+      ;; map previously copied to `ematrix-room-mode-self-insert-keymap'.
+      (setq ematrix-room-mode--advertised-keymap map)
+      ;; To `ematrix-room-mode--advertised-keymap' (the keymap displayed when
       ;; `describe-mode' is called), rather than setting a parent we instead
-      ;; copy the non-conflicting top-level bindings from `ement-room-mode-map'.
+      ;; copy the non-conflicting top-level bindings from `ematrix-room-mode-map'.
       ;; Not using a keymap parent means the advertised map doesn't see any
-      ;; future changes to `ement-room-mode-map', but having a keymap parent
+      ;; future changes to `ematrix-room-mode-map', but having a keymap parent
       ;; would make the `describe-mode' output very confusing on account of
       ;; Emacs bug#66792, so we accept potential inaccuracy as a trade-off for
       ;; showing more comprehensible help.
@@ -703,112 +704,112 @@ Also rebuilds `ement-room-mode--advertised-keymap'."
       ;; pre-existing remappings; so we do this before we define other
       ;; remappings.
       (cl-labels ((copy-from (key definition)
-		    (unless (lookup-key ement-room-mode--advertised-keymap
+		    (unless (lookup-key ematrix-room-mode--advertised-keymap
                                         (vector key))
-		      (define-key ement-room-mode--advertised-keymap
+		      (define-key ematrix-room-mode--advertised-keymap
                                   (vector key) definition))))
-        ;; Copy from a copy of `ement-room-mode-map', otherwise the latter will
+        ;; Copy from a copy of `ematrix-room-mode-map', otherwise the latter will
         ;; also acquire (share) the remap keybindings which are added below.
-        (map-keymap #'copy-from (copy-keymap ement-room-mode-map))))
+        (map-keymap #'copy-from (copy-keymap ematrix-room-mode-map))))
     ;; Now define our additional `remap' bindings in both keymaps.
-    (let ((keymaps (if (bound-and-true-p ement-room-self-insert-mode)
-                       (list ement-room-mode-self-insert-keymap
-                             ement-room-mode--advertised-keymap)
-                     (list ement-room-mode-self-insert-keymap))))
+    (let ((keymaps (if (bound-and-true-p ematrix-room-self-insert-mode)
+                       (list ematrix-room-mode-self-insert-keymap
+                             ematrix-room-mode--advertised-keymap)
+                     (list ematrix-room-mode-self-insert-keymap))))
       (dolist (keymap keymaps)
         ;; Make `self-insert-command' (and friends) start a new message.
-        (dolist (cmd ement-room-self-insert-commands)
+        (dolist (cmd ematrix-room-self-insert-commands)
           (define-key keymap (vector 'remap cmd)
-                      #'ement-room-self-insert-new-message)))))
-  (run-hooks 'ement-room-mode-self-insert-keymap-update-hook))
+                      #'ematrix-room-self-insert-new-message)))))
+  (run-hooks 'ematrix-room-mode-self-insert-keymap-update-hook))
 
-(defun ement-room-mode-effective-keymap-update ()
-  "Sets the parent keymap for `ement-room-mode-effective-keymap'.
+(defun ematrix-room-mode-effective-keymap-update ()
+  "Sets the parent keymap for `ematrix-room-mode-effective-keymap'.
 
-Either `ement-room-mode-self-insert-keymap' or `ement-room-mode-map',
-depending on `ement-room-self-insert-mode'."
-  ;; Must be defined ahead of `ement-room-self-insert-option-setter'.
-  (set-keymap-parent ement-room-mode-effective-keymap
-                     (if (bound-and-true-p ement-room-self-insert-mode)
-                         ement-room-mode-self-insert-keymap
-                       ement-room-mode-map)))
+Either `ematrix-room-mode-self-insert-keymap' or `ematrix-room-mode-map',
+depending on `ematrix-room-self-insert-mode'."
+  ;; Must be defined ahead of `ematrix-room-self-insert-option-setter'.
+  (set-keymap-parent ematrix-room-mode-effective-keymap
+                     (if (bound-and-true-p ematrix-room-self-insert-mode)
+                         ematrix-room-mode-self-insert-keymap
+                       ematrix-room-mode-map)))
 
-(defun ement-room-self-insert-option-setter (option value)
-  "Setter for options affecting `ement-room-self-insert-mode'.
+(defun ematrix-room-self-insert-option-setter (option value)
+  "Setter for options affecting `ematrix-room-self-insert-mode'.
 
-This is the setter function for `ement-room-self-insert-chars'
-and `ement-room-self-insert-commands'.
+This is the setter function for `ematrix-room-self-insert-chars'
+and `ematrix-room-self-insert-commands'.
 
 Sets the value with (set-default-toplevel-value OPTION VALUE),
-and then rebuilds `ement-room-mode-self-insert-keymap'."
-  ;; Must be defined ahead of `ement-room-self-insert-chars' and
-  ;; `ement-room-self-insert-commands'.
+and then rebuilds `ematrix-room-mode-self-insert-keymap'."
+  ;; Must be defined ahead of `ematrix-room-self-insert-chars' and
+  ;; `ematrix-room-self-insert-commands'.
   ;;
   ;; Update the variable.
   (set-default-toplevel-value option value)
   ;; Update keymaps when necessary.
-  (when (bound-and-true-p ement-room-self-insert-mode)
-    (ement-room-mode-self-insert-keymap-update)
-    (ement-room-mode-effective-keymap-update)))
+  (when (bound-and-true-p ematrix-room-self-insert-mode)
+    (ematrix-room-mode-self-insert-keymap-update)
+    (ematrix-room-mode-effective-keymap-update)))
 
-(defcustom ement-room-self-insert-chars
+(defcustom ematrix-room-self-insert-chars
   '((33 . 62) (64 . 126))
-  "Characters handled by `ement-room-self-insert-mode'.
+  "Characters handled by `ematrix-room-self-insert-mode'.
 
 These are in addition to any `self-insert-command' key bindings
 -- this list is to ensure that certain keys will be treated this
-way even when they have `ement-room-mode-map' bindings.
+way even when they have `ematrix-room-mode-map' bindings.
 
 Cons cell elements represent the range from the car to the cdr
 \(inclusive).  The default value covers the common \"printable\"
 ASCII characters excluding SPC (32), ? (63), and DEL (127).
 
-Customizing this option updates `ement-room-mode-self-insert-keymap'
-via the setter function `ement-room-self-insert-option-setter'.
+Customizing this option updates `ematrix-room-mode-self-insert-keymap'
+via the setter function `ematrix-room-self-insert-option-setter'.
 To do the same in lisp code, set the option with `setopt'.
 
-See also `ement-room-self-insert-commands'."
+See also `ematrix-room-self-insert-commands'."
   :type '(repeat (choice (character :tag "Character")
                          (cons :tag "Character range"
                                (character :tag "From")
                                (character :tag "To"))))
-  :set #'ement-room-self-insert-option-setter)
+  :set #'ematrix-room-self-insert-option-setter)
 
-(defcustom ement-room-self-insert-commands
+(defcustom ematrix-room-self-insert-commands
   '(self-insert-command yank)
-  "Commands handled by `ement-room-self-insert-mode'.
+  "Commands handled by `ematrix-room-self-insert-mode'.
 
 When the mode is enabled, the listed commands are remapped to
-`ement-room-self-insert-new-message' such that when one of those
+`ematrix-room-self-insert-new-message' such that when one of those
 commands is invoked in a room buffer, a new message will be
 started and the event which triggered the command (typically a
 `self-insert-command' key binding) will be re-issued in the
 message buffer.
 
-Customizing this option updates `ement-room-mode-self-insert-keymap'
-via the setter function `ement-room-self-insert-option-setter'.
+Customizing this option updates `ematrix-room-mode-self-insert-keymap'
+via the setter function `ematrix-room-self-insert-option-setter'.
 To do the same in lisp code, set the option with `setopt'.
 
-See also `ement-room-self-insert-chars'."
+See also `ematrix-room-self-insert-chars'."
   :type '(repeat (function :tag "Command"))
-  :set #'ement-room-self-insert-option-setter)
+  :set #'ematrix-room-self-insert-option-setter)
 
-(defcustom ement-room-mode-map-prefix-key (kbd "DEL")
-  "A prefix key sequence to access `ement-room-mode-map'.
-Active when `ement-room-self-insert-mode' is enabled.
+(defcustom ematrix-room-mode-map-prefix-key (kbd "DEL")
+  "A prefix key sequence to access `ematrix-room-mode-map'.
+Active when `ematrix-room-self-insert-mode' is enabled.
 
 The default key is DEL.
 
-Customizing this option updates `ement-room-mode-self-insert-keymap'
-via the setter function `ement-room-self-insert-option-setter'.
+Customizing this option updates `ematrix-room-mode-self-insert-keymap'
+via the setter function `ematrix-room-self-insert-option-setter'.
 To do the same in lisp code, set the option with `setopt'."
   :type 'key-sequence
-  :set #'ement-room-self-insert-option-setter)
+  :set #'ematrix-room-self-insert-option-setter)
 
-(defcustom ement-room-reaction-picker (if (commandp 'emoji-search)
+(defcustom ematrix-room-reaction-picker (if (commandp 'emoji-search)
                                           'emoji-search
                                         #'insert-char)
-  "Command used to select a reaction by `ement-room-send-reaction'.
+  "Command used to select a reaction by `ematrix-room-send-reaction'.
 Should be set to a command that somehow prompts the user for an
 emoji and inserts it into the current buffer.  In Emacs 29
 reasonable choices include `emoji-insert' which uses a transient
@@ -822,20 +823,20 @@ those are not available, one can use `insert-char'."
               '((const :tag "Complete emoji name" emoji-search)))
           ,@(when (assoc "emoji" input-method-alist)
               '((const :tag "Emoji input method"
-                       ement-room-use-emoji-input-method)))
+                       ematrix-room-use-emoji-input-method)))
           (const :tag "Type an emoji without assistance" ignore)
           (function :tag "Use other command")))
 
-(defvar ement-room-sender-in-left-margin nil
+(defvar ematrix-room-sender-in-left-margin nil
   "Whether sender is shown in left margin.
-Set by `ement-room-message-format-spec-setter'.")
+Set by `ematrix-room-message-format-spec-setter'.")
 
-(defun ement-room-message-format-spec-setter (option value &optional local)
-  "Set relevant options for `ement-room-message-format-spec', which see.
+(defun ematrix-room-message-format-spec-setter (option value &optional local)
+  "Set relevant options for `ematrix-room-message-format-spec', which see.
 To be used as that option's setter.  OPTION and VALUE are
 received from setting the customization option.  If LOCAL is
 non-nil, set the variables buffer-locally (i.e. when called from
-`ement-room-set-message-format'."
+`ematrix-room-set-message-format'."
   (cl-macrolet ((set-vars (&rest pairs)
                   ;; Set variable-value pairs, locally if LOCAL is non-nil.
                   `(progn
@@ -849,59 +850,59 @@ non-nil, set the variables buffer-locally (i.e. when called from
     (pcase value
       ;; Try to set the margin widths smartly.
       ("%B%r%R%t" ;; "Elemental"
-       (set-vars ement-room-left-margin-width 0
-                 ement-room-right-margin-width 8
-                 ement-room-sender-headers t
-                 ement-room-sender-in-headers t
-                 ement-room-sender-in-left-margin nil))
+       (set-vars ematrix-room-left-margin-width 0
+                 ematrix-room-right-margin-width 8
+                 ematrix-room-sender-headers t
+                 ematrix-room-sender-in-headers t
+                 ematrix-room-sender-in-left-margin nil))
       ("%S%L%B%r%R%t" ;; "IRC-style using margins"
-       (set-vars ement-room-left-margin-width 12
-                 ement-room-right-margin-width 8
-                 ement-room-sender-headers nil
-                 ement-room-sender-in-headers nil
-                 ement-room-sender-in-left-margin t))
+       (set-vars ematrix-room-left-margin-width 12
+                 ematrix-room-right-margin-width 8
+                 ematrix-room-sender-headers nil
+                 ematrix-room-sender-in-headers nil
+                 ematrix-room-sender-in-left-margin t))
       ("[%t] %S> %B%r" ;; "IRC-style without margins"
-       (set-vars ement-room-left-margin-width 0
-                 ement-room-right-margin-width 0
-                 ement-room-sender-headers nil
-                 ement-room-sender-in-headers nil
-                 ement-room-sender-in-left-margin nil))
-      (_ (set-vars ement-room-left-margin-width
+       (set-vars ematrix-room-left-margin-width 0
+                 ematrix-room-right-margin-width 0
+                 ematrix-room-sender-headers nil
+                 ematrix-room-sender-in-headers nil
+                 ematrix-room-sender-in-left-margin nil))
+      (_ (set-vars ematrix-room-left-margin-width
                    (if (string-match-p "%L" value)
                        12 0)
-                   ement-room-right-margin-width
+                   ematrix-room-right-margin-width
                    (if (string-match-p "%R" value)
                        8 0)
-                   ement-room-sender-in-left-margin
+                   ematrix-room-sender-in-left-margin
                    (if (string-match-p (rx (1+ anything) (or "%S" "%s") (1+ anything) "%L") value)
                        t nil)
                    ;; NOTE: The following two variables may seem redundant, but one is an
                    ;; option that the user may override, while the other is set
                    ;; automatically.
-                   ement-room-sender-headers
+                   ematrix-room-sender-headers
                    (if (string-match-p (or "%S" "%s") value)
                        ;; If "%S" or "%s" isn't found, assume it's to be shown in headers.
                        nil t)
-                   ement-room-sender-in-headers
+                   ematrix-room-sender-in-headers
                    (if (string-match-p (rx (or "%S" "%s")) value)
                        ;; If "%S" or "%s" isn't found, assume it's to be shown in headers.
                        nil t))
-         (message "Ement: When using custom message format, setting margin widths may be necessary")))
-    (unless ement-room-sender-in-headers
+         (message "Ematrix: When using custom message format, setting margin widths may be necessary")))
+    (unless ematrix-room-sender-in-headers
       ;; HACK: Disable overline on sender face.
       (require 'face-remap)
       (if local
           (progn
-            (face-remap-reset-base 'ement-room-user)
-            (face-remap-add-relative 'ement-room-user '(:overline nil)))
-        (set-face-attribute 'ement-room-user nil :overline nil)))
+            (face-remap-reset-base 'ematrix-room-user)
+            (face-remap-add-relative 'ematrix-room-user '(:overline nil)))
+        (set-face-attribute 'ematrix-room-user nil :overline nil)))
     (unless local
-      (when (and (bound-and-true-p ement-sessions) (car ement-sessions))
+      (when (and (bound-and-true-p ematrix-sessions) (car ematrix-sessions))
         ;; Only display when a session is connected (not sure why `bound-and-true-p'
         ;; is required to avoid compilation warnings).
-        (message "Ement: Kill and reopen room buffers to display in new format")))))
+        (message "Ematrix: Kill and reopen room buffers to display in new format")))))
 
-(defcustom ement-room-message-format-spec "%S%L%B%r%R%t"
+(defcustom ematrix-room-message-format-spec "%S%L%B%r%R%t"
   "Format messages according to this spec.
 It may contain these specifiers:
 
@@ -918,29 +919,29 @@ It may contain these specifiers:
   %s  Sender ID
   %S  Sender display name
   %t  Event timestamp, formatted according to
-      `ement-room-timestamp-format'
+      `ematrix-room-timestamp-format'
 
 Note that margin sizes must be set manually with
-`ement-room-left-margin-width' and
-`ement-room-right-margin-width'."
+`ematrix-room-left-margin-width' and
+`ematrix-room-right-margin-width'."
   :type '(choice (const :tag "IRC-style using margins" "%S%L%B%r%R%t")
                  (const :tag "IRC-style without margins" "[%t] %S> %B%r")
                  (const :tag "IRC-style without margins, with wrap-prefix" "[%t] %S> %W%B%r")
                  (const :tag "IRC-style with right margin, with wrap-prefix" "%S> %W%B%r%R%t")
                  (const :tag "Elemental" "%B%r%R%t")
                  (string :tag "Custom format"))
-  :set #'ement-room-message-format-spec-setter
-  :set-after '(ement-room-left-margin-width ement-room-right-margin-width
-                                            ement-room-sender-headers)
+  :set #'ematrix-room-message-format-spec-setter
+  :set-after '(ematrix-room-left-margin-width ematrix-room-right-margin-width
+                                            ematrix-room-sender-headers)
   ;; This file must be loaded before calling the setter to define the
-  ;; `ement-room-user' face used in it.
-  :require 'ement-room)
+  ;; `ematrix-room-user' face used in it.
+  :require 'ematrix-room)
 
-(defcustom ement-room-retro-messages-number 30
+(defcustom ematrix-room-retro-messages-number 30
   "Number of messages to retrieve when loading earlier messages."
   :type 'integer)
 
-(defcustom ement-room-timestamp-header-format " %H:%M "
+(defcustom ematrix-room-timestamp-header-format " %H:%M "
   "Format string for timestamp headers where date is unchanged.
 See function `format-time-string'.  If this string ends in a
 newline, its background color will extend to the end of the
@@ -949,7 +950,7 @@ line."
                  (const :tag "Always show date" " %Y-%m-%d %H:%M ")
                  string))
 
-(defcustom ement-room-timestamp-header-with-date-format " %Y-%m-%d (%A)\n"
+(defcustom ematrix-room-timestamp-header-with-date-format " %Y-%m-%d (%A)\n"
   ;; FIXME: In Emacs 27+, maybe use :extend t instead of adding a newline.
   "Format string for timestamp headers where date changes.
 See function `format-time-string'.  If this string ends in a
@@ -958,16 +959,16 @@ line."
   :type '(choice (const " %Y-%m-%d (%A)\n")
                  string))
 
-(defcustom ement-room-replace-edited-messages t
+(defcustom ematrix-room-replace-edited-messages t
   "Replace edited messages with their new content.
 When nil, edited messages are displayed as new messages, leaving
 the original messages visible."
   :type 'boolean)
 
-(define-obsolete-variable-alias 'ement-room-shr-use-fonts
-  'ement-room-use-variable-pitch "ement-0.14")
+(define-obsolete-variable-alias 'ematrix-room-shr-use-fonts
+  'ematrix-room-use-variable-pitch "ematrix-0.14")
 
-(defcustom ement-room-use-variable-pitch nil
+(defcustom ematrix-room-use-variable-pitch nil
   "Use proportional fonts for message bodies.
 If non-nil, plain text message bodies are displayed in a
 variable-pitch font, and `shr-use-fonts' is enabled for rendering
@@ -975,7 +976,7 @@ HTML-formatted message bodies (which includes most replies)."
   :type '(choice (const :tag "Disable variable-pitch fonts" nil)
                  (const :tag "Enable variable-pitch fonts" t)))
 
-(defcustom ement-room-username-display-property '(raise -0.25)
+(defcustom ematrix-room-username-display-property '(raise -0.25)
   "Display property applied to username strings.
 See Info node `(elisp)Other Display Specs'."
   :type '(choice (list :tag "Raise" (const :tag "Raise" raise) (number :tag "Factor"))
@@ -986,7 +987,7 @@ See Info node `(elisp)Other Display Specs'."
                                (function :tag "Function")
                                (sexp :tag "Form"))) ))
 
-(defcustom ement-room-event-separator-display-property '(space :ascent 50)
+(defcustom ematrix-room-event-separator-display-property '(space :ascent 50)
   "Display property applied to invisible space string after events.
 Allows visual separation between events without, e.g. inserting
 newlines.
@@ -994,52 +995,52 @@ newlines.
 See Info node `(elisp)Specified Space'."
   :type 'sexp)
 
-(defcustom ement-room-timestamp-header-delta 600
+(defcustom ematrix-room-timestamp-header-delta 600
   "Show timestamp header where events are at least this many seconds apart."
   :type 'integer)
 
-(defcustom ement-room-send-message-filter nil
+(defcustom ematrix-room-send-message-filter nil
   "Function through which to pass message content before sending.
 Used to, e.g. send an Org-formatted message by exporting it to
 HTML first."
   :type '(choice (const :tag "Send messages as-is" nil)
-                 (const :tag "Send messages in Org format" ement-room-send-org-filter)
+                 (const :tag "Send messages in Org format" ematrix-room-send-org-filter)
                  (function :tag "Custom filter function"))
   :set (lambda (option value)
          (set-default option value)
          (pcase value
-           ('ement-room-send-org-filter
+           ('ematrix-room-send-org-filter
             ;; Activate in compose buffer by default.
-            (add-hook 'ement-room-compose-hook #'ement-room-compose-org))
-           (_ (remove-hook 'ement-room-compose-hook #'ement-room-compose-org)))))
+            (add-hook 'ematrix-room-compose-hook #'ematrix-room-compose-org))
+           (_ (remove-hook 'ematrix-room-compose-hook #'ematrix-room-compose-org)))))
 
-(defcustom ement-room-mark-rooms-read t
+(defcustom ematrix-room-mark-rooms-read t
   "Mark rooms as read automatically.
 Moves read and fully-read markers in rooms on the server when
-`ement-room-scroll-up-mark-read' is called at the end of a
+`ematrix-room-scroll-up-mark-read' is called at the end of a
 buffer.  When `send', also marks room as read when sending a
 message in it.  When disabled, rooms may still be marked as read
-manually by calling `ement-room-mark-read'.  Note that this is
+manually by calling `ematrix-room-mark-read'.  Note that this is
 not strictly the same as read receipts."
   :type '(choice (const :tag "When scrolling past end of buffer" t)
                  (const :tag "Also when sending" send)
                  (const :tag "Never" nil)))
 
-(defcustom ement-room-send-typing t
+(defcustom ematrix-room-send-typing t
   "Send typing notifications to the server while typing a message."
   :type 'boolean)
 
-(defcustom ement-room-join-view-buffer t
+(defcustom ematrix-room-join-view-buffer t
   "View room buffer when joining a room."
   :type 'boolean)
 
-(defcustom ement-room-leave-kill-buffer t
+(defcustom ematrix-room-leave-kill-buffer t
   "Kill room buffer when leaving a room.
 When disabled, the room's buffer will remain open, but
 Matrix-related commands in it will fail."
   :type 'boolean)
 
-(defcustom ement-room-warn-for-already-seen-messages nil
+(defcustom ematrix-room-warn-for-already-seen-messages nil
   "Warn when a sent message has already been seen.
 Such a case could very rarely indicate a reused transaction ID,
 which would prevent further messages from being sent (and would
@@ -1049,30 +1050,30 @@ sent message before acknowledging the sending of the
 message (which is harmless and can be ignored)."
   :type 'boolean)
 
-(defcustom ement-room-wrap-prefix
+(defcustom ematrix-room-wrap-prefix
   (concat (propertize " "
-                      'face 'ement-room-wrap-prefix)
+                      'face 'ematrix-room-wrap-prefix)
           " ")
   "String prefixing certain events in room buffers.
 Events include membership events, image attachments, etc.
 Generally users should prefer to customize the face
-`ement-room-wrap-prefix' rather than this option, because this
+`ematrix-room-wrap-prefix' rather than this option, because this
 option's default value has that face applied to it where
 appropriate; if users customize this option, they will need to
 apply the face to the string themselves, if desired."
   :type 'string)
 
-(defgroup ement-room-prism nil
+(defgroup ematrix-room-prism nil
   "Colorize usernames and messages in rooms."
-  :group 'ement-room)
+  :group 'ematrix-room)
 
-(defcustom ement-room-prism 'name
+(defcustom ematrix-room-prism 'name
   "Display users' names and messages in unique colors."
   :type '(choice (const :tag "Name only" name)
                  (const :tag "Name and message" both)
                  (const :tag "Neither" nil)))
 
-(defcustom ement-room-prism-addressee t
+(defcustom ematrix-room-prism-addressee t
   "Show addressees' names in their respective colors.
 Applies to room member names at the beginning of messages,
 preceded by a colon or comma.
@@ -1085,7 +1086,7 @@ applied."
   ;; smarter.
   :type 'boolean)
 
-(defcustom ement-room-prism-color-adjustment 0
+(defcustom ematrix-room-prism-color-adjustment 0
   "Number used to tweak computed username colors.
 This may be used to adjust your favorite users' colors if you
 don't like the default ones.  (The only way to do it is by
@@ -1105,19 +1106,19 @@ recreated to see the effect."
            (user-error "This option must be a very large number, at least 1e13"))
          (set-default option value)))
 
-(defcustom ement-room-prism-minimum-contrast 6
+(defcustom ematrix-room-prism-minimum-contrast 6
   "Attempt to enforce this minimum contrast ratio for user faces.
 This should be a reasonable number from, e.g. 0-7 or so."
   ;; Prot would almost approve of this default.  :) I would go all the way
   ;; to 7, but 6 already significantly dilutes the colors in some cases.
   :type 'number)
 
-(defcustom ement-room-prism-message-desaturation 25
+(defcustom ematrix-room-prism-message-desaturation 25
   "Desaturate user colors by this percent for message bodies.
 Makes message bodies a bit less intense."
   :type 'integer)
 
-(defcustom ement-room-prism-message-lightening 10
+(defcustom ematrix-room-prism-message-lightening 10
   "Lighten user colors by this percent for message bodies.
 Makes message bodies a bit less intense.
 
@@ -1127,52 +1128,52 @@ number (to darken rather than lighten)."
 
 ;;;; Macros
 
-(defmacro ement-room-with-highlighted-event-at (position &rest body)
+(defmacro ematrix-room-with-highlighted-event-at (position &rest body)
   "Highlight event at POSITION while evaluating BODY."
   ;; MAYBE: Accept a marker for POSITION.
   (declare (indent 1))
-  `(let (ement-room-replying-to-overlay)
+  `(let (ematrix-room-replying-to-overlay)
      (unwind-protect
          (progn
-           (ement-room-highlight-event-at ,position)
+           (ematrix-room-highlight-event-at ,position)
            ,@body)
-       (ement-room-unhighlight-event))))
+       (ematrix-room-unhighlight-event))))
 
-(defmacro ement-room-with-typing (&rest body)
+(defmacro ematrix-room-with-typing (&rest body)
   "Send typing notifications around BODY.
-When `ement-room-send-typing' is enabled, typing notifications
+When `ematrix-room-send-typing' is enabled, typing notifications
 are sent while BODY is executing.  BODY is wrapped in an
-`unwind-protect' form that cancels `ement-room-typing-timer' and
+`unwind-protect' form that cancels `ematrix-room-typing-timer' and
 sends a not-typing notification."
   (declare (indent defun))
   `(unwind-protect
        (progn
-         (when ement-room-send-typing
-           (when ement-room-typing-timer
+         (when ematrix-room-send-typing
+           (when ematrix-room-typing-timer
              ;; In case there are any stray ones (e.g. a user typing in
              ;; more than room at once, which is possible but unlikely).
-             (cancel-timer ement-room-typing-timer))
-           (setf ement-room-typing-timer (run-at-time nil 15 #'ement-room--send-typing ement-session ement-room)))
+             (cancel-timer ematrix-room-typing-timer))
+           (setf ematrix-room-typing-timer (run-at-time nil 15 #'ematrix-room--send-typing ematrix-session ematrix-room)))
          ,@body)
-     (when ement-room-send-typing
-       (when ement-room-typing-timer
-         (cancel-timer ement-room-typing-timer)
-         (setf ement-room-typing-timer nil))
+     (when ematrix-room-send-typing
+       (when ematrix-room-typing-timer
+         (cancel-timer ematrix-room-typing-timer)
+         (setf ematrix-room-typing-timer nil))
        ;; Cancel typing notifications after sending a message.  (The
        ;; spec doesn't say whether this is needed, but it seems to be.)
-       (ement-room--send-typing ement-session ement-room :typing nil))))
+       (ematrix-room--send-typing ematrix-session ematrix-room :typing nil))))
 
-(defmacro ement-room-wrap-prefix (string-form &rest properties)
-  "Wrap STRING-FORM with `ement-room-wrap-prefix'.
-Concats `ement-room-wrap-prefix' to STRING-FORM and applies it as
+(defmacro ematrix-room-wrap-prefix (string-form &rest properties)
+  "Wrap STRING-FORM with `ematrix-room-wrap-prefix'.
+Concats `ematrix-room-wrap-prefix' to STRING-FORM and applies it as
 the `wrap-prefix' property.  Also applies any PROPERTIES."
   (declare (indent defun))
-  `(concat ement-room-wrap-prefix
+  `(concat ematrix-room-wrap-prefix
            (propertize ,string-form
-                       'wrap-prefix ement-room-wrap-prefix
+                       'wrap-prefix ematrix-room-wrap-prefix
                        ,@properties)))
 
-(defsubst ement-room--concat-property (string property value &optional append)
+(defsubst ematrix-room--concat-property (string property value &optional append)
   "Return STRING having concatted VALUE with PROPERTY on it.
 If APPEND, append it; otherwise prepend.  Assumes PROPERTY is
 constant throughout STRING."
@@ -1185,37 +1186,37 @@ constant throughout STRING."
 
 ;;;;; Event highlighting
 
-(defun ement-room-highlight-event-at (position)
-  "Highlight event at POSITION using `ement-room-replying-to-overlay'.
-See `ement-room-with-highlighted-event-at'."
+(defun ematrix-room-highlight-event-at (position)
+  "Highlight event at POSITION using `ematrix-room-replying-to-overlay'.
+See `ematrix-room-with-highlighted-event-at'."
   ;; MAYBE: Accept a marker for POSITION.
-  (let* ((node (ewoc-locate ement-ewoc position))
+  (let* ((node (ewoc-locate ematrix-ewoc position))
          (event (ewoc-data node)))
-    (unless (and (ement-event-p event)
-                 (ement-event-id event))
+    (unless (and (ematrix-event-p event)
+                 (ematrix-event-id event))
       (error "No event at point"))
-    (setf ement-room-replying-to-overlay
+    (setf ematrix-room-replying-to-overlay
           (make-overlay (ewoc-location node)
                         ;; NOTE: It doesn't seem possible to get the end position of
                         ;; a node, so if there is no next node, we use point-max.
                         ;; But this might break if we were to use an EWOC footer.
-                        (if (ewoc-next ement-ewoc node)
-                            (ewoc-location (ewoc-next ement-ewoc node))
+                        (if (ewoc-next ematrix-ewoc node)
+                            (ewoc-location (ewoc-next ematrix-ewoc node))
                           (point-max))))
-    (overlay-put ement-room-replying-to-overlay 'face 'highlight)))
+    (overlay-put ematrix-room-replying-to-overlay 'face 'highlight)))
 
-(defun ement-room-unhighlight-event ()
-  "Delete overlay in `ement-room-replying-to-overlay'.
-See `ement-room-with-highlighted-event-at'."
-  (when (overlayp ement-room-replying-to-overlay)
-    (delete-overlay ement-room-replying-to-overlay))
-  (setf ement-room-replying-to-overlay nil))
+(defun ematrix-room-unhighlight-event ()
+  "Delete overlay in `ematrix-room-replying-to-overlay'.
+See `ematrix-room-with-highlighted-event-at'."
+  (when (overlayp ematrix-room-replying-to-overlay)
+    (delete-overlay ematrix-room-replying-to-overlay))
+  (setf ematrix-room-replying-to-overlay nil))
 
-(defun ement-room-compose-highlight (compose-buffer)
-  "Make `ement-room-with-highlighted-event-at' persistent while COMPOSE-BUFFER exists."
-  (when-let* ((overlay ement-room-replying-to-overlay))
-    ;; Prevent `ement-room-with-highlighted-event-at' from deleting the overlay:
-    (setq ement-room-replying-to-overlay nil)
+(defun ematrix-room-compose-highlight (compose-buffer)
+  "Make `ematrix-room-with-highlighted-event-at' persistent while COMPOSE-BUFFER exists."
+  (when-let* ((overlay ematrix-room-replying-to-overlay))
+    ;; Prevent `ematrix-room-with-highlighted-event-at' from deleting the overlay:
+    (setq ematrix-room-replying-to-overlay nil)
     ;; Instead, make it exist for the lifetime of the compose buffer:
     (cl-flet ((delete-overlay ()
                 (when (overlayp overlay)
@@ -1226,186 +1227,186 @@ See `ement-room-with-highlighted-event-at'."
 ;;;;; Event formatting
 
 ;; NOTE: When adding specs, also add them to docstring
-;; for `ement-room-message-format-spec'.
+;; for `ematrix-room-message-format-spec'.
 
-(defvar ement-room-event-formatters nil
+(defvar ematrix-room-event-formatters nil
   "Alist mapping characters to event-formatting functions.
 Each function is called with three arguments: the event, the
 room, and the session.  See macro
-`ement-room-define-event-formatter'.")
+`ematrix-room-define-event-formatter'.")
 
-(defvar ement-room--format-message-margin-p nil
+(defvar ematrix-room--format-message-margin-p nil
   "Set by margin-related event formatters.")
 
-(defvar ement-room--format-message-wrap-prefix nil
+(defvar ematrix-room--format-message-wrap-prefix nil
   "Set by margin-related event formatters.")
 
-(defmacro ement-room-define-event-formatter (char docstring &rest body)
+(defmacro ematrix-room-define-event-formatter (char docstring &rest body)
   "Define an event formatter for CHAR with DOCSTRING and BODY.
 BODY is wrapped in a lambda form that binds `event', `room', and
 `session', and the lambda is added to the variable
-`ement-room-event-formatters', which see."
+`ematrix-room-event-formatters', which see."
   (declare (indent defun)
            (debug (characterp stringp def-body)))
-  `(setf (alist-get ,char ement-room-event-formatters nil nil #'equal)
+  `(setf (alist-get ,char ematrix-room-event-formatters nil nil #'equal)
          (lambda (event room session)
            ,docstring
            ,@body)))
 
-(ement-room-define-event-formatter ?L
+(ematrix-room-define-event-formatter ?L
   "Text before this is shown in the left margin."
   (ignore event room session)
-  (setf ement-room--format-message-margin-p t)
+  (setf ematrix-room--format-message-margin-p t)
   (propertize " " 'left-margin-end t))
 
-(ement-room-define-event-formatter ?R
+(ematrix-room-define-event-formatter ?R
   "Text after this is shown in the right margin."
   (ignore event room session)
-  (setf ement-room--format-message-margin-p t)
+  (setf ematrix-room--format-message-margin-p t)
   (propertize " " 'right-margin-start t))
 
-(ement-room-define-event-formatter ?W
+(ematrix-room-define-event-formatter ?W
   "Text before this is the length of the event's wrap-prefix.
 This emulates the effect of using the left margin (the \"%L\"
 spec) without requiring all events to use the same margin width."
   (ignore event room session)
-  (setf ement-room--format-message-wrap-prefix t)
+  (setf ematrix-room--format-message-wrap-prefix t)
   (propertize " " 'wrap-prefix-end t))
 
 ;; FIXME(v0.12): The quote-end may be detected in the wrong position when, e.g. a link is
 ;; in the middle of the quoted part.  We need to search backward from the end to find
 ;; where the quote face finally ends.
 
-(ement-room-define-event-formatter ?b
+(ematrix-room-define-event-formatter ?b
   "Plain-text body content."
-  ;; NOTE: `save-match-data' is required around calls to `ement-room--format-message-body'.
+  ;; NOTE: `save-match-data' is required around calls to `ematrix-room--format-message-body'.
   (let* ((body (save-match-data
-                 (ement-room--format-message-body event session :formatted-p nil)))
+                 (ematrix-room--format-message-body event session :formatted-p nil)))
          (body-length (length body))
-         (face (ement-room--event-body-face event room session))
-         (quote-start (ement--text-property-search-forward 'face
+         (face (ematrix-room--event-body-face event room session))
+         (quote-start (ematrix--text-property-search-forward 'face
                         (lambda (value)
                           (pcase value
-                            ('ement-room-quote t)
-                            ((pred listp) (member 'ement-room-quote value))))
+                            ('ematrix-room-quote t)
+                            ((pred listp) (member 'ematrix-room-quote value))))
                         body))
          (quote-end (when quote-start
-                      (ement--text-property-search-backward 'face
+                      (ematrix--text-property-search-backward 'face
                         (lambda (value)
                           (pcase value
-                            ('ement-room-quote t)
-                            ((pred listp) (member 'ement-room-quote value))))
+                            ('ematrix-room-quote t)
+                            ((pred listp) (member 'ematrix-room-quote value))))
                         body))))
     (add-face-text-property (or quote-end 0) body-length face 'append body)
-    (when ement-room-prism-addressee
-      (ement-room--add-member-face body room))
+    (when ematrix-room-prism-addressee
+      (ematrix-room--add-member-face body room))
     body))
 
-(ement-room-define-event-formatter ?B
+(ematrix-room-define-event-formatter ?B
   "Formatted body content (i.e. rendered HTML)."
   (let* ((body (save-match-data
-                 (ement-room--format-message-body event session)))
+                 (ematrix-room--format-message-body event session)))
          (body-length (length body))
-         (face (ement-room--event-body-face event room session))
-         (quote-start (ement--text-property-search-forward 'face
+         (face (ematrix-room--event-body-face event room session))
+         (quote-start (ematrix--text-property-search-forward 'face
                         (lambda (value)
                           (pcase value
-                            ('ement-room-quote t)
-                            ((pred listp) (member 'ement-room-quote value))))
+                            ('ematrix-room-quote t)
+                            ((pred listp) (member 'ematrix-room-quote value))))
                         body))
          (quote-end (when quote-start
-                      (ement--text-property-search-backward 'face
+                      (ematrix--text-property-search-backward 'face
                         (lambda (value)
                           (pcase value
-                            ('ement-room-quote t)
-                            ((pred listp) (member 'ement-room-quote value))))
+                            ('ematrix-room-quote t)
+                            ((pred listp) (member 'ematrix-room-quote value))))
                         body :start (length body)))))
     (add-face-text-property (or quote-end 0) body-length face 'append body)
-    (when ement-room-prism-addressee
-      (ement-room--add-member-face body room))
+    (when ematrix-room-prism-addressee
+      (ematrix-room--add-member-face body room))
     body))
 
-(ement-room-define-event-formatter ?i
+(ematrix-room-define-event-formatter ?i
   "Event ID."
   ;; Probably only useful for debugging, so might remove later.
   (ignore room session)
-  (ement-event-id event))
+  (ematrix-event-id event))
 
-(ement-room-define-event-formatter ?o
+(ematrix-room-define-event-formatter ?o
   "Room avatar."
   (ignore event session)
-  (or (alist-get 'room-list-avatar (ement-room-local room)) ""))
+  (or (alist-get 'room-list-avatar (ematrix-room-local room)) ""))
 
-(ement-room-define-event-formatter ?O
+(ematrix-room-define-event-formatter ?O
   "Room display name."
   (ignore event session)
-  (let ((room-name (propertize (or (ement-room-display-name room)
-                                   (ement--room-display-name room))
-                               'face 'ement-room-name
-                               'help-echo (or (ement-room-canonical-alias room)
-                                              (ement-room-id room)))))
+  (let ((room-name (propertize (or (ematrix-room-display-name room)
+                                   (ematrix--room-display-name room))
+                               'face 'ematrix-room-name
+                               'help-echo (or (ematrix-room-canonical-alias room)
+                                              (ematrix-room-id room)))))
     ;; HACK: This will probably only be used in the notifications buffers, anyway.
-    (when ement-notify-limit-room-name-width
-      (setf room-name (truncate-string-to-width room-name ement-notify-limit-room-name-width
-                                                nil nil ement-room-ellipsis)))
+    (when ematrix-notify-limit-room-name-width
+      (setf room-name (truncate-string-to-width room-name ematrix-notify-limit-room-name-width
+                                                nil nil ematrix-room-ellipsis)))
     room-name))
 
 ;; NOTE: In ?s and ?S, we add nearly-invisible ASCII unit-separator characters ("​")
 ;; to prevent, e.g. `dabbrev-expand' from expanding display names with body text.
 
-(ement-room-define-event-formatter ?s
+(ematrix-room-define-event-formatter ?s
   "Sender MXID."
   (ignore room session)
-  (concat (propertize (ement-user-id (ement-event-sender event))
-                      'face 'ement-room-user)
+  (concat (propertize (ematrix-user-id (ematrix-event-sender event))
+                      'face 'ematrix-room-user)
           "​"))
 
-(ement-room-define-event-formatter ?S
+(ematrix-room-define-event-formatter ?S
   "Sender display name."
   (ignore session)
-  (pcase-let ((sender (ement--format-user (ement-event-sender event) room))
-              ((cl-struct ement-room (local (map buffer))) room))
-    ;; NOTE: When called from an `ement-notify' function, ROOM may have no buffer.  In
+  (pcase-let ((sender (ematrix--format-user (ematrix-event-sender event) room))
+              ((cl-struct ematrix-room (local (map buffer))) room))
+    ;; NOTE: When called from an `ematrix-notify' function, ROOM may have no buffer.  In
     ;; that case, just use the current buffer (which should be a temp buffer used to
     ;; format the event).
     (with-current-buffer (or buffer (current-buffer))
-      (when ement-room-sender-in-left-margin
+      (when ematrix-room-sender-in-left-margin
         ;; Sender in left margin: truncate/pad appropriately.
         (setf sender
-              (if (< (string-width sender) ement-room-left-margin-width)
+              (if (< (string-width sender) ematrix-room-left-margin-width)
                   ;; Using :align-to or :width space display properties doesn't
                   ;; seem to have any effect in the margin, so we make a string.
-                  (concat (make-string (- ement-room-left-margin-width (string-width sender))
+                  (concat (make-string (- ematrix-room-left-margin-width (string-width sender))
                                        ? )
                           sender)
                 ;; String wider than margin: truncate it.
-                (ement-room--concat-property
-                  (truncate-string-to-width sender ement-room-left-margin-width nil nil "…")
+                (ematrix-room--concat-property
+                  (truncate-string-to-width sender ematrix-room-left-margin-width nil nil "…")
                   'help-echo (concat sender " "))))))
     ;; NOTE: I'd like to add a help-echo function to display the sender ID, but the Emacs
     ;; manual says that there is currently no way to make text in the margins mouse-sensitive.
-    ;; So `ement--format-user' returns a string propertized with `help-echo' as a string.
+    ;; So `ematrix--format-user' returns a string propertized with `help-echo' as a string.
     (concat sender "​")))
 
-(ement-room-define-event-formatter ?r
+(ematrix-room-define-event-formatter ?r
   "Reactions."
   (ignore session)
-  (ement-room--format-reactions event room))
+  (ematrix-room--format-reactions event room))
 
-(ement-room-define-event-formatter ?t
+(ematrix-room-define-event-formatter ?t
   "Timestamp."
   (ignore room session)
-  (propertize (format-time-string ement-room-timestamp-format ;; Timestamps are in milliseconds.
-                                  (/ (ement-event-origin-server-ts event) 1000))
-              'face 'ement-room-timestamp
+  (propertize (format-time-string ematrix-room-timestamp-format ;; Timestamps are in milliseconds.
+                                  (/ (ematrix-event-origin-server-ts event) 1000))
+              'face 'ematrix-room-timestamp
               'help-echo (format-time-string "%Y-%m-%d %H:%M:%S"
-                                             (/ (ement-event-origin-server-ts event) 1000))))
+                                             (/ (ematrix-event-origin-server-ts event) 1000))))
 
-(defconst ement-room-variable-pitch-face (or (and (facep 'shr-text) 'shr-text)
+(defconst ematrix-room-variable-pitch-face (or (and (facep 'shr-text) 'shr-text)
                                              'variable-pitch)
   "May be used when formatting plain-text messages.
 
-If user option `ement-room-use-variable-pitch' is non-nil, this
+If user option `ematrix-room-use-variable-pitch' is non-nil, this
 face is applied to plain-text messages for visual consistency
 with HTML messages (which will be rendered by shr.el with
 `shr-use-fonts' enabled).
@@ -1413,47 +1414,47 @@ with HTML messages (which will be rendered by shr.el with
 The `shr-text' face was added in Emacs 29.1.  Prior to that,
 shr.el used the `variable-pitch' face directly.")
 
-(defun ement-room--event-body-face (event room session)
+(defun ematrix-room--event-body-face (event room session)
   "Return face definition for EVENT in ROOM on SESSION."
   ;; This used to be a macro in --format-message, which is probably better for
   ;; performance, but using a function is clearer, and avoids premature optimization.
-  (pcase-let* (((cl-struct ement-event sender
+  (pcase-let* (((cl-struct ematrix-event sender
                            (content (map msgtype format ('m.new_content new-content)))
                            (unsigned (map ('redacted_by unsigned-redacted-by)))
                            (local (map ('redacted-by local-redacted-by))))
                 event)
-               ((cl-struct ement-user (id sender-id)) sender)
-               ((cl-struct ement-session user) session)
-               ((cl-struct ement-user (id user-id)) user)
+               ((cl-struct ematrix-user (id sender-id)) sender)
+               ((cl-struct ematrix-session user) session)
+               ((cl-struct ematrix-user (id user-id)) user)
                (self-message-p (equal sender-id user-id))
                (type-face (pcase msgtype
-                            ("m.emote" 'ement-room-message-emote)
-                            (_ 'ement-room-message-text)))
+                            ("m.emote" 'ematrix-room-message-emote)
+                            (_ 'ematrix-room-message-text)))
                (context-face (cond (self-message-p
-                                    'ement-room-self-message)
-                                   ((or (ement-room--event-mentions-user-p event user room)
-                                        (ement--event-mentions-room-p event))
-                                    'ement-room-mention)))
+                                    'ematrix-room-self-message)
+                                   ((or (ematrix-room--event-mentions-user-p event user room)
+                                        (ematrix--event-mentions-room-p event))
+                                    'ematrix-room-mention)))
                (prism-color (unless self-message-p
-                              (when (eq 'both ement-room-prism)
-                                (or (ement-user-message-color sender)
-                                    (setf (ement-user-message-color sender)
-                                          (let ((message-color (color-desaturate-name (ement--user-color sender)
-                                                                                      ement-room-prism-message-desaturation)))
-                                            (if (ement--color-dark-p (color-name-to-rgb (face-background 'default)))
-                                                (color-lighten-name message-color ement-room-prism-message-lightening)
-                                              (color-darken-name message-color ement-room-prism-message-lightening))))))))
+                              (when (eq 'both ematrix-room-prism)
+                                (or (ematrix-user-message-color sender)
+                                    (setf (ematrix-user-message-color sender)
+                                          (let ((message-color (color-desaturate-name (ematrix--user-color sender)
+                                                                                      ematrix-room-prism-message-desaturation)))
+                                            (if (ematrix--color-dark-p (color-name-to-rgb (face-background 'default)))
+                                                (color-lighten-name message-color ematrix-room-prism-message-lightening)
+                                              (color-darken-name message-color ematrix-room-prism-message-lightening))))))))
                (redacted-face (when (or local-redacted-by unsigned-redacted-by)
-                                'ement-room-redacted))
+                                'ematrix-room-redacted))
                ;; For visual consistency, apply the variable-pitch `shr-text' face to
-               ;; non-HTML messages when `ement-room-use-variable-pitch' is non-nil.
+               ;; non-HTML messages when `ematrix-room-use-variable-pitch' is non-nil.
                ;; (HTML messages are fontified by shr itself.)
-               (shr-text-face (when (and ement-room-use-variable-pitch
+               (shr-text-face (when (and ematrix-room-use-variable-pitch
                                          (not (equal (or format (alist-get 'format new-content))
                                                      "org.matrix.custom.html")))
-                                ement-room-variable-pitch-face))
+                                ematrix-room-variable-pitch-face))
                ;; Faces earlier in the list take precedence, so the variable-pitch face
-               ;; comes first; otherwise `ement-room-message-text', which inherits
+               ;; comes first; otherwise `ematrix-room-message-text', which inherits
                ;; `default', overrides its family and height, so that plain-text
                ;; messages look different from HTML ones, which shr fontifies.
                (body-face (list :inherit (delq nil (list shr-text-face redacted-face context-face type-face)))))
@@ -1461,7 +1462,7 @@ shr.el used the `variable-pitch' face directly.")
         (plist-put body-face :foreground prism-color)
       body-face)))
 
-(defun ement-room--add-member-face (string room)
+(defun ematrix-room--add-member-face (string room)
   "Add member faces in ROOM to STRING.
 If STRING begins with the name of a member in ROOM followed by a
 colon or comma (as if STRING is a message addressing that
@@ -1472,10 +1473,10 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
   ;; This only looks for a member name at the beginning of the string.  It would be neat to add
   ;; colors to every member mentioned in a message, but that would probably not perform well.
 
-  ;; NOTE: This function may be called by `ement-notify' functions even when the room has
+  ;; NOTE: This function may be called by `ematrix-notify' functions even when the room has
   ;; no buffer, in which case the room's displayname cache is likely to be empty, so, for
   ;; now, if the room has no buffer, we return STRING unchanged.
-  (pcase-let (((cl-struct ement-room (local (map buffer))) room))
+  (pcase-let (((cl-struct ematrix-room (local (map buffer))) room))
     (if (buffer-live-p buffer)
         (save-match-data
           ;; This function may be called from a chain of others that use the match data, so
@@ -1490,13 +1491,13 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
                         ;; name and locate its EWOC node, which was very expensive; the
                         ;; hash table lookup finds the same users much more cheaply.)
                         (user (cl-loop for user being the hash-keys
-                                       of (ement-room-displaynames room)
+                                       of (ematrix-room-displaynames room)
                                        using (hash-values displayname)
                                        when (equal member-name displayname)
                                        return user))
-                        (prism-color (or (ement-user-color user)
-                                         (setf (ement-user-color user)
-                                               (ement-room--user-color user)))))
+                        (prism-color (or (ematrix-user-color user)
+                                         (setf (ematrix-user-color user)
+                                               (ematrix-room--user-color user)))))
               (add-face-text-property (match-beginning 1) (match-end 1)
                                       (list :foreground prism-color) nil string))))
       ;; Room has no buffer: return STRING as-is.
@@ -1508,34 +1509,34 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
 
 (require 'bookmark)
 
-(defun ement-room-bookmark-make-record ()
-  "Return a bookmark record for the current `ement-room' buffer."
-  (pcase-let* (((cl-struct ement-room (id room-id) canonical-alias display-name) ement-room)
-               ((cl-struct ement-session user) ement-session)
-               ((cl-struct ement-user (id session-id)) user))
+(defun ematrix-room-bookmark-make-record ()
+  "Return a bookmark record for the current `ematrix-room' buffer."
+  (pcase-let* (((cl-struct ematrix-room (id room-id) canonical-alias display-name) ematrix-room)
+               ((cl-struct ematrix-session user) ematrix-session)
+               ((cl-struct ematrix-user (id session-id)) user))
     ;; MAYBE: Support bookmarking specific events in a room.
-    (list (concat "Ement room: " display-name " (" canonical-alias ")")
+    (list (concat "Ematrix room: " display-name " (" canonical-alias ")")
           (cons 'session-id session-id)
           (cons 'room-id room-id)
-          (cons 'handler #'ement-room-bookmark-handler))))
+          (cons 'handler #'ematrix-room-bookmark-handler))))
 
-(defun ement-room-bookmark-handler (bookmark)
-  "Show Ement room buffer for BOOKMARK."
+(defun ematrix-room-bookmark-handler (bookmark)
+  "Show Ematrix room buffer for BOOKMARK."
   (pcase-let* ((`(,_name . ,(map session-id room-id)) bookmark)
-               (session (ement-aprog1
-                            (alist-get session-id ement-sessions nil nil #'equal)
+               (session (ematrix-aprog1
+                            (alist-get session-id ematrix-sessions nil nil #'equal)
                           (unless it
                             ;; MAYBE: Automatically connect.
-                            (user-error "Session %s not connected: call `ement-connect' first" session-id))))
-               (room (ement-aprog1
-                         (ement-afirst (equal room-id (ement-room-id it))
-                           (ement-session-rooms session))
+                            (user-error "Session %s not connected: call `ematrix-connect' first" session-id))))
+               (room (ematrix-aprog1
+                         (ematrix-afirst (equal room-id (ematrix-room-id it))
+                           (ematrix-session-rooms session))
                        (cl-assert it nil "Room %S not found on session %S" room-id session-id))))
-    (ement-view-room room session)
+    (ematrix-view-room room session)
     ;; HACK: Put point at the end of the room buffer.  This seems unusually difficult,
     ;; apparently because the bookmark library itself moves point after jumping to a
     ;; bookmark.  My attempts at setting the buffer's and window's points after calling
-    ;; `ement-view-room' have had no effect.  `bookmark-after-jump-hook' sounds ideal, but
+    ;; `ematrix-view-room' have had no effect.  `bookmark-after-jump-hook' sounds ideal, but
     ;; it does not seem to actually get run, so we use a timer that runs immediately after
     ;; `bookmark-jump' returns.
     (run-at-time nil nil (lambda ()
@@ -1543,7 +1544,7 @@ Note that, if ROOM has no buffer, STRING is returned unchanged."
 
 ;;;; Commands
 
-(defun ement-room-override-name (name room session)
+(defun ematrix-room-override-name (name room session)
   "Set display NAME override for ROOM on SESSION.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room.  If NAME is the empty string, remove
@@ -1554,57 +1555,57 @@ Sets account-data event of type
 used by clients that respect this proposed override.  See
 <https://github.com/matrix-org/matrix-spec-proposals/pull/3015#issuecomment-1451017296>."
   (interactive
-   (ement-with-room-and-session
-     (let* ((prompt (format "Set name override (%s): " (ement--format-room ement-room)))
-            (name (read-string prompt nil nil (ement-room-display-name ement-room))))
-       (list name ement-room ement-session))))
-  (ement-put-account-data session "org.matrix.msc3015.m.room.name.override"
+   (ematrix-with-room-and-session
+     (let* ((prompt (format "Set name override (%s): " (ematrix--format-room ematrix-room)))
+            (name (read-string prompt nil nil (ematrix-room-display-name ematrix-room))))
+       (list name ematrix-room ematrix-session))))
+  (ematrix-put-account-data session "org.matrix.msc3015.m.room.name.override"
     (if (string-empty-p name)
         ;; `json-encode' wants an empty hash table to represent an empty map.  And
         ;; apparently there's no way to DELETE account-data events, so we have to re-PUT
         ;; it with empty content.
         (make-hash-table)
-      (ement-alist "name" name))
+      (ematrix-alist "name" name))
     :room room))
 
-(defun ement-room-flush-colors ()
+(defun ematrix-room-flush-colors ()
   "Flush generated username/message colors.
 Also, redisplay events in all open buffers.  The colors will be
 regenerated according to the current background color.  Helpful
-when switching themes or adjusting `ement-prism' options."
+when switching themes or adjusting `ematrix-prism' options."
   (interactive)
-  (cl-loop for user being the hash-values of ement-users
-           do (setf (ement-user-color user) nil
-                    (ement-user-message-color user) nil))
+  (cl-loop for user being the hash-values of ematrix-users
+           do (setf (ematrix-user-color user) nil
+                    (ematrix-user-message-color user) nil))
   (dolist (buffer (buffer-list))
-    (when (eq 'ement-room-mode (buffer-local-value 'major-mode buffer))
+    (when (eq 'ematrix-room-mode (buffer-local-value 'major-mode buffer))
       (with-current-buffer buffer
         (let ((window-start (when (get-buffer-window buffer)
                               (window-start (get-buffer-window buffer)))))
           (save-excursion
-            (ewoc-refresh ement-ewoc))
+            (ewoc-refresh ematrix-ewoc))
           (when window-start
             (setf (window-start (get-buffer-window buffer)) window-start))))))
   ;; Flush notify-background-color colors.
-  (cl-loop for (_id . session) in ement-sessions
-           do (cl-loop for room in (ement-session-rooms session)
-                       do (setf (alist-get 'notify-background-color (ement-room-local room)) nil)))
+  (cl-loop for (_id . session) in ematrix-sessions
+           do (cl-loop for room in (ematrix-session-rooms session)
+                       do (setf (alist-get 'notify-background-color (ematrix-room-local room)) nil)))
   ;; NOTE: The notifications buffer can't be refreshed because each event is from a
-  ;; different room, and the `ement-room' variable is unset in the buffer.
+  ;; different room, and the `ematrix-room' variable is unset in the buffer.
 
-  ;; (when-let (buffer (get-buffer "*Ement Notifications*"))
+  ;; (when-let (buffer (get-buffer "*Ematrix Notifications*"))
   ;;   (with-current-buffer buffer
-  ;;     (ewoc-refresh ement-ewoc)))
+  ;;     (ewoc-refresh ematrix-ewoc)))
   )
 
-(defun ement-room-browse-url (url &rest args)
-  "Browse URL, using Ement for matrix.to URLs when possible.
+(defun ematrix-room-browse-url (url &rest args)
+  "Browse URL, using Ematrix for matrix.to URLs when possible.
 Otherwise, fall back to `browse-url'.  When called outside of an
-`ement-room' buffer, the variable `ement-session' must be bound
+`ematrix-room' buffer, the variable `ematrix-session' must be bound
 to the session in which to look for URL's room and event.  ARGS
 are passed to `browse-url'."
   (interactive)
-  (when (string-match ement-room-matrix.to-url-regexp url)
+  (when (string-match ematrix-room-matrix.to-url-regexp url)
     (let* ((room-id (when (string-prefix-p "!" (match-string 1 url))
                       (match-string 1 url)))
            (room-alias (when (string-prefix-p "#" (match-string 1 url))
@@ -1612,42 +1613,42 @@ are passed to `browse-url'."
            (event-id (match-string 2 url))
            (room (when (or
                         ;; Compare with current buffer's room.
-                        (and room-id (equal room-id (ement-room-id ement-room)))
-                        (and room-alias (equal room-alias (ement-room-canonical-alias ement-room)))
+                        (and room-id (equal room-id (ematrix-room-id ematrix-room)))
+                        (and room-alias (equal room-alias (ematrix-room-canonical-alias ematrix-room)))
                         ;; Compare with other rooms on session.
-                        (and room-id (cl-find room-id (ement-session-rooms ement-session)
-                                              :key #'ement-room-id))
-                        (and room-alias (cl-find room-alias (ement-session-rooms ement-session)
-                                                 :key #'ement-room-canonical-alias)))
-                   ement-room)))
+                        (and room-id (cl-find room-id (ematrix-session-rooms ematrix-session)
+                                              :key #'ematrix-room-id))
+                        (and room-alias (cl-find room-alias (ematrix-session-rooms ematrix-session)
+                                                 :key #'ematrix-room-canonical-alias)))
+                   ematrix-room)))
       (if room
           (progn
             ;; Found room in current session: view it and find the event.
-            (ement-view-room room ement-session)
+            (ematrix-view-room room ematrix-session)
             (when event-id
-              (ement-room-find-event event-id)))
+              (ematrix-room-find-event event-id)))
         ;; Room not joined: offer to join it or load link in browser.
         (pcase-exhaustive
-            (cadr (ement--read-multiple-choice
+            (cadr (ematrix--read-multiple-choice
                    (format "Room <%s> not joined on current session.  Join it, or load link with browser?"
                            (or room-alias room-id))
-                   '((?j "join" "Join room in ement.el")
+                   '((?j "join" "Join room in ematrix.el")
                      (?w "web browser" "Open URL in web browser"))
                    "\
 You are not currently joined to that room.  You can either join the room
-in ement.el, or visit the link URL in your web browser."))
+in ematrix.el, or visit the link URL in your web browser."))
           ("join"
-           (ement-join-room (or room-alias room-id) ement-session
+           (ematrix-join-room (or room-alias room-id) ematrix-session
                             :then (when event-id
                                     (lambda (room session)
-                                      (ement-view-room room session)
-                                      (ement-room-find-event event-id)))))
+                                      (ematrix-view-room room session)
+                                      (ematrix-room-find-event event-id)))))
           ("web browser"
-           (let ((handler (cons ement-room-matrix.to-url-regexp #'ement-room-browse-url)))
+           (let ((handler (cons ematrix-room-matrix.to-url-regexp #'ematrix-room-browse-url)))
              ;; Note that `browse-url-handlers' was added in 28.1;
              ;; prior to that `browse-url-browser-function' served double-duty.
              ;; TODO: Remove compat code when requiring Emacs >=28.
-             ;; (See also `ement-room-mode'.)
+             ;; (See also `ematrix-room-mode'.)
              (cond ((boundp 'browse-url-handlers)
                     (let ((browse-url-handlers (remove handler browse-url-handlers)))
                       (apply #'browse-url url args)))
@@ -1657,53 +1658,53 @@ in ement.el, or visit the link URL in your web browser."))
                    (t
                     (apply #'browse-url url args))))))))))
 
-(defun ement-room-find-event (event-id)
+(defun ematrix-room-find-event (event-id)
   "Go to EVENT-ID in current buffer."
   (interactive)
   (cl-labels ((goto-event (event-id)
                 (push-mark)
                 (goto-char
                  (ewoc-location
-                  (ement-room--ewoc-last-matching ement-ewoc
+                  (ematrix-room--ewoc-last-matching ematrix-ewoc
                     (lambda (data)
-                      (and (ement-event-p data)
-                           (equal event-id (ement-event-id data)))))))))
-    (if (or (cl-find event-id (ement-room-timeline ement-room)
-                     :key #'ement-event-id :test #'equal)
-            (cl-find event-id (ement-room-state ement-room)
-                     :key #'ement-event-id :test #'equal))
+                      (and (ematrix-event-p data)
+                           (equal event-id (ematrix-event-id data)))))))))
+    (if (or (cl-find event-id (ematrix-room-timeline ematrix-room)
+                     :key #'ematrix-event-id :test #'equal)
+            (cl-find event-id (ematrix-room-state ematrix-room)
+                     :key #'ematrix-event-id :test #'equal))
         ;; Found event in timeline: it should be in the EWOC, so go to it.
         (goto-event event-id)
       ;; Event not found in timeline: try to retro-load it.
       (message "Event %s not seen in current room.  Looking in history..." event-id)
-      (let ((room ement-room))
-        (ement-room-retro-to ement-room ement-session event-id
-          ;; TODO: Add an ELSE argument to `ement-room-retro-to' and use it to give
+      (let ((room ematrix-room))
+        (ematrix-room-retro-to ematrix-room ematrix-session event-id
+          ;; TODO: Add an ELSE argument to `ematrix-room-retro-to' and use it to give
           ;; a useful error here.
           :then (lambda ()
-                  (with-current-buffer (alist-get 'buffer (ement-room-local room))
+                  (with-current-buffer (alist-get 'buffer (ematrix-room-local room))
                     (goto-event event-id))))))))
 
-(defun ement-room-set-composition-format (&optional localp)
+(defun ematrix-room-set-composition-format (&optional localp)
   "Set message composition format.
 If LOCALP (interactively, with prefix), set in current room's
-buffer.  Sets `ement-room-send-message-filter'."
+buffer.  Sets `ematrix-room-send-message-filter'."
   (interactive (list current-prefix-arg))
   (let* ((formats (list (cons "Plain-text" nil)
-                        (cons "Org-mode" #'ement-room-send-org-filter)))
+                        (cons "Org-mode" #'ematrix-room-send-org-filter)))
          (selected-name (completing-read "Composition format: " formats nil 'require-match nil nil
-                                         ement-room-send-message-filter))
+                                         ematrix-room-send-message-filter))
          (selected-filter (alist-get selected-name formats nil nil #'equal)))
     (if localp
-        (setq-local ement-room-send-message-filter selected-filter)
-      (setq ement-room-send-message-filter selected-filter))))
+        (setq-local ematrix-room-send-message-filter selected-filter)
+      (setq ematrix-room-send-message-filter selected-filter))))
 
-(defun ement-room-set-message-format (format-spec)
-  "Set `ement-room-message-format-spec' in current buffer to FORMAT-SPEC.
+(defun ematrix-room-set-message-format (format-spec)
+  "Set `ematrix-room-message-format-spec' in current buffer to FORMAT-SPEC.
 Interactively, prompts for the spec using suggested values of the
 option."
   (interactive (list (let* ((choices (thread-last
-                                       (get 'ement-room-message-format-spec 'custom-type)
+                                       (get 'ematrix-room-message-format-spec 'custom-type)
                                        cdr
                                        (seq-filter (lambda (it)
                                                      (eq (car it) 'const)))
@@ -1712,108 +1713,108 @@ option."
                             (choice (completing-read "Format: " (mapcar #'car choices))))
                        (or (alist-get choice choices nil nil #'equal)
                            choice))))
-  (cl-assert ement-ewoc)
-  (ement-room-message-format-spec-setter 'ement-room-message-format-spec format-spec 'local)
-  (setf left-margin-width ement-room-left-margin-width
-        right-margin-width ement-room-right-margin-width)
+  (cl-assert ematrix-ewoc)
+  (ematrix-room-message-format-spec-setter 'ematrix-room-message-format-spec format-spec 'local)
+  (setf left-margin-width ematrix-room-left-margin-width
+        right-margin-width ematrix-room-right-margin-width)
   (set-window-margins nil left-margin-width right-margin-width)
-  (if ement-room-sender-in-headers
-      (ement-room--insert-sender-headers ement-ewoc)
-    (ewoc-filter ement-ewoc (lambda (node-data)
+  (if ematrix-room-sender-in-headers
+      (ematrix-room--insert-sender-headers ematrix-ewoc)
+    (ewoc-filter ematrix-ewoc (lambda (node-data)
                               ;; Return non-nil for nodes that should stay.
-                              (not (ement-user-p node-data)))))
-  (ewoc-refresh ement-ewoc))
+                              (not (ematrix-user-p node-data)))))
+  (ewoc-refresh ematrix-ewoc))
 
-(defun ement-room-set-topic (session room topic)
+(defun ematrix-room-set-topic (session room topic)
   "Set ROOM's TOPIC on SESSION.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room."
   (interactive
-   (ement-with-room-and-session
-     (list ement-session ement-room
+   (ematrix-with-room-and-session
+     (list ematrix-session ematrix-room
            (read-string (format "New topic (%s): "
-                                (ement-room-display-name ement-room))
-                        (ement-room-topic ement-room) nil nil 'inherit-input-method))))
-  (pcase-let* (((cl-struct ement-room (id room-id) display-name) room)
+                                (ematrix-room-display-name ematrix-room))
+                        (ematrix-room-topic ematrix-room) nil nil 'inherit-input-method))))
+  (pcase-let* (((cl-struct ematrix-room (id room-id) display-name) room)
                (endpoint (format "rooms/%s/state/m.room.topic" (url-hexify-string room-id)))
-               (data (ement-alist "topic" topic)))
-    (ement-api session endpoint :method 'put :data (json-encode data)
+               (data (ematrix-alist "topic" topic)))
+    (ematrix-api session endpoint :method 'put :data (json-encode data)
       :then (lambda (_data)
               (message "Topic set (%s): %s" display-name topic)))))
 
-(cl-defun ement-room-send-file (file body room session &key (msgtype "m.file"))
+(cl-defun ematrix-room-send-file (file body room session &key (msgtype "m.file"))
   "Send FILE to ROOM on SESSION, using message BODY and MSGTYPE.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room."
   ;; TODO: Support URLs to remote files.
   (interactive
-   (ement-with-room-and-session
-     (ement-room-with-typing
-       (let* ((file (read-file-name (format "Send file (%s): " (ement-room-display-name ement-room))
+   (ematrix-with-room-and-session
+     (ematrix-room-with-typing
+       (let* ((file (read-file-name (format "Send file (%s): " (ematrix-room-display-name ematrix-room))
                                     nil nil 'confirm))
-              (body (ement-room-read-string
-                     (format "Message body (%s): " (ement-room-display-name ement-room))
+              (body (ematrix-room-read-string
+                     (format "Message body (%s): " (ematrix-room-display-name ematrix-room))
                      (file-name-nondirectory file) 'file-name-history nil 'inherit-input-method)))
-         (list file body ement-room ement-session)))))
+         (list file body ematrix-room ematrix-session)))))
   ;; NOTE: The typing notification won't be quite right, because it'll be canceled while waiting
   ;; for the file to upload.  It would be awkward to handle that, so this will do for now.
   (when (yes-or-no-p (format "Upload file %S to room %S? "
-                             file (ement-room-display-name room)))
+                             file (ematrix-room-display-name room)))
     (pcase-let* ((filename (file-name-nondirectory file))
                  (extension (or (file-name-extension file) ""))
                  (mime-type (mailcap-extension-to-mime extension))
                  (data `(file ,file))
                  (size (file-attribute-size (file-attributes file))))
-      (ement-upload session :data data :filename filename :content-type mime-type
+      (ematrix-upload session :data data :filename filename :content-type mime-type
         :then (lambda (data)
                 (message "Uploaded file %S.  Sending message..." file)
                 (pcase-let* (((map ('content_uri content-uri)) data)
-                             ((cl-struct ement-room (id room-id)) room)
+                             ((cl-struct ematrix-room (id room-id)) room)
                              (endpoint (format "rooms/%s/send/%s/%s" (url-hexify-string room-id)
-                                               "m.room.message" (ement--update-transaction-id session)))
+                                               "m.room.message" (ematrix--update-transaction-id session)))
                              ;; TODO: Image height/width (maybe not easy to get in Emacs).
-                             (content (ement-alist "msgtype" msgtype
+                             (content (ematrix-alist "msgtype" msgtype
                                                    "url" content-uri
                                                    "body" body
                                                    "filename" filename
-                                                   "info" (ement-alist "mimetype" mime-type
+                                                   "info" (ematrix-alist "mimetype" mime-type
                                                                        "size" size))))
-                  (ement-api session endpoint :method 'put :data (json-encode content)
-                    :then (apply-partially #'ement-room-send-event-callback
+                  (ematrix-api session endpoint :method 'put :data (json-encode content)
+                    :then (apply-partially #'ematrix-room-send-event-callback
                                            :room room :session session :content content :data))))))))
 
-(defun ement-room-send-image (file body room session)
+(defun ematrix-room-send-image (file body room session)
   "Send image FILE to ROOM on SESSION, using message BODY.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room."
   ;; TODO: Support URLs to remote files.
   (interactive
-   (ement-with-room-and-session
-     (ement-room-with-typing
-       (let* ((file (read-file-name (format "Send image file (%s): " (ement-room-display-name ement-room))
+   (ematrix-with-room-and-session
+     (ematrix-room-with-typing
+       (let* ((file (read-file-name (format "Send image file (%s): " (ematrix-room-display-name ematrix-room))
                                     nil nil 'confirm))
-              (body (ement-room-read-string
-                     (format "Message body (%s): " (ement-room-display-name ement-room))
+              (body (ematrix-room-read-string
+                     (format "Message body (%s): " (ematrix-room-display-name ematrix-room))
                      (file-name-nondirectory file) 'file-name-history nil 'inherit-input-method)))
-         (list file body ement-room ement-session)))))
-  (ement-room-send-file file body room session :msgtype "m.image"))
+         (list file body ematrix-room ematrix-session)))))
+  (ematrix-room-send-file file body room session :msgtype "m.image"))
 
-(defun ement-room-dnd-upload-file (uri _action)
+(defun ematrix-room-dnd-upload-file (uri _action)
   "Upload the file as specified by URI to the current room."
   (when-let* ((file (dnd-get-local-file-name uri t)))
-    (ement-room-send-file file (file-name-nondirectory file) ement-room ement-session
+    (ematrix-room-send-file file (file-name-nondirectory file) ematrix-room ematrix-session
                           :msgtype (if (string-prefix-p "image/" (mailcap-file-name-to-mime-type file))
                                        "m.image"
                                      "m.file"))))
 
-(cl-defun ement-room-join (id-or-alias session &key then)
+(cl-defun ematrix-room-join (id-or-alias session &key then)
   "Join room by ID-OR-ALIAS on SESSION.
 THEN may be a function to call after joining the room (and when
-`ement-room-join-view-buffer' is non-nil, after viewing the room
+`ematrix-room-join-view-buffer' is non-nil, after viewing the room
 buffer).  It receives two arguments, the room and the session."
   (interactive (list (read-string "Join room (ID or alias): ")
-                     (or ement-session
-                         (ement-complete-session))))
+                     (or ematrix-session
+                         (ematrix-complete-session))))
   (cl-assert id-or-alias) (cl-assert session)
   (unless (string-match-p
            ;; According to tulir in #matrix-dev:matrix.org, ": is not
@@ -1828,31 +1829,31 @@ buffer).  It receives two arguments, the room and the session."
            id-or-alias)
     (user-error "Invalid room ID or alias (use, e.g. \"#ROOM-ALIAS:SERVER\")"))
   (let ((endpoint (format "join/%s" (url-hexify-string id-or-alias))))
-    (ement-api session endpoint :method 'post :data ""
+    (ematrix-api session endpoint :method 'post :data ""
       :then (lambda (data)
               ;; NOTE: This generates a symbol and sets its function value to a lambda
               ;; which removes the symbol from the hook, removing itself from the hook.
               ;; TODO: When requiring Emacs 27, use `letrec'.
               (pcase-let* (((map ('room_id room-id)) data)
                            (then-fns (delq nil
-                                           (list (when ement-room-join-view-buffer
+                                           (list (when ematrix-room-join-view-buffer
                                                    (lambda (room session)
-                                                     (ement-view-room room session)))
+                                                     (ematrix-view-room room session)))
                                                  then)))
-                           (then-fn-symbol (gensym (format "ement-join-%s" id-or-alias)))
+                           (then-fn-symbol (gensym (format "ematrix-join-%s" id-or-alias)))
                            (then-fn (lambda (session)
-                                      (when-let* ((room (cl-loop for room in (ement-session-rooms session)
-                                                                when (equal room-id (ement-room-id room))
+                                      (when-let* ((room (cl-loop for room in (ematrix-session-rooms session)
+                                                                when (equal room-id (ematrix-room-id room))
                                                                 return room)))
                                         ;; In case the join event is not in this next sync
                                         ;; response, make sure the room is found before removing
                                         ;; the function and joining the room.
-                                        (remove-hook 'ement-sync-callback-hook then-fn-symbol)
+                                        (remove-hook 'ematrix-sync-callback-hook then-fn-symbol)
                                         ;; FIXME: Probably need to unintern the symbol.
                                         (dolist (fn then-fns)
                                           (funcall fn room session))))))
                 (setf (symbol-function then-fn-symbol) then-fn)
-                (add-hook 'ement-sync-callback-hook then-fn-symbol)
+                (add-hook 'ematrix-sync-callback-hook then-fn-symbol)
                 (message "Joined room: %s" room-id)))
       :else (lambda (plz-error)
               (pcase-let* (((cl-struct plz-error response) plz-error)
@@ -1861,97 +1862,97 @@ buffer).  It receives two arguments, the room and the session."
                 (pcase status
                   ((or 403 429) (error "Unable to join room %s: %s" id-or-alias error))
                   (_ (error "Unable to join room %s: %s %S" id-or-alias status plz-error))))))))
-(defalias 'ement-join-room #'ement-room-join)
+(defalias 'ematrix-join-room #'ematrix-room-join)
 
-(defun ement-room-goto-prev ()
+(defun ematrix-room-goto-prev ()
   "Go to the previous message in buffer."
   (interactive)
   (if (>= (point) (- (point-max) 2))
       ;; Point is actually on the last event, but it doesn't appear to be: move point to
       ;; the beginning of that event.
-      (ewoc-goto-node ement-ewoc (ement-room--ewoc-last-matching ement-ewoc #'ement-event-p))
+      (ewoc-goto-node ematrix-ewoc (ematrix-room--ewoc-last-matching ematrix-ewoc #'ematrix-event-p))
     ;; Go to previous event.
-    (ement-room-goto-next :next-fn #'ewoc-prev)))
+    (ematrix-room-goto-next :next-fn #'ewoc-prev)))
 
-(cl-defun ement-room-goto-next (&key (next-fn #'ewoc-next))
+(cl-defun ematrix-room-goto-next (&key (next-fn #'ewoc-next))
   "Go to the next message in buffer.
-NEXT-FN is passed to `ement-room--ewoc-next-matching', which
+NEXT-FN is passed to `ematrix-room--ewoc-next-matching', which
 see."
   (interactive)
-  (if-let* ((node (ement-room--ewoc-next-matching ement-ewoc
-                  (ewoc-locate ement-ewoc) #'ement-event-p next-fn)))
-      (ewoc-goto-node ement-ewoc node)
+  (if-let* ((node (ematrix-room--ewoc-next-matching ematrix-ewoc
+                  (ewoc-locate ematrix-ewoc) #'ematrix-event-p next-fn)))
+      (ewoc-goto-node ematrix-ewoc node)
     (if (= (point) (point-max))
         ;; Already at end of buffer: signal error.
         (user-error "End of events")
       ;; Go to end-of-buffer so new messages will auto-scroll.
       (goto-char (point-max)))))
 
-(defun ement-room-scroll-down-command ()
+(defun ematrix-room-scroll-down-command ()
   "Scroll down, and load NUMBER earlier messages when at top."
   (interactive)
   (condition-case _err
       (scroll-down nil)
     (beginning-of-buffer
-     (call-interactively #'ement-room-retro))))
+     (call-interactively #'ematrix-room-retro))))
 
-(defun ement-room-mwheel-scroll (event)
+(defun ematrix-room-mwheel-scroll (event)
   "Scroll according to EVENT, loading earlier messages when at top."
   (interactive "e")
   (with-selected-window (posn-window (event-start event))
     (mwheel-scroll event)
     (when (= (point-min) (window-start))
-      (call-interactively #'ement-room-retro))))
+      (call-interactively #'ematrix-room-retro))))
 
 ;; TODO: Unify these retro-loading functions.
 
-(cl-defun ement-room-retro
+(cl-defun ematrix-room-retro
     (room session number &key buffer
-          (then (apply-partially #'ement-room-retro-callback room session)))
+          (then (apply-partially #'ematrix-room-retro-callback room session)))
   ;; FIXME: Naming things is hard.
   "Retrieve NUMBER older messages in ROOM on SESSION."
-  (interactive (list ement-room ement-session
+  (interactive (list ematrix-room ematrix-session
                      (cl-typecase current-prefix-arg
-                       (null ement-room-retro-messages-number)
+                       (null ematrix-room-retro-messages-number)
                        (list (read-number "Number of messages: "))
                        (number current-prefix-arg))
                      :buffer (current-buffer)))
-  (unless ement-room-retro-loading
-    (pcase-let* (((cl-struct ement-room id prev-batch) room)
+  (unless ematrix-room-retro-loading
+    (pcase-let* (((cl-struct ematrix-room id prev-batch) room)
                  (endpoint (format "rooms/%s/messages" (url-hexify-string id))))
       ;; We use a timeout of 30, because sometimes the server can take a while to
       ;; respond, especially if loading, e.g. hundreds or thousands of events.
-      (ement-api session endpoint :timeout 30
+      (ematrix-api session endpoint :timeout 30
         :params (remq nil
                       (list (when prev-batch
                               (list "from" prev-batch))
                             (list "dir" "b")
                             (list "limit" (number-to-string number))
-                            (list "filter" (json-encode ement-room-messages-filter))))
+                            (list "filter" (json-encode ematrix-room-messages-filter))))
         :then then
         :else (lambda (plz-error)
                 (when buffer
                   (with-current-buffer buffer
-                    (setf ement-room-retro-loading nil)))
-                (signal 'ement-api-error (list (format "Loading %s earlier messages failed" number)
+                    (setf ematrix-room-retro-loading nil)))
+                (signal 'ematrix-api-error (list (format "Loading %s earlier messages failed" number)
                                                plz-error))))
       (message "Loading %s earlier messages..." number)
-      (setf ement-room-retro-loading t))))
+      (setf ematrix-room-retro-loading t))))
 
-(cl-defun ement-room-retro-to (room session event-id &key then (batch-size 100) (limit 1000))
+(cl-defun ematrix-room-retro-to (room session event-id &key then (batch-size 100) (limit 1000))
   "Retrieve messages in ROOM on SESSION back to EVENT-ID.
 When event is found, call function THEN.  Search in batches of
 BATCH-SIZE events up to a total of LIMIT."
   (declare (indent defun))
   (cl-assert
    ;; Ensure the event hasn't already been retrieved.
-   (not (gethash event-id (ement-session-events session))))
+   (not (gethash event-id (ematrix-session-events session))))
   (let* ((total-retrieved 0)
          ;; TODO: Use letrec someday.
-         (callback-symbol (gensym "ement-room-retro-to-callback-"))
+         (callback-symbol (gensym "ematrix-room-retro-to-callback-"))
          (callback (lambda (data)
-                     (ement-room-retro-callback room session data)
-                     (if (gethash event-id (ement-session-events session))
+                     (ematrix-room-retro-callback room session data)
+                     (if (gethash event-id (ematrix-session-events session))
                          (progn
                            (message "Found event %S" event-id)
                            ;; FIXME: Probably need to unintern the symbol.
@@ -1963,30 +1964,30 @@ BATCH-SIZE events up to a total of LIMIT."
                                     limit event-id)
                          (message "Looking back for event %S (%s/%s events retrieved)"
                                   event-id total-retrieved limit)
-                         (ement-room-retro room session  batch-size
-                                           :buffer (alist-get 'buffer (ement-room-local room))
+                         (ematrix-room-retro room session  batch-size
+                                           :buffer (alist-get 'buffer (ematrix-room-local room))
                                            :then callback-symbol))))))
     (fset callback-symbol callback)
-    (ement-room-retro room session batch-size
-                      :buffer (alist-get 'buffer (ement-room-local room))
+    (ematrix-room-retro room session batch-size
+                      :buffer (alist-get 'buffer (ematrix-room-local room))
                       :then callback-symbol)))
 
-(cl-defun ement-room-retro-to-token (room session from to
+(cl-defun ematrix-room-retro-to-token (room session from to
                                           &key (batch-size 100) (limit 1000))
   "Retrieve messages in ROOM on SESSION back from FROM to TO.
 Retrieve batches of BATCH-SIZE up to total LIMIT.  FROM and TO
 are sync batch tokens.  Used for, e.g. filling gaps in
 \"limited\" sync responses."
-  ;; NOTE: We don't set `ement-room-retro-loading' since the room may
+  ;; NOTE: We don't set `ematrix-room-retro-loading' since the room may
   ;; not have a buffer.  This could theoretically allow a user to
   ;; overlap manual scrollback-induced loading of old messages with
   ;; this gap-filling loading, but that shouldn't matter, and probably
   ;; would be very rare, anyway.
-  (pcase-let* (((cl-struct ement-room id) room)
+  (pcase-let* (((cl-struct ematrix-room id) room)
                (endpoint (format "rooms/%s/messages" (url-hexify-string id)))
                (then
                 (lambda (data)
-                  (ement-room-retro-callback room session data
+                  (ematrix-room-retro-callback room session data
                                              :set-prev-batch nil)
                   (pcase-let* (((map end chunk) data))
 		    ;; HACK: Comparing the END and TO tokens ought to
@@ -2003,76 +2004,76 @@ are sync batch tokens.  Used for, e.g. filling gaps in
                             ;; Probably, the limit should be configurable, but it would be good
                             ;; to find some way to remember the gap and fill it if the user
                             ;; scrolls to it later (although that might be very awkward to do).
-                            (display-warning 'ement-room-retro-to-token
+                            (display-warning 'ematrix-room-retro-to-token
                                              (format "Loaded events in %S (%S) without filling gap; not filling further"
-                                                     (ement-room-display-name room)
-                                                     (or (ement-room-canonical-alias room)
-                                                         (ement-room-id room))))
+                                                     (ematrix-room-display-name room)
+                                                     (or (ematrix-room-canonical-alias room)
+                                                         (ematrix-room-id room))))
 			  ;; FIXME: Remove this message after further testing.
-                          (message "Ement: Continuing to fill gap in %S (%S) (remaining limit: %s)"
-                                   (ement-room-display-name room)
-                                   (or (ement-room-canonical-alias room)
-                                       (ement-room-id room))
+                          (message "Ematrix: Continuing to fill gap in %S (%S) (remaining limit: %s)"
+                                   (ematrix-room-display-name room)
+                                   (or (ematrix-room-canonical-alias room)
+                                       (ematrix-room-id room))
                                    remaining-limit)
-                          (ement-room-retro-to-token
+                          (ematrix-room-retro-to-token
                            room session end to :limit remaining-limit))))))))
     ;; FIXME: Remove this message after further testing.
-    (message "Ement: Filling gap in %S (%S)"
-	     (ement-room-display-name room)
-             (or (ement-room-canonical-alias room)
-                 (ement-room-id room)))
-    (ement-api session endpoint :timeout 30
+    (message "Ematrix: Filling gap in %S (%S)"
+	     (ematrix-room-display-name room)
+             (or (ematrix-room-canonical-alias room)
+                 (ematrix-room-id room)))
+    (ematrix-api session endpoint :timeout 30
       :params (list (list "from" from)
                     (list "to" to)
                     (list "dir" "b")
                     (list "limit" (number-to-string batch-size))
-                    (list "filter" (json-encode ement-room-messages-filter)))
+                    (list "filter" (json-encode ematrix-room-messages-filter)))
       :then then
       :else (lambda (plz-error)
-              (signal 'ement-api-error
+              (signal 'ematrix-api-error
                       (list (format "Filling gap in %S (%S) failed"
-                                    (ement-room-display-name room)
-                                    (or (ement-room-canonical-alias room)
-                                        (ement-room-id room)))
+                                    (ematrix-room-display-name room)
+                                    (or (ematrix-room-canonical-alias room)
+                                        (ematrix-room-id room)))
                             plz-error))))))
 
 ;; NOTE: `declare-function' doesn't recognize cl-defun forms, so this declaration doesn't work.
-(declare-function ement--sync "ement.el" t t)
-(defun ement-room-sync (session &optional force)
+(declare-function ematrix--sync "ematrix.el" t t)
+(defun ematrix-room-sync (session &optional force)
   "Sync SESSION (interactively, current buffer's).
 If FORCE (interactively, with prefix), cancel any outstanding
 sync requests.  Also, update any room list buffers."
-  (interactive (list ement-session current-prefix-arg))
-  (ement--sync session :force force)
+  (interactive (list ematrix-session current-prefix-arg))
+  (ematrix--sync session :force force)
   (cl-loop for buffer in (buffer-list)
            when (member (buffer-local-value 'major-mode buffer)
-                        '(ement-room-list-mode ement-tabulated-room-list-mode))
+                        '(ematrix-room-list-mode ematrix-tabulated-room-list-mode))
            do (with-current-buffer buffer
                 (revert-buffer))))
 
-(defun ement-room-view-event (event)
+(defun ematrix-room-view-event (event)
   "Pop up buffer showing details of EVENT (interactively, the one at point).
-EVENT should be an `ement-event' or `ement-room-membership-events' struct."
-  (interactive (list (ewoc-data (ewoc-locate ement-ewoc))))
+EVENT should be an `ematrix-event' or `ematrix-room-membership-events' struct."
+  (interactive (list (ewoc-data (ewoc-locate ematrix-ewoc))))
   (require 'pp)
   (cl-labels ((event-alist (event)
-                (ement-alist :id (ement-event-id event)
-                             :sender (ement-user-id (ement-event-sender event))
-                             :content (ement-event-content event)
-                             :origin-server-ts (ement-event-origin-server-ts event)
-                             :type (ement-event-type event)
-                             :state-key (ement-event-state-key event)
-                             :unsigned (ement-event-unsigned event)
-                             :receipts (ement-event-receipts event)
-                             :local (ement-event-local event))))
-    (let* ((buffer-name (format "*Ement event: %s*"
+                (ematrix-alist :id (ematrix-event-id event)
+                             :sender (ematrix-user-id (ematrix-event-sender event))
+                             :content (ematrix-event-content event)
+                             :origin-server-ts (ematrix-event-origin-server-ts event)
+                             :type (ematrix-event-type event)
+                             :state-key (ematrix-event-state-key event)
+                             :unsigned (ematrix-event-unsigned event)
+                             :receipts (ematrix-event-receipts event)
+                             :local (ematrix-event-local event))))
+    (let* ((buffer-name (format "*Ematrix event: %s*"
                                 (cl-typecase event
-                                  (ement-room-membership-events "[multiple events]")
-                                  (ement-event (ement-event-id event)))))
+                                  (ematrix-room-membership-events "[multiple events]")
+                                  (ematrix-event (ematrix-event-id event)))))
            (event (cl-typecase event
-                    (ement-room-membership-events
-                     (mapcar #'event-alist (ement-room-membership-events-events event)))
-                    (ement-event (event-alist event))))
+                    (ematrix-room-membership-events
+                     (mapcar #'event-alist (ematrix-room-membership-events-events event)))
+                    (ematrix-event (event-alist event))))
            (inhibit-read-only t))
       (with-current-buffer (get-buffer-create buffer-name)
         (erase-buffer)
@@ -2080,47 +2081,47 @@ EVENT should be an `ement-event' or `ement-room-membership-events' struct."
         (view-mode)
         (pop-to-buffer (current-buffer))))))
 
-(defun ement-room-dispatch-new-message ()
-  "Write a new message in accordance with `ement-room-compose-method'."
+(defun ematrix-room-dispatch-new-message ()
+  "Write a new message in accordance with `ematrix-room-compose-method'."
   (interactive)
   (call-interactively
-   (cl-case ement-room-compose-method
-     (compose-buffer 'ement-room-compose-message)
-     (t 'ement-room-send-message))))
+   (cl-case ematrix-room-compose-method
+     (compose-buffer 'ematrix-room-compose-message)
+     (t 'ematrix-room-send-message))))
 
-(defun ement-room-dispatch-new-message-alt ()
-  "Inverse of `ement-room-dispatch-new-message'."
+(defun ematrix-room-dispatch-new-message-alt ()
+  "Inverse of `ematrix-room-dispatch-new-message'."
   (interactive)
   (call-interactively
-   (cl-case ement-room-compose-method
-     (compose-buffer 'ement-room-send-message)
-     (t 'ement-room-compose-message))))
+   (cl-case ematrix-room-compose-method
+     (compose-buffer 'ematrix-room-send-message)
+     (t 'ematrix-room-compose-message))))
 
-(defun ement-room-dispatch-edit-message ()
-  "Edit a message in accordance with `ement-room-compose-method'."
+(defun ematrix-room-dispatch-edit-message ()
+  "Edit a message in accordance with `ematrix-room-compose-method'."
   (interactive)
   (call-interactively
-   (cl-case ement-room-compose-method
-     (compose-buffer 'ement-room-compose-edit)
-     (t 'ement-room-edit-message))))
+   (cl-case ematrix-room-compose-method
+     (compose-buffer 'ematrix-room-compose-edit)
+     (t 'ematrix-room-edit-message))))
 
-(defun ement-room-dispatch-reply-to-message ()
-  "Reply to a message in accordance with `ement-room-compose-method'."
+(defun ematrix-room-dispatch-reply-to-message ()
+  "Reply to a message in accordance with `ematrix-room-compose-method'."
   (interactive)
   (call-interactively
-   (cl-case ement-room-compose-method
-     (compose-buffer 'ement-room-compose-reply)
-     (t 'ement-room-write-reply))))
+   (cl-case ematrix-room-compose-method
+     (compose-buffer 'ematrix-room-compose-reply)
+     (t 'ematrix-room-write-reply))))
 
-(defun ement-room-dispatch-send-message ()
-  "Send a message in accordance with `ement-room-compose-method'."
+(defun ematrix-room-dispatch-send-message ()
+  "Send a message in accordance with `ematrix-room-compose-method'."
   (interactive)
   (call-interactively
-   (cl-case ement-room-compose-method
-     (compose-buffer #'ement-room-compose-send-direct)
-     (t #'ement-room-compose-send))))
+   (cl-case ematrix-room-compose-method
+     (compose-buffer #'ematrix-room-compose-send-direct)
+     (t #'ematrix-room-compose-send))))
 
-(cl-defun ement-room-send-message (room session &key body formatted-body replying-to-event)
+(cl-defun ematrix-room-send-message (room session &key body formatted-body replying-to-event)
   "Send message to ROOM on SESSION with BODY and FORMATTED-BODY.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room.
@@ -2128,207 +2129,207 @@ otherwise use current room.
 REPLYING-TO-EVENT may be an event the message is in reply to; the
 message will reference it appropriately.
 
-If `ement-room-send-message-filter' is non-nil, the message's
+If `ematrix-room-send-message-filter' is non-nil, the message's
 content alist is passed through it before sending.  This may be
 used to, e.g. process the BODY into another format and add it to
-the content (e.g. see `ement-room-send-org-filter')."
+the content (e.g. see `ematrix-room-send-org-filter')."
   (interactive
-   (ement-with-room-and-session
-     (let* ((prompt (format "Send message (%s): " (ement-room-display-name ement-room)))
-            (body (ement-room-with-typing
-                    (ement-room-read-string prompt nil 'ement-room-message-history
+   (ematrix-with-room-and-session
+     (let* ((prompt (format "Send message (%s): " (ematrix-room-display-name ematrix-room)))
+            (body (ematrix-room-with-typing
+                    (ematrix-room-read-string prompt nil 'ematrix-room-message-history
                                             nil 'inherit-input-method))))
-       (list ement-room ement-session :body body))))
-  (ement-send-message room session :body body :formatted-body formatted-body
-    :replying-to-event replying-to-event :filter ement-room-send-message-filter
-    :then #'ement-room-send-event-callback)
+       (list ematrix-room ematrix-session :body body))))
+  (ematrix-send-message room session :body body :formatted-body formatted-body
+    :replying-to-event replying-to-event :filter ematrix-room-send-message-filter
+    :then #'ematrix-room-send-event-callback)
   ;; NOTE: This assumes that the selected window is the buffer's window.  For now
   ;; this is almost surely the case, but in the future, we might let the function
   ;; send messages to other rooms more easily, so this assumption might not hold.
-  (when-let* ((buffer (alist-get 'buffer (ement-room-local room)))
+  (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
               (window (get-buffer-window buffer)))
     (with-selected-window window
-      (when (>= (window-point) (ewoc-location (ewoc-nth ement-ewoc -1)))
+      (when (>= (window-point) (ewoc-location (ewoc-nth ematrix-ewoc -1)))
         ;; Point is on last event: advance it to eob so that when the event is received
         ;; back, the window will scroll.  (This might not always be desirable, because
         ;; the user might have point on that event for a reason, but I think in most
         ;; cases, it will be what's expected and most helpful.)
         (setf (window-point) (point-max))))))
 
-(cl-defun ement-room-send-emote (room session &key body)
+(cl-defun ematrix-room-send-emote (room session &key body)
   "Send emote to ROOM on SESSION with BODY.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room.
 
-If `ement-room-send-message-filter' is non-nil, the message's
+If `ematrix-room-send-message-filter' is non-nil, the message's
 content alist is passed through it before sending.  This may be
 used to, e.g. process the BODY into another format and add it to
-the content (e.g. see `ement-room-send-org-filter')."
+the content (e.g. see `ematrix-room-send-org-filter')."
   (interactive
-   (ement-with-room-and-session
-     (let* ((prompt (format "Send emote (%s): " (ement-room-display-name ement-room)))
-            (body (ement-room-with-typing
-                    (ement-room-read-string prompt nil 'ement-room-emote-history
+   (ematrix-with-room-and-session
+     (let* ((prompt (format "Send emote (%s): " (ematrix-room-display-name ematrix-room)))
+            (body (ematrix-room-with-typing
+                    (ematrix-room-read-string prompt nil 'ematrix-room-emote-history
                                             nil 'inherit-input-method))))
-       (list ement-room ement-session :body body))))
+       (list ematrix-room ematrix-session :body body))))
   (cl-assert (not (string-empty-p body)))
-  (pcase-let* (((cl-struct ement-room (id room-id) (local (map buffer))) room)
+  (pcase-let* (((cl-struct ematrix-room (id room-id) (local (map buffer))) room)
                (window (when buffer (get-buffer-window buffer)))
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)
-                                 (ement--update-transaction-id session)))
-               (content (ement-aprog1
-                            (ement-alist "msgtype" "m.emote"
+                                 (ematrix--update-transaction-id session)))
+               (content (ematrix-aprog1
+                            (ematrix-alist "msgtype" "m.emote"
                                          "body" body))))
-    (when ement-room-send-message-filter
-      (setf content (funcall ement-room-send-message-filter content room)))
-    (ement-api session endpoint :method 'put :data (json-encode content)
-      :then (apply-partially #'ement-room-send-event-callback :room room :session session
+    (when ematrix-room-send-message-filter
+      (setf content (funcall ematrix-room-send-message-filter content room)))
+    (ematrix-api session endpoint :method 'put :data (json-encode content)
+      :then (apply-partially #'ematrix-room-send-event-callback :room room :session session
                              :content content :data)) ;; Data is added when calling back.
     ;; NOTE: This assumes that the selected window is the buffer's window.  For now
     ;; this is almost surely the case, but in the future, we might let the function
     ;; send messages to other rooms more easily, so this assumption might not hold.
     (when window
       (with-selected-window window
-        (when (>= (window-point) (ewoc-location (ewoc-nth ement-ewoc -1)))
+        (when (>= (window-point) (ewoc-location (ewoc-nth ematrix-ewoc -1)))
           ;; Point is on last event: advance it to eob so that when the event is received
           ;; back, the window will scroll.  (This might not always be desirable, because
           ;; the user might have point on that event for a reason, but I think in most
           ;; cases, it will be what's expected and most helpful.)
           (setf (window-point) (point-max)))))))
 
-(cl-defun ement-room-send-event-callback (&key data room session content)
+(cl-defun ematrix-room-send-event-callback (&key data room session content)
   "Callback for event-sending functions.
 DATA is the parsed JSON object.  If DATA's event ID is already
 present in SESSION's events table, show an appropriate warning
 mentioning the ROOM and CONTENT."
   (pcase-let* (((map ('event_id event-id)) data))
-    (when (and ement-room-warn-for-already-seen-messages
-               (gethash event-id (ement-session-events session)))
-      (let ((message (format "Event ID %S already seen in session %S.  This may indicate a reused transaction ID, which could mean that the event was not sent to the room (%S).  You may need to disconnect, delete the `ement-sessions-file', and connect again to start a new session.  Alternatively, this can happen if the event's sent-confirmation is received after the event itself is received in the next sync response, in which case no action is needed."
-                             event-id (ement-user-id (ement-session-user session))
-                             (ement-room-display-name room))))
+    (when (and ematrix-room-warn-for-already-seen-messages
+               (gethash event-id (ematrix-session-events session)))
+      (let ((message (format "Event ID %S already seen in session %S.  This may indicate a reused transaction ID, which could mean that the event was not sent to the room (%S).  You may need to disconnect, delete the `ematrix-sessions-file', and connect again to start a new session.  Alternatively, this can happen if the event's sent-confirmation is received after the event itself is received in the next sync response, in which case no action is needed."
+                             event-id (ematrix-user-id (ematrix-session-user session))
+                             (ematrix-room-display-name room))))
         (when content
           (setf message (concat message (format " Event content: %S" content))))
-        (display-warning 'ement-room-send-event-callback message)))
-    (when (eq 'send ement-room-mark-rooms-read)
+        (display-warning 'ematrix-room-send-event-callback message)))
+    (when (eq 'send ematrix-room-mark-rooms-read)
       ;; Move read markers.
-      (when-let* ((buffer (alist-get 'buffer (ement-room-local room))))
+      (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room))))
         (with-current-buffer buffer
           ;; NOTE: The new event may not exist in the buffer yet, so
           ;; we just have to use the last one.
           ;; FIXME: When we add local echo, this can be fixed.
           (save-excursion
             (goto-char (ewoc-location
-                        (ement-room--ewoc-last-matching ement-ewoc #'ement-event-p)))
-            (call-interactively #'ement-room-mark-read)))))))
+                        (ematrix-room--ewoc-last-matching ematrix-ewoc #'ematrix-event-p)))
+            (call-interactively #'ematrix-room-mark-read)))))))
 
-(defun ement-room-edit-message-prepare ()
-  "Bindings for `ement-room-edit-message' and `ement-room-compose-edit'."
-  (cl-assert ement-ewoc) (cl-assert ement-session)
+(defun ematrix-room-edit-message-prepare ()
+  "Bindings for `ematrix-room-edit-message' and `ematrix-room-compose-edit'."
+  (cl-assert ematrix-ewoc) (cl-assert ematrix-session)
   ;; Bindings for... `event' (from ewoc).
-  (pcase-let* ((event (ewoc-data (ewoc-locate ement-ewoc)))
-               ;; `user' (from ement-session).
-               ((cl-struct ement-session user) ement-session)
+  (pcase-let* ((event (ewoc-data (ewoc-locate ematrix-ewoc)))
+               ;; `user' (from ematrix-session).
+               ((cl-struct ematrix-session user) ematrix-session)
                ;; `sender', `body' (from event).
-               ((cl-struct ement-event sender (content (map body))) event))
-    (unless (equal (ement-user-id sender) (ement-user-id user))
+               ((cl-struct ematrix-event sender (content (map body))) event))
+    (unless (equal (ematrix-user-id sender) (ematrix-user-id user))
       (user-error "You may only edit your own messages"))
     ;; Remove any leading asterisk from the plain-text body.
     (setf body (replace-regexp-in-string (rx bos "*" (1+ space)) "" body t t))
     (list event body)))
 
-(defun ement-room-edit-message (event room session body)
+(defun ematrix-room-edit-message (event room session body)
   "Edit EVENT in ROOM on SESSION to have new BODY.
 The message must be one sent by the local user.  If EVENT is
 itself an edit of another event, the original event is edited."
-  ;; See also `ement-room-compose-edit'.
-  (interactive (ement-room-with-highlighted-event-at (point)
-                 (cl-destructuring-bind (ement-room-editing-event body)
-                     (ement-room-edit-message-prepare)
-                   (ement-room-with-typing
+  ;; See also `ematrix-room-compose-edit'.
+  (interactive (ematrix-room-with-highlighted-event-at (point)
+                 (cl-destructuring-bind (ematrix-room-editing-event body)
+                     (ematrix-room-edit-message-prepare)
+                   (ematrix-room-with-typing
                      (let* ((prompt (format "Edit message (%s): "
-                                            (ement-room-display-name ement-room)))
-                            (body (ement-room-read-string prompt body 'ement-room-message-history
+                                            (ematrix-room-display-name ematrix-room)))
+                            (body (ematrix-room-read-string prompt body 'ematrix-room-message-history
                                                           nil 'inherit-input-method)))
                        (when (string-empty-p body)
-                         (user-error "To delete a message, use command `ement-room-delete-message'"))
+                         (user-error "To delete a message, use command `ematrix-room-delete-message'"))
                        (when (yes-or-no-p (format "Edit message to: %S? " body))
-                         (list ement-room-editing-event ement-room ement-session body)))))))
-  (let* ((endpoint (format "rooms/%s/send/%s/%s" (url-hexify-string (ement-room-id room))
-                           "m.room.message" (ement--update-transaction-id session)))
-         (new-content (ement-alist "body" body
+                         (list ematrix-room-editing-event ematrix-room ematrix-session body)))))))
+  (let* ((endpoint (format "rooms/%s/send/%s/%s" (url-hexify-string (ematrix-room-id room))
+                           "m.room.message" (ematrix--update-transaction-id session)))
+         (new-content (ematrix-alist "body" body
                                    "msgtype" "m.text"))
-         (_ (when ement-room-send-message-filter
-              (setf new-content (funcall ement-room-send-message-filter new-content room))))
-         (original-event (ement--original-event-for event session))
-         (content (ement-alist "msgtype" "m.text"
+         (_ (when ematrix-room-send-message-filter
+              (setf new-content (funcall ematrix-room-send-message-filter new-content room))))
+         (original-event (ematrix--original-event-for event session))
+         (content (ematrix-alist "msgtype" "m.text"
                                "body" body
                                "m.new_content" new-content
-                               "m.relates_to" (ement-alist
+                               "m.relates_to" (ematrix-alist
                                                "rel_type" "m.replace"
-                                               "event_id" (ement-event-id original-event)))))
+                                               "event_id" (ematrix-event-id original-event)))))
     ;; Prepend the asterisk after the filter may have modified the content.  Note that the
     ;; "m.new_content" body does not get the leading asterisk, only the "content" body,
     ;; which is intended as a fallback.
     (setf body (concat "* " body))
-    (ement-api session endpoint :method 'put :data (json-encode content)
-      :then (apply-partially #'ement-room-send-event-callback :room room :session session
+    (ematrix-api session endpoint :method 'put :data (json-encode content)
+      :then (apply-partially #'ematrix-room-send-event-callback :room room :session session
                              :content content :data))))
 
-(defun ement-room-delete-message (event room session &optional reason)
+(defun ematrix-room-delete-message (event room session &optional reason)
   "Delete EVENT in ROOM on SESSION, optionally with REASON."
-  (interactive (ement-room-with-highlighted-event-at (point)
+  (interactive (ematrix-room-with-highlighted-event-at (point)
                  (if (yes-or-no-p "Delete this event? ")
-                     (list (ewoc-data (ewoc-locate ement-ewoc))
-                           ement-room ement-session (read-string "Reason (optional): " nil nil nil 'inherit-input-method))
+                     (list (ewoc-data (ewoc-locate ematrix-ewoc))
+                           ematrix-room ematrix-session (read-string "Reason (optional): " nil nil nil 'inherit-input-method))
                    ;; HACK: This isn't really an error, but is there a cleaner way to cancel?
                    (user-error "Message not deleted"))))
-  (ement-redact (ement--original-event-for event session) room session reason))
+  (ematrix-redact (ematrix--original-event-for event session) room session reason))
 
-(defun ement-room-write-reply (event)
+(defun ematrix-room-write-reply (event)
   "Write and send a reply to EVENT.
 Interactively, to event at point."
-  ;; See also `ement-room-compose-reply'.
-  (interactive (progn (cl-assert ement-ewoc)
-                      (list (ewoc-data (ewoc-locate ement-ewoc)))))
-  (cl-assert ement-room) (cl-assert ement-session) (cl-assert (ement-event-p event))
-  (let ((ement-room-replying-to-event event))
-    (ement-room-with-highlighted-event-at (point)
-      (pcase-let* ((room ement-room)
-                   (session ement-session)
-                   (prompt (format "Send reply (%s): " (ement-room-display-name room)))
-                   (ement-room-read-string-setup-hook
+  ;; See also `ematrix-room-compose-reply'.
+  (interactive (progn (cl-assert ematrix-ewoc)
+                      (list (ewoc-data (ewoc-locate ematrix-ewoc)))))
+  (cl-assert ematrix-room) (cl-assert ematrix-session) (cl-assert (ematrix-event-p event))
+  (let ((ematrix-room-replying-to-event event))
+    (ematrix-room-with-highlighted-event-at (point)
+      (pcase-let* ((room ematrix-room)
+                   (session ematrix-session)
+                   (prompt (format "Send reply (%s): " (ematrix-room-display-name room)))
+                   (ematrix-room-read-string-setup-hook
                     (lambda ()
-                      (setq-local ement-room-replying-to-event event)))
-                   (body (ement-room-with-typing
-                           (ement-room-read-string prompt nil 'ement-room-message-history
+                      (setq-local ematrix-room-replying-to-event event)))
+                   (body (ematrix-room-with-typing
+                           (ematrix-room-read-string prompt nil 'ematrix-room-message-history
                                                    nil 'inherit-input-method))))
-        ;; NOTE: `ement-room-send-message' looks up the original event, so we pass `event'
+        ;; NOTE: `ematrix-room-send-message' looks up the original event, so we pass `event'
         ;; as :replying-to-event.
-        (ement-room-send-message room session :body body :replying-to-event event)))))
+        (ematrix-room-send-message room session :body body :replying-to-event event)))))
 
 (when (assoc "emoji" input-method-alist)
-  (defun ement-room-use-emoji-input-method ()
+  (defun ematrix-room-use-emoji-input-method ()
     "Activate the emoji input method in the current buffer."
     (interactive)
     (set-input-method "emoji")))
 
-(defun ement-room-send-reaction (key position &optional event)
+(defun ematrix-room-send-reaction (key position &optional event)
   "Send reaction of KEY to event at POSITION.
 KEY should be a reaction string, e.g. \"👍\".
 
 Interactively, send reaction to event at point.  The user option
-`ement-room-reaction-picker' controls how the reaction string
+`ematrix-room-reaction-picker' controls how the reaction string
 is selected, or rather controls the initial mechanism, since the
 user can always cancel that command with \\[keyboard-quit] and
 choose a different one using the key bindings in
-`ement-room-reaction-map' (note that other than `insert-char',
+`ematrix-room-reaction-map' (note that other than `insert-char',
 these all require at least version 29 of Emacs):
 
-\\{ement-room-reaction-map}"
+\\{ematrix-room-reaction-map}"
   (interactive
-   (let ((event (ewoc-data (ewoc-locate ement-ewoc))))
-     (unless (ement-event-p event)
+   (let ((event (ewoc-data (ewoc-locate ematrix-ewoc))))
+     (unless (ematrix-event-p event)
        (user-error "No event at point"))
      (list (minibuffer-with-setup-hook
                (lambda ()
@@ -2338,34 +2339,34 @@ these all require at least version 29 of Emacs):
                                        (exit-minibuffer))
                                      (throw 'selected (minibuffer-contents)))))
                  (use-local-map
-                  (make-composed-keymap ement-room-reaction-map (current-local-map)))
+                  (make-composed-keymap ematrix-room-reaction-map (current-local-map)))
                  (let ((enable-recursive-minibuffers t))
-                   (call-interactively ement-room-reaction-picker)))
+                   (call-interactively ematrix-room-reaction-picker)))
              (catch 'selected
                (read-string "Reaction: ")))
            (point))))
   ;; SPEC: MSC2677 <https://github.com/matrix-org/matrix-doc/pull/2677>
   ;; HACK: We could simplify this by storing the key in a text property...
-  (ement-room-with-highlighted-event-at position
+  (ematrix-room-with-highlighted-event-at position
     (pcase-let* ((event (or event
-                            (ewoc-data (ewoc-locate ement-ewoc position))
+                            (ewoc-data (ewoc-locate ematrix-ewoc position))
                             (user-error "No event at point")))
                  ;; NOTE: Sadly, `face-at-point' doesn't work here because, e.g. if
                  ;; hl-line-mode is enabled, it only returns the hl-line face.
-                 ((cl-struct ement-event (id event-id)) event)
-                 ((cl-struct ement-room (id room-id)) ement-room)
+                 ((cl-struct ematrix-event (id event-id)) event)
+                 ((cl-struct ematrix-room (id room-id)) ematrix-room)
                  (endpoint (format "rooms/%s/send/m.reaction/%s" (url-hexify-string room-id)
-                                   (ement--update-transaction-id ement-session)))
-                 (content (ement-alist "m.relates_to"
-                                       (ement-alist "rel_type" "m.annotation"
+                                   (ematrix--update-transaction-id ematrix-session)))
+                 (content (ematrix-alist "m.relates_to"
+                                       (ematrix-alist "rel_type" "m.annotation"
                                                     "event_id" event-id
                                                     "key" key))))
-      (ement-api ement-session endpoint :method 'put :data (json-encode content)
-        :then (apply-partially #'ement-room-send-event-callback
-                               :room ement-room :session ement-session :content content
+      (ematrix-api ematrix-session endpoint :method 'put :data (json-encode content)
+        :then (apply-partially #'ematrix-room-send-event-callback
+                               :room ematrix-room :session ematrix-session :content content
                                :data)))))
 
-(defun ement-room-toggle-reaction (key event room session)
+(defun ematrix-room-toggle-reaction (key event room session)
   "Toggle reaction of KEY to EVENT in ROOM on SESSION."
   (interactive
    (cl-labels
@@ -2382,148 +2383,148 @@ these all require at least version 29 of Emacs):
                      do (funcall forward-fn)
                      finally return (buffer-substring-no-properties beg (point)))))
         (key-at (pos)
-          (cond ((face-at-point-p 'ement-room-reactions-key)
+          (cond ((face-at-point-p 'ematrix-room-reactions-key)
                  (buffer-substring-while
-                  pos (lambda () (face-at-point-p 'ement-room-reactions-key))))
-                ((face-at-point-p 'ement-room-reactions)
+                  pos (lambda () (face-at-point-p 'ematrix-room-reactions-key))))
+                ((face-at-point-p 'ematrix-room-reactions)
                  ;; Point is in a reaction button but after the key.
                  (buffer-substring-while
                   (button-start (button-at pos))
-                  (lambda () (face-at-point-p 'ement-room-reactions-key)))))))
+                  (lambda () (face-at-point-p 'ematrix-room-reactions-key)))))))
      (list (or (key-at (point))
                (char-to-string (read-char-by-name "Reaction (prepend \"*\" for substring search): ")))
-           (ewoc-data (ewoc-locate ement-ewoc))
-           ement-room ement-session)))
-  (pcase-let* (((cl-struct ement-event (local (map reactions))) event)
-               ((cl-struct ement-session user) session)
-               ((cl-struct ement-user (id user-id)) user))
+           (ewoc-data (ewoc-locate ematrix-ewoc))
+           ematrix-room ematrix-session)))
+  (pcase-let* (((cl-struct ematrix-event (local (map reactions))) event)
+               ((cl-struct ematrix-session user) session)
+               ((cl-struct ematrix-user (id user-id)) user))
     (if-let* ((reaction-event (cl-find-if (lambda (event)
-                                          (and (equal user-id (ement-user-id (ement-event-sender event)))
-                                               (equal key (map-nested-elt (ement-event-content event) '(m.relates_to key)))))
+                                          (and (equal user-id (ematrix-user-id (ematrix-event-sender event)))
+                                               (equal key (map-nested-elt (ematrix-event-content event) '(m.relates_to key)))))
                                         reactions)))
         ;; Already sent this reaction: redact it.
-        (ement-redact reaction-event room session)
+        (ematrix-redact reaction-event room session)
       ;; Send reaction.
-      (ement-room-send-reaction key (point)))))
+      (ematrix-room-send-reaction key (point)))))
 
-(defun ement-room-reaction-button-action (button)
+(defun ematrix-room-reaction-button-action (button)
   "Push reaction BUTTON at point."
   ;; TODO: Toggle reactions off with redactions (not in spec yet, but Element does it).
   (save-excursion
     (goto-char (button-start button))
-    (call-interactively #'ement-room-toggle-reaction)))
+    (call-interactively #'ematrix-room-toggle-reaction)))
 
-(defun ement-room-toggle-space (room space session)
+(defun ematrix-room-toggle-space (room space session)
   ;; Naming things is hard, but this seems the best balance between concision, ambiguity,
   ;; and consistency.  The docstring is always there.  (Or there's the sci-fi angle:
   ;; "spacing" a room...)
   "Toggle ROOM's membership in SPACE on SESSION."
   (interactive
-   (ement-with-room-and-session
-     :prompt-form (ement-complete-room :session ement-session
-                    :predicate (lambda (room) (not (ement--space-p room))) )
+   (ematrix-with-room-and-session
+     :prompt-form (ematrix-complete-room :session ematrix-session
+                    :predicate (lambda (room) (not (ematrix--space-p room))) )
      (pcase-let* ((prompt (format "Toggle room %S's membership in space: "
-                                  (ement--format-room ement-room)))
+                                  (ematrix--format-room ematrix-room)))
                   ;; TODO: Use different face for spaces the room is already in.
-                  (`(,space ,_session) (ement-complete-room :session ement-session :prompt prompt :suggest nil
-                                         :predicate #'ement--space-p)))
-       (list ement-room space ement-session))))
-  (pcase-let* (((cl-struct ement-room (id child-id)) room)
+                  (`(,space ,_session) (ematrix-complete-room :session ematrix-session :prompt prompt :suggest nil
+                                         :predicate #'ematrix--space-p)))
+       (list ematrix-room space ematrix-session))))
+  (pcase-let* (((cl-struct ematrix-room (id child-id)) room)
                (routing-server (progn
                                  (string-match (rx (1+ (not (any ":"))) ":" (group (1+ anything))) child-id)
                                  (match-string 1 child-id)))
-               (action (if (ement--room-in-space-p room space)
+               (action (if (ematrix--room-in-space-p room space)
                            'remove 'add))
                (data (pcase action
-                       ('add (ement-alist "via" (vector
+                       ('add (ematrix-alist "via" (vector
                                                  ;; FIXME: Finish and use the routing function.
-                                                 ;; (ement--room-routing room)
+                                                 ;; (ematrix--room-routing room)
                                                  routing-server)))
                        ('remove (make-hash-table)))))
-    (ement-put-state space "m.space.child" child-id data session
+    (ematrix-put-state space "m.space.child" child-id data session
       :then (lambda (response-data)
               ;; It appears that the server doesn't send the new event in the next sync (at
               ;; least, not to the client that put the state), so we must simulate receiving it.
               (pcase-let* (((map event_id) response-data)
-                           ((cl-struct ement-session user) session)
-                           ((cl-struct ement-room (id child-id)) room)
-                           (fake-event (make-ement-event :id event_id :type "m.space.child"
+                           ((cl-struct ematrix-session user) session)
+                           ((cl-struct ematrix-room (id child-id)) room)
+                           (fake-event (make-ematrix-event :id event_id :type "m.space.child"
                                                          :sender user :state-key child-id
                                                          :content (json-read-from-string (json-encode data)))))
-                (push fake-event (ement-room-timeline space))
-                (run-hook-with-args 'ement-event-hook fake-event space session))
-              (ement-message "Room %S %s space %S"
-                             (ement--format-room room)
+                (push fake-event (ematrix-room-timeline space))
+                (run-hook-with-args 'ematrix-event-hook fake-event space session))
+              (ematrix-message "Room %S %s space %S"
+                             (ematrix--format-room room)
                              (pcase action
                                ('add "added to")
                                ('remove "removed from"))
-                             (ement--format-room space))))))
+                             (ematrix--format-room space))))))
 
 ;;;; Functions
 
-(defun ement-room-view (room session)
+(defun ematrix-room-view (room session)
   "Switch to a buffer showing ROOM on SESSION.
-Uses action `ement-view-room-display-buffer-action', which see."
-  (interactive (ement-complete-room :session (ement-complete-session) :suggest nil
+Uses action `ematrix-view-room-display-buffer-action', which see."
+  (interactive (ematrix-complete-room :session (ematrix-complete-session) :suggest nil
                  :predicate (lambda (room)
-                              (not (ement--space-p room)))))
-  (pcase-let* (((cl-struct ement-room (local (map buffer))) room))
+                              (not (ematrix--space-p room)))))
+  (pcase-let* (((cl-struct ematrix-room (local (map buffer))) room))
     (unless (buffer-live-p buffer)
-      (setf buffer (ement-room--buffer session room (ement-room--buffer-name room))
-            (alist-get 'buffer (ement-room-local room))  buffer))
+      (setf buffer (ematrix-room--buffer session room (ematrix-room--buffer-name room))
+            (alist-get 'buffer (ematrix-room-local room))  buffer))
     ;; FIXME: This doesn't seem to work as desired, e.g. when
-    ;; `ement-view-room-display-buffer-action' is set to `display-buffer-no-window'; I
+    ;; `ematrix-view-room-display-buffer-action' is set to `display-buffer-no-window'; I
     ;; guess because `pop-to-buffer' selects a window.
-    (pop-to-buffer buffer ement-view-room-display-buffer-action)
-    (run-hook-with-args 'ement-room-view-hook room session)))
-(defalias 'ement-view-room #'ement-room-view)
+    (pop-to-buffer buffer ematrix-view-room-display-buffer-action)
+    (run-hook-with-args 'ematrix-room-view-hook room session)))
+(defalias 'ematrix-view-room #'ematrix-room-view)
 
-(defun ement-room-view-hook-room-list-auto-update (_room session)
-  "Call `ement-room-list-auto-update' with SESSION.
-To be used in `ement-room-view-hook', which see."
+(defun ematrix-room-view-hook-room-list-auto-update (_room session)
+  "Call `ematrix-room-list-auto-update' with SESSION.
+To be used in `ematrix-room-view-hook', which see."
   ;; This function is necessary because the hook is called with the room argument, which
-  ;; `ement-room-list-auto-update' doesn't need.
-  (declare (function ement-room-list-auto-update "ement-room-list"))
-  (ement-room-list-auto-update session))
+  ;; `ematrix-room-list-auto-update' doesn't need.
+  (declare (function ematrix-room-list-auto-update "ematrix-room-list"))
+  (ematrix-room-list-auto-update session))
 
-(defun ement-room--buffer-name (room)
+(defun ematrix-room--buffer-name (room)
   "Return name for ROOM's buffer."
-  (concat ement-room-buffer-name-prefix
-          (or (ement-room-display-name room)
-              (setf (ement-room-display-name room)
-                    (ement--room-display-name room)))
-          ement-room-buffer-name-suffix))
+  (concat ematrix-room-buffer-name-prefix
+          (or (ematrix-room-display-name room)
+              (setf (ematrix-room-display-name room)
+                    (ematrix--room-display-name room)))
+          ematrix-room-buffer-name-suffix))
 
-(defun ement-room-goto-event (event)
+(defun ematrix-room-goto-event (event)
   "Go to EVENT in current buffer."
-  (if-let* ((node (ement-room--ewoc-last-matching ement-ewoc
+  (if-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
                    (lambda (data)
-                     (and (ement-event-p data)
-                          (equal (ement-event-id event) (ement-event-id data)))))))
+                     (and (ematrix-event-p data)
+                          (equal (ematrix-event-id event) (ematrix-event-id data)))))))
       (goto-char (ewoc-location node))
-    (error "Event not found in buffer: %S" (ement-event-id event))))
+    (error "Event not found in buffer: %S" (ematrix-event-id event))))
 
-(defun ement-room--event-at (pos)
+(defun ematrix-room--event-at (pos)
   "Return event at POS or signal an error."
   ;; TODO: Use this where appropriate.
   (save-excursion
     (goto-char pos)
-    (cl-assert ement-ewoc)
-    (let ((data (ewoc-data (ewoc-locate ement-ewoc))))
+    (cl-assert ematrix-ewoc)
+    (let ((data (ewoc-data (ewoc-locate ematrix-ewoc))))
       (cl-typecase data
-        (ement-event data)
+        (ematrix-event data)
         (otherwise (user-error "No event at point"))))))
 
-(cl-defun ement-room-retro-callback (room session data
+(cl-defun ematrix-room-retro-callback (room session data
                                           &key (set-prev-batch t))
   "Push new DATA to ROOM on SESSION and add events to room buffer.
 If SET-PREV-BATCH is nil, don't set ROOM's prev-batch slot to the
 \"prev_batch\" token in response DATA (this should be set,
 e.g. when filling timeline gaps as opposed to retrieving messages
 before the earliest-seen message)."
-  (declare (function ement--make-event "ement.el")
-           (function ement--put-event "ement.el"))
-  (pcase-let* (((cl-struct ement-room local) room)
+  (declare (function ematrix--make-event "ematrix.el")
+           (function ematrix--put-event "ematrix.el"))
+  (pcase-let* (((cl-struct ematrix-room local) room)
 	       ((map _start end chunk state) data)
                ((map buffer) local)
                (num-events (length chunk))
@@ -2542,16 +2543,16 @@ before the earliest-seen message)."
     ;; user's displayname should be older than a message event sent by the user).
     ;; NOTE: The events in `chunk' and `state' are vectors, so we
     ;; convert them to a list before appending.
-    (ement-debug num-events progress-max-value)
+    (ematrix-debug num-events progress-max-value)
     (setf chunk (nreverse chunk)
           state (nreverse state))
-    ;; FIXME: Like `ement--push-joined-room-events', this should probably run the `ement-event-hook' on the newly seen events.
+    ;; FIXME: Like `ematrix--push-joined-room-events', this should probably run the `ematrix-event-hook' on the newly seen events.
     ;; Append state events.
     (cl-loop for event across-ref state
-             do (setf event (ement--make-event event))
-             finally do (setf (ement-room-state room)
-                              (append (ement-room-state room) (append state nil))))
-    (ement-with-progress-reporter (:reporter ("Ement: Processing earlier events..." 0 progress-max-value))
+             do (setf event (ematrix--make-event event))
+             finally do (setf (ematrix-room-state room)
+                              (append (ematrix-room-state room) (append state nil))))
+    (ematrix-with-progress-reporter (:reporter ("Ematrix: Processing earlier events..." 0 progress-max-value))
       ;; Append timeline events (in the "chunk").
       ;; NOTE: It's regrettable that we have to turn the chunk vector into a list before
       ;; appending it to the timeline, but we have to discard events that we've already
@@ -2559,38 +2560,38 @@ before the earliest-seen message)."
       ;; TODO: Consider looping over the vector and pushing one-by-one instead of using
       ;; `seq-remove' and `append' (might be faster).
       (cl-loop for event across-ref chunk
-               do (if (gethash (alist-get 'event_id event) (ement-session-events session))
+               do (if (gethash (alist-get 'event_id event) (ematrix-session-events session))
                       ;; Duplicate event: set to nil to be ignored.
                       (setf event nil)
                     ;; New event.
-                    (setf event (ement--make-event event))
+                    (setf event (ematrix--make-event event))
                     ;; HACK: Put events on events table.  See FIXME above about using the event hook.
-                    (ement--put-event event nil session))
-               (ement-progress-update)
+                    (ematrix--put-event event nil session))
+               (ematrix-progress-update)
                finally do
                (setf chunk (seq-remove #'null chunk)
-                     (ement-room-timeline room) (append (ement-room-timeline room) chunk)))
+                     (ematrix-room-timeline room) (append (ematrix-room-timeline room) chunk)))
       (when buffer
         ;; Insert events into the room's buffer.
         (with-current-buffer buffer
           (save-window-excursion
-            ;; NOTE: See note in `ement--update-room-buffers'.
+            ;; NOTE: See note in `ematrix--update-room-buffers'.
             (when-let* ((buffer-window (get-buffer-window buffer)))
               (select-window buffer-window))
             ;; FIXME: Use retro-loading in event handlers, or in --handle-events, anyway.
-            (ement-room--process-events chunk)
+            (ematrix-room--process-events chunk)
             ;; Don't set the slot if the response doesn't include an "end" token (that
             ;; would cause subsequent retro requests to fetch events from the end of the
             ;; timeline, as if we had just joined).
             (when (and set-prev-batch end)
               ;; This feels a little hacky, but maybe not too bad.
-              (setf (ement-room-prev-batch room) end))
-            (setf ement-room-retro-loading nil)))))
-    (message "Ement: Loaded %s earlier events." num-events)))
+              (setf (ematrix-room-prev-batch room) end))
+            (setf ematrix-room-retro-loading nil)))))
+    (message "Ematrix: Loaded %s earlier events." num-events)))
 
-(defun ement-room--insert-events (events &optional retro)
+(defun ematrix-room--insert-events (events &optional retro)
   "Insert EVENTS into current buffer.
-Calls `ement-room--insert-event' for each event and inserts
+Calls `ematrix-room--insert-event' for each event and inserts
 timestamp headers into appropriate places while maintaining
 point's position.  If RETRO is non-nil, assume EVENTS are earlier
 than any existing events, and only insert timestamp headers up to
@@ -2601,8 +2602,8 @@ the previously oldest event."
       (setf buffer-window (get-buffer-window (current-buffer))
             point-max-p (= (point) (point-max))))
     (when (and buffer-window retro)
-      (setf point-node (ewoc-locate ement-ewoc (window-start buffer-window))
-            orig-first-node (ewoc-nth ement-ewoc 0)))
+      (setf point-node (ewoc-locate ematrix-ewoc (window-start buffer-window))
+            orig-first-node (ewoc-nth ematrix-ewoc 0)))
     (save-window-excursion
       ;; NOTE: When inserting some events, seemingly only replies, if a different buffer's
       ;; window is selected, and this buffer's window-point is at the bottom, the formatted
@@ -2613,8 +2614,8 @@ the previously oldest event."
       (when buffer-window
         (select-window buffer-window))
       (cl-loop for event being the elements of events
-               do (ement-room--process-event event)
-               do (ement-progress-update)))
+               do (ematrix-room--process-event event)
+               do (ematrix-progress-update)))
     ;; Since events can be received in any order, we have to check the whole buffer
     ;; for where to insert new timestamp headers.  (Avoiding that would require
     ;; getting a list of newly inserted nodes and checking each one instead of every
@@ -2622,9 +2623,9 @@ the previously oldest event."
     ;; though it will likely be necessary if users keep buffers open for busy rooms
     ;; for a long time, as the time to do this in each buffer will increase with the
     ;; number of events.  At least we only do it once per batch of events.)
-    (ement-room--insert-ts-headers nil (when retro orig-first-node))
-    (when ement-room-sender-in-headers
-      (ement-room--insert-sender-headers ement-ewoc))
+    (ematrix-room--insert-ts-headers nil (when retro orig-first-node))
+    (when ematrix-room-sender-in-headers
+      (ematrix-room--insert-sender-headers ematrix-ewoc))
     (when buffer-window
       (cond (retro (with-selected-window buffer-window
                      (set-window-start buffer-window (ewoc-location point-node))
@@ -2632,58 +2633,58 @@ the previously oldest event."
                      (forward-line -1)))
             (point-max-p (set-window-point buffer-window (point-max)))))))
 
-(cl-defun ement-room--send-typing (session room &key (typing t))
+(cl-defun ematrix-room--send-typing (session room &key (typing t))
   "Send a typing notification for ROOM on SESSION."
-  (pcase-let* (((cl-struct ement-session user) session)
-               ((cl-struct ement-user (id user-id)) user)
-               ((cl-struct ement-room (id room-id)) room)
+  (pcase-let* (((cl-struct ematrix-session user) session)
+               ((cl-struct ematrix-user (id user-id)) user)
+               ((cl-struct ematrix-room (id room-id)) room)
                (endpoint (format "rooms/%s/typing/%s"
                                  (url-hexify-string room-id) (url-hexify-string user-id)))
-               (data (ement-alist "typing" typing "timeout" 20000)))
-    (ement-api session endpoint :method 'put
+               (data (ematrix-alist "typing" typing "timeout" 20000)))
+    (ematrix-api session endpoint :method 'put
       :data (let ((json-false nil))
               (json-encode data))
       ;; We don't really care about the response, I think.
       :then #'ignore)))
 
-(defcustom ement-room-mode-hook nil
+(defcustom ematrix-room-mode-hook nil
   ;; Due to Emacs bug#68600, define the mode hook separately to avoid the mode
-  ;; line constructs in the `ement-room-mode' mode name being copied verbatim
+  ;; line constructs in the `ematrix-room-mode' mode name being copied verbatim
   ;; into the auto-generated docstring.
-  "Hook run after entering `ement-room-mode'."
+  "Hook run after entering `ematrix-room-mode'."
   :options '(visual-line-mode)
   :type 'hook
-  :group 'ement-room)
+  :group 'ematrix-room)
 
-(define-derived-mode ement-room-mode fundamental-mode
-  `("Ement-Room"
-    (:eval (unless (map-elt ement-syncs ement-session)
+(define-derived-mode ematrix-room-mode fundamental-mode
+  `("Ematrix-Room"
+    (:eval (unless (map-elt ematrix-syncs ematrix-session)
              (propertize ":Not-syncing"
                          'face 'font-lock-warning-face
                          'help-echo "Automatic syncing was interrupted; press \"g\" to resume"))))
-  "Major mode for Ement room buffers.
+  "Major mode for Ematrix room buffers.
 This mode initializes a buffer to be used for showing events in
-an Ement room.  It kills all local variables, removes overlays,
+an Ematrix room.  It kills all local variables, removes overlays,
 and erases the buffer.
 
-\\{ement-room-mode--advertised-keymap}"
-  (use-local-map ement-room-mode-effective-keymap)
+\\{ematrix-room-mode--advertised-keymap}"
+  (use-local-map ematrix-room-mode-effective-keymap)
   (let ((inhibit-read-only t))
     (erase-buffer))
   (remove-overlays)
   (setf buffer-read-only t
-        left-margin-width ement-room-left-margin-width
-        right-margin-width ement-room-right-margin-width
-        imenu-create-index-function #'ement-room--imenu-create-index-function
+        left-margin-width ematrix-room-left-margin-width
+        right-margin-width ematrix-room-right-margin-width
+        imenu-create-index-function #'ematrix-room--imenu-create-index-function
         ;; TODO: Use EWOC header/footer for, e.g. typing messages.
-        ement-ewoc (ewoc-create #'ement-room--pp-thing))
+        ematrix-ewoc (ewoc-create #'ematrix-room--pp-thing))
   ;; Prevent line/wrap-prefix formatting properties being included in copied text.
-  (setq-local filter-buffer-substring-function #'ement-room--buffer-substring-filter)
+  (setq-local filter-buffer-substring-function #'ematrix-room--buffer-substring-filter)
   ;; Set the URL handler.  Note that `browse-url-handlers' was added in 28.1;
   ;; prior to that `browse-url-browser-function' served double-duty.
   ;; TODO: Remove compat code when requiring Emacs >=28.
-  ;; (See also `ement-room-browse-url'.)
-  (let ((handler (cons ement-room-matrix.to-url-regexp #'ement-room-browse-url)))
+  ;; (See also `ematrix-room-browse-url'.)
+  (let ((handler (cons ematrix-room-matrix.to-url-regexp #'ematrix-room-browse-url)))
     (if (boundp 'browse-url-handlers)
         (setq-local browse-url-handlers (cons handler browse-url-handlers))
       (setq-local browse-url-browser-function
@@ -2693,115 +2694,115 @@ and erases the buffer.
                           (and browse-url-browser-function
                                (list (cons "." browse-url-browser-function))))))))
   (setq-local completion-at-point-functions
-              '(ement-room--complete-members-at-point ement-room--complete-rooms-at-point))
-  (setq-local dnd-protocol-alist (append '(("^file:///" . ement-room-dnd-upload-file)
-                                           ("^file:" . ement-room-dnd-upload-file))
+              '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point))
+  (setq-local dnd-protocol-alist (append '(("^file:///" . ematrix-room-dnd-upload-file)
+                                           ("^file:" . ematrix-room-dnd-upload-file))
                                          dnd-protocol-alist)))
 
-(add-hook 'ement-room-mode-hook 'visual-line-mode)
+(add-hook 'ematrix-room-mode-hook 'visual-line-mode)
 
 ;;;###autoload
-(define-minor-mode ement-room-self-insert-mode
+(define-minor-mode ematrix-room-self-insert-mode
   "When enabled, `self-insert-command' keys begin a new message.
 
-The user options `ement-room-self-insert-chars' and
-`ement-room-self-insert-commands' determine the specific keys and
+The user options `ematrix-room-self-insert-chars' and
+`ematrix-room-self-insert-commands' determine the specific keys and
 commands which will have this effect.
 
-When this mode is enabled, `ement-room-mode-self-insert-keymap'
-takes precedence over `ement-room-mode-map', with the shadowed
-key bindings in `ement-room-mode-map' becoming accessible via
-`ement-room-mode-map-prefix-key'.
+When this mode is enabled, `ematrix-room-mode-self-insert-keymap'
+takes precedence over `ematrix-room-mode-map', with the shadowed
+key bindings in `ematrix-room-mode-map' becoming accessible via
+`ematrix-room-mode-map-prefix-key'.
 
-If you define custom key bindings in `ement-room-mode-map', you
-should call `ement-room-self-insert-mode' after defining those
+If you define custom key bindings in `ematrix-room-mode-map', you
+should call `ematrix-room-self-insert-mode' after defining those
 keys (rather than before).  Your bindings will be functional in
 either case, but they may not appear in the help for
-`ement-room-mode' if you define them afterwards.
+`ematrix-room-mode' if you define them afterwards.
 
-If you bind keys in `ement-room-mode-self-insert-keymap', do so
-via `ement-room-mode-self-insert-keymap-update-hook' (see which)."
+If you bind keys in `ematrix-room-mode-self-insert-keymap', do so
+via `ematrix-room-mode-self-insert-keymap-update-hook' (see which)."
   :init-value nil
   :global t
   :keymap nil
-  :group 'ement-room
+  :group 'ematrix-room
   ;; Ensure the self-insert and advertised keymaps are up to date.
-  (if ement-room-self-insert-mode
-      (ement-room-mode-self-insert-keymap-update)
-    (setq ement-room-mode--advertised-keymap ement-room-mode-map))
-  ;; Make the local keymap used by `ement-room-mode' reflect the state
-  ;; of `ement-room-self-insert-mode'.
-  (ement-room-mode-effective-keymap-update))
+  (if ematrix-room-self-insert-mode
+      (ematrix-room-mode-self-insert-keymap-update)
+    (setq ematrix-room-mode--advertised-keymap ematrix-room-mode-map))
+  ;; Make the local keymap used by `ematrix-room-mode' reflect the state
+  ;; of `ematrix-room-self-insert-mode'.
+  (ematrix-room-mode-effective-keymap-update))
 
-(defun ement-room-self-insert-new-message ()
+(defun ematrix-room-self-insert-new-message ()
   "Compose a new message beginning with the just-typed character."
   (interactive)
   ;; Re-issue the event which triggered this command.
   ;; (Typically a `self-insert-command' key binding.)
   (seq-doseq (key (reverse (this-command-keys-vector)))
     (push key unread-command-events))
-  (call-interactively #'ement-room-dispatch-new-message))
+  (call-interactively #'ematrix-room-dispatch-new-message))
 
-(defun ement-room-read-string (prompt &optional initial-input history default-value inherit-input-method)
-  "Call `read-from-minibuffer', binding variables and keys for Ement.
+(defun ematrix-room-read-string (prompt &optional initial-input history default-value inherit-input-method)
+  "Call `read-from-minibuffer', binding variables and keys for Ematrix.
 Arguments PROMPT, INITIAL-INPUT, HISTORY, DEFAULT-VALUE, and
 INHERIT-INPUT-METHOD are as those expected by `read-string',
-which see.  Runs hook `ement-room-read-string-setup-hook', which
+which see.  Runs hook `ematrix-room-read-string-setup-hook', which
 see."
-  (let ((room ement-room)
-        (session ement-session))
+  (let ((room ematrix-room)
+        (session ematrix-session))
     (minibuffer-with-setup-hook
         (lambda ()
           "Bind keys and variables locally (to be called in minibuffer)."
-          (setq-local ement-room room)
-          (setq-local ement-session session)
+          (setq-local ematrix-room room)
+          (setq-local ematrix-session session)
           (setq-local completion-at-point-functions
-                      '(ement-room--complete-members-at-point ement-room--complete-rooms-at-point))
+                      '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point))
           (visual-line-mode 1)
-          (run-hooks 'ement-room-read-string-setup-hook))
-      (read-from-minibuffer prompt initial-input ement-room-minibuffer-map
+          (run-hooks 'ematrix-room-read-string-setup-hook))
+      (read-from-minibuffer prompt initial-input ematrix-room-minibuffer-map
                             nil history default-value inherit-input-method))))
 
-(defun ement-room--buffer (session room name)
+(defun ematrix-room--buffer (session room name)
   "Return buffer named NAME showing ROOM's events on SESSION.
 If ROOM has no buffer, one is made and stored in the room's local
 data slot."
-  (declare (function ement-view-space "ement-directory"))
-  (or (map-elt (ement-room-local room) 'buffer)
+  (declare (function ematrix-view-space "ematrix-directory"))
+  (or (map-elt (ematrix-room-local room) 'buffer)
       (let ((new-buffer (generate-new-buffer name)))
         (with-current-buffer new-buffer
-          (ement-room-mode)
-          (setf header-line-format (when ement-room-header-line-format
-                                     'ement-room-header-line-format)
-                ement-session session
-                ement-room room
-                list-buffers-directory (or (ement-room-canonical-alias room)
-                                           (ement-room-id room))
+          (ematrix-room-mode)
+          (setf header-line-format (when ematrix-room-header-line-format
+                                     'ematrix-room-header-line-format)
+                ematrix-session session
+                ematrix-room room
+                list-buffers-directory (or (ematrix-room-canonical-alias room)
+                                           (ematrix-room-id room))
                 ;; Track buffer in room's slot.
-                (map-elt (ement-room-local room) 'buffer) (current-buffer))
+                (map-elt (ematrix-room-local room) 'buffer) (current-buffer))
           (add-hook 'kill-buffer-hook
                     (lambda ()
-                      (setf (map-elt (ement-room-local room) 'buffer) nil)
+                      (setf (map-elt (ematrix-room-local room) 'buffer) nil)
                       ;; Discard downloaded image data, which is only used for display
                       ;; in the room buffer.  The events are also stored in the
                       ;; session's events hash table, so were the data not discarded,
                       ;; it would remain in memory for the life of the session.  (If a
                       ;; new buffer is made for the room, images are downloaded again.)
-                      (dolist (event (ement-room-timeline room))
-                        (setf (ement-event-local event)
-                              (map-delete (ement-event-local event) 'image))))
+                      (dolist (event (ematrix-room-timeline room))
+                        (setf (ematrix-event-local event)
+                              (map-delete (ematrix-event-local event) 'image))))
                     nil 'local)
-          (setq-local bookmark-make-record-function #'ement-room-bookmark-make-record)
+          (setq-local bookmark-make-record-function #'ematrix-room-bookmark-make-record)
           ;; Set initial header and footer.  (Do this before processing events, which
           ;; might cause the header/footer to be changed (e.g. a tombstone event).
-          (let ((header (if (cl-loop for state in (list (ement-room-state ement-room)
-                                                        (ement-room-invite-state ement-room))
+          (let ((header (if (cl-loop for state in (list (ematrix-room-state ematrix-room)
+                                                        (ematrix-room-invite-state ematrix-room))
                                      thereis (cl-find "m.room.encryption" state
-                                                      :test #'equal :key #'ement-event-type))
-                            (propertize "This appears to be an encrypted room, which is not natively supported by Ement.el.  (See information about using Pantalaimon in Ement.el documentation.)"
+                                                      :test #'equal :key #'ematrix-event-type))
+                            (propertize "This appears to be an encrypted room, which is not natively supported by Ematrix.  (See information about using Pantalaimon in Ematrix documentation.)"
                                         'face 'font-lock-warning-face)
                           ""))
-                (footer (pcase (ement-room-status ement-room)
+                (footer (pcase (ematrix-room-status ematrix-room)
                           ;; Set header and footer for an invited room.
                           ('invite
                            (concat (propertize "You've been invited to this room.  "
@@ -2814,12 +2815,12 @@ data slot."
                                                'action (lambda (_button)
                                                          ;; Kill the room buffer so it can be recreated after joining
                                                          ;; (which will cleanly update the room's name, footer, etc).
-                                                         (let ((room ement-room)
-                                                               (session ement-session))
+                                                         (let ((room ematrix-room)
+                                                               (session ematrix-session))
                                                            (kill-buffer)
                                                            (message "Joining room... (buffer will be reopened after joining)")
-                                                           (ement-room-join (ement-room-id room) session))))))
-                          (_ (if (ement--space-p room)
+                                                           (ematrix-room-join (ematrix-room-id room) session))))))
+                          (_ (if (ematrix--space-p room)
                                  (concat (propertize "This room is a space.  It is not for messaging, but only a grouping of other rooms.  "
                                                      'face 'font-lock-type-face)
                                          (propertize "[View rooms in this space]"
@@ -2830,57 +2831,57 @@ data slot."
                                                      'action (lambda (_button)
                                                                ;; Kill the room buffer so it can be recreated after joining
                                                                ;; (which will cleanly update the room's name, footer, etc).
-                                                               (let ((room ement-room)
-                                                                     (session ement-session))
+                                                               (let ((room ematrix-room)
+                                                                     (session ematrix-session))
                                                                  (kill-buffer)
                                                                  (message "Viewing space...")
-                                                                 (ement-view-space room session)))))
+                                                                 (ematrix-view-space room session)))))
                                "")))))
-            (ewoc-set-hf ement-ewoc header footer))
+            (ewoc-set-hf ematrix-ewoc header footer))
           (setf
            ;; Clear new-events, because those only matter when a buffer is already open.
-           (alist-get 'new-events (ement-room-local room)) nil
+           (alist-get 'new-events (ematrix-room-local room)) nil
            ;; Set the new buffer in the room's local alist so that it
            ;; can be used by event-inserting functions before this
-           ;; function returns, e.g. `ement-room--add-member-face'.
-           (alist-get 'buffer (ement-room-local room)) new-buffer)
-          ;; We don't use `ement-room--insert-events' to avoid extra
-          ;; calls to `ement-room--insert-ts-headers'.
+           ;; function returns, e.g. `ematrix-room--add-member-face'.
+           (alist-get 'buffer (ematrix-room-local room)) new-buffer)
+          ;; We don't use `ematrix-room--insert-events' to avoid extra
+          ;; calls to `ematrix-room--insert-ts-headers'.
           ;; NOTE: We handle the events in chronological order (i.e. the reverse of the
           ;; stored order, which is latest-first), because some logic depends on this
           ;; (e.g. processing a message-edit event before the edited event would mean the
           ;; edited event would not yet be in the buffer).
-          (ement-room--process-events (reverse (ement-room-state room)))
-          (ement-room--process-events (reverse (ement-room-timeline room)))
-          (ement-room--insert-ts-headers)
-          (when ement-room-sender-in-headers
-            (ement-room--insert-sender-headers ement-ewoc))
-          (ement-room-move-read-markers room
-            :read-event (when-let* ((event (alist-get "m.read" (ement-room-account-data room) nil nil #'equal)))
+          (ematrix-room--process-events (reverse (ematrix-room-state room)))
+          (ematrix-room--process-events (reverse (ematrix-room-timeline room)))
+          (ematrix-room--insert-ts-headers)
+          (when ematrix-room-sender-in-headers
+            (ematrix-room--insert-sender-headers ematrix-ewoc))
+          (ematrix-room-move-read-markers room
+            :read-event (when-let* ((event (alist-get "m.read" (ematrix-room-account-data room) nil nil #'equal)))
                           (map-nested-elt event '(content event_id)))
-            :fully-read-event (when-let* ((event (alist-get "m.fully_read" (ement-room-account-data room) nil nil #'equal)))
+            :fully-read-event (when-let* ((event (alist-get "m.fully_read" (ematrix-room-account-data room) nil nil #'equal)))
                                 (map-nested-elt event '(content event_id)))))
         ;; Return the buffer!
         new-buffer)))
 
-(defun ement-room--event-data (id)
+(defun ematrix-room--event-data (id)
   "Return event struct for event ID in current buffer."
   ;; Search from bottom, most likely to be faster.
-  (cl-loop with node = (ewoc-nth ement-ewoc -1)
+  (cl-loop with node = (ewoc-nth ematrix-ewoc -1)
            while node
            for data = (ewoc-data node)
-           when (and (ement-event-p data)
-                     (equal id (ement-event-id data)))
+           when (and (ematrix-event-p data)
+                     (equal id (ematrix-event-id data)))
            return data
-           do (setf node (ewoc-prev ement-ewoc node))))
+           do (setf node (ewoc-prev ematrix-ewoc node))))
 
-(defun ement-room--escape-% (string)
+(defun ematrix-room--escape-% (string)
   "Return STRING with \"%\" escaped.
 Needed to display things in the header line."
   (replace-regexp-in-string (rx "%") "%%" string t t))
 
-(defun ement-room--buffer-substring-filter (beg end &optional delete)
-  "Value for `filter-buffer-substring-function' in Ement rooms.
+(defun ematrix-room--buffer-substring-filter (beg end &optional delete)
+  "Value for `filter-buffer-substring-function' in Ematrix rooms.
 
 Strips the `line-prefix' and `wrap-prefix' text properties which
 are used when formatting certain Matrix events, but which should
@@ -2893,36 +2894,36 @@ not be copied into other buffers."
 
 ;;;;; Imenu
 
-(defconst ement-room-timestamp-header-imenu-format "%Y-%m-%d (%A) %H:%M"
+(defconst ematrix-room-timestamp-header-imenu-format "%Y-%m-%d (%A) %H:%M"
   "Format string for timestamps in Imenu indexes.")
 
-(defun ement-room--imenu-create-index-function ()
+(defun ematrix-room--imenu-create-index-function ()
   "Return Imenu index for the current buffer.
 For use as `imenu-create-index-function'."
-  (let ((timestamp-nodes (ement-room--ewoc-collect-nodes
-                          ement-ewoc (lambda (node)
+  (let ((timestamp-nodes (ematrix-room--ewoc-collect-nodes
+                          ematrix-ewoc (lambda (node)
                                        (pcase (ewoc-data node)
                                          (`(ts . ,_) t))))))
     (cl-loop for node in timestamp-nodes
              collect (pcase-let*
                          ((`(ts ,timestamp) (ewoc-data node))
-                          (formatted (format-time-string ement-room-timestamp-header-imenu-format timestamp)))
+                          (formatted (format-time-string ematrix-room-timestamp-header-imenu-format timestamp)))
                        (cons formatted (ewoc-location node))))))
 
 ;;;;; Occur
 
-(defvar-local ement-room-occur-pred nil
-  "Predicate used to refresh `ement-room-occur' buffers.")
+(defvar-local ematrix-room-occur-pred nil
+  "Predicate used to refresh `ematrix-room-occur' buffers.")
 
-(define-derived-mode ement-room-occur-mode ement-room-mode "Ement-Room-Occur")
+(define-derived-mode ematrix-room-occur-mode ematrix-room-mode "Ematrix-Room-Occur")
 
 (progn
-  (define-key ement-room-occur-mode-map [remap ement-room-send-message]  #'ement-room-occur-find-event)
-  (define-key ement-room-occur-mode-map (kbd "g") #'revert-buffer)
-  (define-key ement-room-occur-mode-map (kbd "n") #'ement-room-occur-next)
-  (define-key ement-room-occur-mode-map (kbd "p") #'ement-room-occur-prev))
+  (define-key ematrix-room-occur-mode-map [remap ematrix-room-send-message]  #'ematrix-room-occur-find-event)
+  (define-key ematrix-room-occur-mode-map (kbd "g") #'revert-buffer)
+  (define-key ematrix-room-occur-mode-map (kbd "n") #'ematrix-room-occur-next)
+  (define-key ematrix-room-occur-mode-map (kbd "p") #'ematrix-room-occur-prev))
 
-(cl-defun ement-room-occur (&key user-id regexp pred header)
+(cl-defun ematrix-room-occur (&key user-id regexp pred header)
   "Show known events in current buffer matching args in a new buffer.
 If REGEXP, show events whose sender or body content match it.  Or
 if USER-ID, show events from that user.  Or if PRED, show events
@@ -2930,76 +2931,76 @@ matching it.  HEADER is used if given, or set according to other
 arguments."
   (interactive (let* ((regexp (read-regexp "Regexp (leave empty to select user instead)"))
                       (user-id (when (string-empty-p regexp)
-                                 (ement-complete-user-id))))
+                                 (ematrix-complete-user-id))))
                  (list :regexp regexp :user-id user-id)))
-  (let* ((session ement-session)
-         (room ement-room)
-         (occur-buffer (get-buffer-create (format "*Ement Room Occur: %s*" (ement-room-display-name room))))
+  (let* ((session ematrix-session)
+         (room ematrix-room)
+         (occur-buffer (get-buffer-create (format "*Ematrix Room Occur: %s*" (ematrix-room-display-name room))))
          (pred (cond (pred)
                      ((not (string-empty-p regexp))
                       (lambda (data)
-                        (and (ement-event-p data)
-                             (or (string-match regexp (ement-user-id (ement-event-sender data)))
+                        (and (ematrix-event-p data)
+                             (or (string-match regexp (ematrix-user-id (ematrix-event-sender data)))
                                  (when-let* ((room-display-name
-                                             (gethash (ement-event-sender data) (ement-room-displaynames room))))
+                                             (gethash (ematrix-event-sender data) (ematrix-room-displaynames room))))
                                    (string-match regexp room-display-name))
-                                 (when-let* ((body (alist-get 'body (ement-event-content data))))
+                                 (when-let* ((body (alist-get 'body (ematrix-event-content data))))
                                    (string-match regexp body))))))
                      (user-id
                       (lambda (data)
-                        (and (ement-event-p data)
-                             (equal user-id (ement-user-id (ement-event-sender data))))))))
+                        (and (ematrix-event-p data)
+                             (equal user-id (ematrix-user-id (ematrix-event-sender data))))))))
          (header (cond (header)
                        ((not (string-empty-p regexp))
-                        (format "Events matching %S in %s" regexp (ement-room-display-name room)))
+                        (format "Events matching %S in %s" regexp (ematrix-room-display-name room)))
                        (user-id
-                        (format "Events from %s in %s" user-id (ement-room-display-name room))))))
+                        (format "Events from %s in %s" user-id (ematrix-room-display-name room))))))
     (with-current-buffer occur-buffer
       (let ((inhibit-read-only t))
         (erase-buffer))
-      (ement-room-occur-mode)
+      (ematrix-room-occur-mode)
       (setf header-line-format header
-            ement-session session
-            ement-room room)
+            ematrix-session session
+            ematrix-room room)
       (setq-local revert-buffer-function (lambda (&rest _)
                                            (interactive)
-                                           (let ((event-at-point (ewoc-data (ewoc-locate ement-ewoc))))
-                                             (with-current-buffer (alist-get 'buffer (ement-room-local room))
-                                               (ement-room-occur :pred pred :header header)
-                                               (when-let* ((node (ement-room--ewoc-last-matching ement-ewoc
+                                           (let ((event-at-point (ewoc-data (ewoc-locate ematrix-ewoc))))
+                                             (with-current-buffer (alist-get 'buffer (ematrix-room-local room))
+                                               (ematrix-room-occur :pred pred :header header)
+                                               (when-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
                                                                   (lambda (data)
                                                                     (eq event-at-point data)))))
-                                                 (ewoc-goto-node ement-ewoc node))))))
-      (ement-room--process-events (reverse (ement-room-state room)))
-      (ement-room--process-events (reverse (ement-room-timeline room)))
-      (ewoc-filter ement-ewoc pred)
+                                                 (ewoc-goto-node ematrix-ewoc node))))))
+      (ematrix-room--process-events (reverse (ematrix-room-state room)))
+      (ematrix-room--process-events (reverse (ematrix-room-timeline room)))
+      (ewoc-filter ematrix-ewoc pred)
       ;; TODO: Insert date header before first event.
-      (ement-room--insert-ts-headers))
+      (ematrix-room--insert-ts-headers))
     (pop-to-buffer occur-buffer)))
 
-(defun ement-room-occur-find-event (event)
+(defun ematrix-room-occur-find-event (event)
   "Find EVENT in room's main buffer."
-  (interactive (list (ewoc-data (ewoc-locate ement-ewoc))))
-  (pcase-let* (((cl-struct ement-room (local (map buffer))) ement-room)
-               ((cl-struct ement-event id) event))
+  (interactive (list (ewoc-data (ewoc-locate ematrix-ewoc))))
+  (pcase-let* (((cl-struct ematrix-room (local (map buffer))) ematrix-room)
+               ((cl-struct ematrix-event id) event))
     (display-buffer buffer)
     (with-selected-window (get-buffer-window buffer)
-      (ement-room-find-event id))))
+      (ematrix-room-find-event id))))
 
-(cl-defun ement-room-occur-next (&optional (n 1))
+(cl-defun ematrix-room-occur-next (&optional (n 1))
   "Go to Nth next event."
   (interactive)
   (let ((command (if (> n 0)
-                     #'ement-room-goto-next
-                   #'ement-room-goto-prev)))
+                     #'ematrix-room-goto-next
+                   #'ematrix-room-goto-prev)))
     (cl-loop for i below (abs n)
              do (call-interactively command))
-    (ement-room-occur-find-event (ewoc-data (ewoc-locate ement-ewoc)))))
+    (ematrix-room-occur-find-event (ewoc-data (ewoc-locate ematrix-ewoc)))))
 
-(cl-defun ement-room-occur-prev (&optional (n 1))
+(cl-defun ematrix-room-occur-prev (&optional (n 1))
   "Go to Nth previous event."
   (interactive)
-  (ement-room-occur-next (- n)))
+  (ematrix-room-occur-next (- n)))
 
 ;;;;; Events
 
@@ -3013,9 +3014,9 @@ arguments."
 ;; handled has to concat and intern.  Should we use lambdas in an
 ;; alist or hash-table instead?  For now let's use an alist.
 
-(defvar ement-users)
+(defvar ematrix-users)
 
-(defvar ement-room-event-fns nil
+(defvar ematrix-room-event-fns nil
   "Alist mapping event types to functions which process events in room buffers.")
 
 ;; NOTE: While transitioning to the defevent-based handler system, we
@@ -3029,86 +3030,86 @@ arguments."
 ;; otherwise the events may be inserted at the wrong place.  (I'm not
 ;; sure if this is a bug in EWOC or in my code, but doing this fixes it.)
 
-(defun ement-room--process-events (events)
+(defun ematrix-room--process-events (events)
   "Process EVENTS in current buffer.
-Calls `ement-progress-update' for each event.  Calls
-`ement-room--insert-ts-headers' when done.  Uses handlers defined
-in `ement-room-event-fns'.  The current buffer should be a room's
+Calls `ematrix-progress-update' for each event.  Calls
+`ematrix-room--insert-ts-headers' when done.  Uses handlers defined
+in `ematrix-room-event-fns'.  The current buffer should be a room's
 buffer."
-  ;; FIXME: Calling `ement-room--insert-ts-headers' is convenient, but it
+  ;; FIXME: Calling `ematrix-room--insert-ts-headers' is convenient, but it
   ;; may also be called in functions that call this function, which may
   ;; result in it being called multiple times for a single set of events.
   (cl-loop for event being the elements of events ;; EVENTS may be a list or array.
-           for handler = (alist-get (ement-event-type event) ement-room-event-fns nil nil #'equal)
+           for handler = (alist-get (ematrix-event-type event) ematrix-room-event-fns nil nil #'equal)
            when handler
            do (funcall handler event)
-           do (ement-progress-update))
-  (ement-room--insert-ts-headers))
+           do (ematrix-progress-update))
+  (ematrix-room--insert-ts-headers))
 
-(defun ement-room--process-event (event)
+(defun ematrix-room--process-event (event)
   "Process EVENT in current buffer.
-Uses handlers defined in `ement-room-event-fns'.  The current
+Uses handlers defined in `ematrix-room-event-fns'.  The current
 buffer should be a room's buffer."
-  (when-let* ((handler (alist-get (ement-event-type event) ement-room-event-fns nil nil #'equal)))
+  (when-let* ((handler (alist-get (ematrix-event-type event) ematrix-room-event-fns nil nil #'equal)))
     ;; We demote any errors that happen while processing events, because it's possible for
     ;; events to be malformed in unexpected ways, and that could cause an error, which
     ;; would stop processing of other events and prevent further syncing.  See,
     ;; e.g. <https://github.com/alphapapa/ement.el/pull/61>.
-    (with-demoted-errors "Ement (ement-room--process-event): Error processing event: %S"
+    (with-demoted-errors "Ematrix (ematrix-room--process-event): Error processing event: %S"
       (funcall handler event))))
 
 ;;;;;; Event handlers
 
-(defmacro ement-room-defevent (type &rest body)
+(defmacro ematrix-room-defevent (type &rest body)
   "Define an event handling function for events of TYPE.
 Around the BODY, the variable `event' is bound to the event being
 processed.  The function is called in the room's buffer.  Adds
-function to `ement-room-event-fns', which see."
+function to `ematrix-room-event-fns', which see."
   (declare (debug (stringp def-body))
            (indent defun))
-  `(setf (alist-get ,type ement-room-event-fns nil nil #'string=)
+  `(setf (alist-get ,type ematrix-room-event-fns nil nil #'string=)
          (lambda (event)
-           ,(concat "`ement-room' handler function for " type " events.")
+           ,(concat "`ematrix-room' handler function for " type " events.")
            ,@body)))
 
-(ement-room-defevent "m.reaction"
-  (pcase-let* (((cl-struct ement-event content) event)
+(ematrix-room-defevent "m.reaction"
+  (pcase-let* (((cl-struct ematrix-event content) event)
                ((map ('m.relates_to relates-to)) content)
                ((map ('event_id related-id) ('rel_type rel-type) _key) relates-to))
     ;; TODO: Handle other rel_types?
     (pcase rel-type
       ("m.annotation"
        ;; Look for related event in timeline.
-       (if-let* ((related-event (cl-loop with fake-event = (make-ement-event :id related-id)
-                                        for timeline-event in (ement-room-timeline ement-room)
-                                        when (ement--events-equal-p fake-event timeline-event)
+       (if-let* ((related-event (cl-loop with fake-event = (make-ematrix-event :id related-id)
+                                        for timeline-event in (ematrix-room-timeline ematrix-room)
+                                        when (ematrix--events-equal-p fake-event timeline-event)
                                         return timeline-event)))
            ;; Found related event: add reaction to local slot and invalidate node.
            (progn
              ;; Every time a room buffer is made, these reaction events are processed again, so we use pushnew to
              ;; avoid duplicates.  (In the future, as event-processing is refactored, this may not be necessary.)
-             (cl-pushnew event (map-elt (ement-event-local related-event) 'reactions))
-             (when-let* ((nodes (ement-room--ewoc-last-matching ement-ewoc
+             (cl-pushnew event (map-elt (ematrix-event-local related-event) 'reactions))
+             (when-let* ((nodes (ematrix-room--ewoc-last-matching ematrix-ewoc
                                  (lambda (data)
-                                   (and (ement-event-p data)
-                                        (equal related-id (ement-event-id data)))))))
-               (ewoc-invalidate ement-ewoc nodes)))
+                                   (and (ematrix-event-p data)
+                                        (equal related-id (ematrix-event-id data)))))))
+               (ewoc-invalidate ematrix-ewoc nodes)))
          ;; No known related event: discard.
          ;; TODO: Is this the correct thing to do?
-         (ement-debug "No known related event for" event))))))
+         (ematrix-debug "No known related event for" event))))))
 
-(ement-room-defevent "m.room.power_levels"
-  (ement-room--insert-event event))
+(ematrix-room-defevent "m.room.power_levels"
+  (ematrix-room--insert-event event))
 
-(defun ement-room--format-power-levels-event (event room _session)
+(defun ematrix-room--format-power-levels-event (event room _session)
   "Return power-levels EVENT in ROOM formatted as a string."
-  (pcase-let (((cl-struct ement-event sender
+  (pcase-let (((cl-struct ematrix-event sender
                           (content (map ('users new-users)))
                           (unsigned (map ('prev_content (map ('users old-users))))))
                event))
     (when old-users
-      (pcase-let* ((sender-id (ement-user-id sender))
-                   (sender-displayname (ement--user-displayname-in room sender))
+      (pcase-let* ((sender-id (ematrix-user-id sender))
+                   (sender-displayname (ematrix--user-displayname-in room sender))
                    (`(,changed-user-id-symbol . ,new-level)
                     (cl-find-if (lambda (new-user)
                                   (let ((old-user (cl-find (car new-user) old-users
@@ -3118,11 +3119,11 @@ function to `ement-room-event-fns', which see."
                                 new-users))
                    (changed-user-id (symbol-name changed-user-id-symbol))
                    (changed-user (when changed-user-id-symbol
-                                   (gethash changed-user-id ement-users)))
+                                   (gethash changed-user-id ematrix-users)))
                    (user-displayname (if changed-user
-                                         (ement--user-displayname-in room changed-user)
+                                         (ematrix--user-displayname-in room changed-user)
                                        changed-user-id)))
-        (ement-room-wrap-prefix
+        (ematrix-room-wrap-prefix
           (if (not changed-user)
               (format "%s sent a power-level event"
                       (propertize sender-displayname
@@ -3132,35 +3133,35 @@ function to `ement-room-event-fns', which see."
                                 'help-echo sender-id)
                     (propertize user-displayname 'help-echo changed-user-id)
                     new-level))
-          'face 'ement-room-membership)))))
+          'face 'ematrix-room-membership)))))
 
-(ement-room-defevent "m.room.canonical_alias"
-  (ement-room--insert-event event))
+(ematrix-room-defevent "m.room.canonical_alias"
+  (ematrix-room--insert-event event))
 
-(defun ement-room--format-canonical-alias-event (event room _session)
+(defun ematrix-room--format-canonical-alias-event (event room _session)
   "Return canonical alias EVENT in ROOM formatted as a string."
-  (pcase-let (((cl-struct ement-event sender
+  (pcase-let (((cl-struct ematrix-event sender
                           ;; TODO: Include alt_aliases, maybe.
                           ;; TODO: Include old alias when it is being replaced.
                           (content (map alias)))
                event))
-    (ement-room-wrap-prefix
+    (ematrix-room-wrap-prefix
       (format "%s set the canonical alias to <%s>"
-              (propertize (ement--user-displayname-in room sender)
-                          'help-echo (ement-user-id sender))
+              (propertize (ematrix--user-displayname-in room sender)
+                          'help-echo (ematrix-user-id sender))
               alias)
-      'face 'ement-room-membership)))
+      'face 'ematrix-room-membership)))
 
-(ement-room-defevent "m.room.redaction"
-  ;; We handle redaction events here rather than an `ement-defevent' handler.  This way we
+(ematrix-room-defevent "m.room.redaction"
+  ;; We handle redaction events here rather than an `ematrix-defevent' handler.  This way we
   ;; do less work for events in rooms that the user isn't looking at, at the cost of doing
   ;; a bit more work when a room's buffer is prepared.
-  (pcase-let* (((cl-struct ement-event (local (map ('redacts redacted-id)))) event)
-               ((cl-struct ement-room timeline) ement-room)
+  (pcase-let* (((cl-struct ematrix-event (local (map ('redacts redacted-id)))) event)
+               ((cl-struct ematrix-room timeline) ematrix-room)
                (redacted-event (cl-find redacted-id timeline
-                                        :key #'ement-event-id :test #'equal))
+                                        :key #'ematrix-event-id :test #'equal))
                (redacted-edit-events (cl-remove-if-not (lambda (timeline-event)
-                                                         (pcase-let (((cl-struct ement-event
+                                                         (pcase-let (((cl-struct ematrix-event
                                                                                  (content
                                                                                   (map ('m.relates_to
                                                                                         (map ('event_id related-id)
@@ -3169,12 +3170,12 @@ function to `ement-room-event-fns', which see."
                                                            (and (equal redacted-id related-id)
                                                                 (equal "m.replace" rel-type))))
                                                        timeline)))
-    (ement-debug event redacted-event redacted-edit-events)
+    (ematrix-debug event redacted-event redacted-edit-events)
     (cl-loop for edit-event in redacted-edit-events
-             do (cl-pushnew event (alist-get 'redacted-by (ement-event-local edit-event))))
+             do (cl-pushnew event (alist-get 'redacted-by (ematrix-event-local edit-event))))
     (when redacted-event
-      (cl-pushnew event (alist-get 'redacted-by (ement-event-local redacted-event)))
-      (pcase-let* (((cl-struct ement-event (content
+      (cl-pushnew event (alist-get 'redacted-by (ematrix-event-local redacted-event)))
+      (pcase-let* (((cl-struct ematrix-event (content
                                             (map ('m.relates_to
                                                   (map ('event_id related-id)
                                                        ('rel_type rel-type))))))
@@ -3185,22 +3186,22 @@ function to `ement-room-event-fns', which see."
            ;; event handler (rather than in a non-room handler), we also unlink redacted
            ;; ones here.
            (when-let* ((annotated-event (cl-find related-id timeline
-                                               :key #'ement-event-id :test #'equal)))
+                                               :key #'ematrix-event-id :test #'equal)))
              ;; Remove it from the related event's local slot.
-             (setf (map-elt (ement-event-local annotated-event) 'reactions)
-                   (cl-remove redacted-id (map-elt (ement-event-local annotated-event) 'reactions)
-                              :key #'ement-event-id :test #'equal))
+             (setf (map-elt (ematrix-event-local annotated-event) 'reactions)
+                   (cl-remove redacted-id (map-elt (ematrix-event-local annotated-event) 'reactions)
+                              :key #'ematrix-event-id :test #'equal))
              ;; Invalidate the related event's node.
-             (when-let* ((node (ement-room--ewoc-last-matching ement-ewoc
+             (when-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
                                (lambda (data)
-                                 (and (ement-event-p data)
-                                      (equal related-id (ement-event-id data)))))))
-               (ewoc-invalidate ement-ewoc node)))))))
+                                 (and (ematrix-event-p data)
+                                      (equal related-id (ematrix-event-id data)))))))
+               (ewoc-invalidate ematrix-ewoc node)))))))
     ;; Invalidate the redacted event's node.
-    (when-let* ((node (ement-room--ewoc-last-matching ement-ewoc
+    (when-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
                        (lambda (data)
-                         (and (ement-event-p data)
-                              (pcase-let (((cl-struct ement-event id
+                         (and (ematrix-event-p data)
+                              (pcase-let (((cl-struct ematrix-event id
                                                       (content
                                                        (map ('m.relates_to
                                                              (map ('event_id related-id)
@@ -3209,126 +3210,126 @@ function to `ement-room-event-fns', which see."
                                 (or (equal redacted-id id)
                                     (and (equal "m.replace" rel-type)
                                          (equal redacted-id related-id)))))))))
-      (ement-debug node)
-      (ewoc-invalidate ement-ewoc node))))
+      (ematrix-debug node)
+      (ewoc-invalidate ematrix-ewoc node))))
 
-(ement-room-defevent "m.typing"
-  (pcase-let* (((cl-struct ement-session user) ement-session)
-               ((cl-struct ement-user (id local-user-id)) user)
-               ((cl-struct ement-event content) event)
+(ematrix-room-defevent "m.typing"
+  (pcase-let* (((cl-struct ematrix-session user) ematrix-session)
+               ((cl-struct ematrix-user (id local-user-id)) user)
+               ((cl-struct ematrix-event content) event)
                ((map ('user_ids user-ids)) content)
                (usernames) (footer))
     (setf user-ids (delete local-user-id user-ids))
     (if (zerop (length user-ids))
         (setf footer "")
       (setf usernames (cl-loop for id across user-ids
-                               for user = (gethash id ement-users)
+                               for user = (gethash id ematrix-users)
                                if user
-                               collect (ement--user-displayname-in ement-room user)
+                               collect (ematrix--user-displayname-in ematrix-room user)
                                else collect id)
             footer (propertize (concat "Typing: " (string-join usernames ", "))
                                'face 'font-lock-comment-face)))
     (with-silent-modifications
-      (ewoc-set-hf ement-ewoc "" footer))))
+      (ewoc-set-hf ematrix-ewoc "" footer))))
 
-(ement-room-defevent "m.room.avatar"
-  (ement-room--insert-event event))
+(ematrix-room-defevent "m.room.avatar"
+  (ematrix-room--insert-event event))
 
-(ement-room-defevent "org.matrix.msc3015.m.room.name.override"
+(ematrix-room-defevent "org.matrix.msc3015.m.room.name.override"
   (ignore event)
-  (setf (ement-room-display-name ement-room) (ement--room-display-name ement-room))
-  (rename-buffer (ement-room--buffer-name ement-room)))
+  (setf (ematrix-room-display-name ematrix-room) (ematrix--room-display-name ematrix-room))
+  (rename-buffer (ematrix-room--buffer-name ematrix-room)))
 
-(ement-room-defevent "m.room.member"
+(ematrix-room-defevent "m.room.member"
   (with-silent-modifications
-    (ement-room--insert-event event)))
+    (ematrix-room--insert-event event)))
 
-(ement-room-defevent "m.room.message"
-  (pcase-let* (((cl-struct ement-event content unsigned) event)
+(ematrix-room-defevent "m.room.message"
+  (pcase-let* (((cl-struct ematrix-event content unsigned) event)
                ((map ('m.relates_to (map ('rel_type rel-type) ('event_id replaces-event-id)))) content)
                ((map ('m.relations (map ('m.replace (map ('event_id replaced-by-id)))))) unsigned))
-    (if (and ement-room-replace-edited-messages
+    (if (and ematrix-room-replace-edited-messages
              replaces-event-id (equal "m.replace" rel-type))
         ;; Event replaces existing event: find and replace it in buffer if possible, otherwise insert it.
-        (or (ement-room--replace-event event)
+        (or (ematrix-room--replace-event event)
             (progn
-              (ement-debug "Unable to replace event ID: inserting instead." replaces-event-id)
-              (ement-room--insert-event event)))
+              (ematrix-debug "Unable to replace event ID: inserting instead." replaces-event-id)
+              (ematrix-room--insert-event event)))
       ;; New event.
       (if replaced-by-id
-          (ement-debug "Event replaced: not inserting." replaced-by-id)
+          (ematrix-debug "Event replaced: not inserting." replaced-by-id)
         ;; Not replaced: insert it.
-        (ement-room--insert-event event)))))
+        (ematrix-room--insert-event event)))))
 
-(ement-room-defevent "m.room.tombstone"
-  (pcase-let* (((cl-struct ement-event content) event)
+(ematrix-room-defevent "m.room.tombstone"
+  (pcase-let* (((cl-struct ematrix-event content) event)
                ((map body ('replacement_room new-room-id)) content)
-               (session ement-session)
-               (button (ement--button-buttonize
+               (session ematrix-session)
+               (button (ematrix--button-buttonize
                         (propertize new-room-id 'help-echo "Join replacement room")
                         (lambda (_)
-                          (ement-room-join new-room-id session))))
+                          (ematrix-room-join new-room-id session))))
                (banner (format "This room has been replaced.  Explanation:%S  Replacement room: <%s>" body button)))
     (add-face-text-property 0 (length banner) 'font-lock-warning-face t banner)
     ;; NOTE: We assume that no more typing events will be received,
     ;; which would replace the footer.
-    (ement-room--insert-event event)
-    (ewoc-set-hf ement-ewoc banner banner)))
+    (ematrix-room--insert-event event)
+    (ewoc-set-hf ematrix-ewoc banner banner)))
 
 ;;;;; Read markers
 
 ;; Marking rooms as read and showing lines where marks are.
 
-(ement-room-defevent "m.read"
-  (ement-room-move-read-markers ement-room
-    :read-event (ement-event-id event)))
+(ematrix-room-defevent "m.read"
+  (ematrix-room-move-read-markers ematrix-room
+    :read-event (ematrix-event-id event)))
 
-(ement-room-defevent "m.fully_read"
-  (ement-room-move-read-markers ement-room
-    :fully-read-event (ement-event-id event)))
+(ematrix-room-defevent "m.fully_read"
+  (ematrix-room-move-read-markers ematrix-room
+    :fully-read-event (ematrix-event-id event)))
 
-(defvar-local ement-room-read-receipt-marker nil
+(defvar-local ematrix-room-read-receipt-marker nil
   "EWOC node for the room's read-receipt marker.")
 
-(defvar-local ement-room-fully-read-marker nil
+(defvar-local ematrix-room-fully-read-marker nil
   "EWOC node for the room's fully-read marker.")
 
-(defface ement-room-read-receipt-marker
+(defface ematrix-room-read-receipt-marker
   '((t (:inherit show-paren-match)))
   "Read marker line in rooms."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defface ement-room-fully-read-marker
+(defface ematrix-room-fully-read-marker
   '((t (:inherit isearch)))
   "Fully read marker line in rooms."
-  :group 'ement-room-faces)
+  :group 'ematrix-room-faces)
 
-(defcustom ement-room-send-read-receipts t
+(defcustom ematrix-room-send-read-receipts t
   "Whether to send read receipts.
 Also controls whether the read-receipt marker in a room is moved
 automatically."
   :type 'boolean
-  :group 'ement-room)
+  :group 'ematrix-room)
 
-(defun ement-room-read-receipt-idle-timer ()
-  "Update read receipts in visible Ement room buffers.
+(defun ematrix-room-read-receipt-idle-timer ()
+  "Update read receipts in visible Ematrix room buffers.
 To be called from timer stored in
-`ement-read-receipt-idle-timer'."
-  (when ement-room-send-read-receipts
+`ematrix-read-receipt-idle-timer'."
+  (when ematrix-room-send-read-receipts
     (dolist (window (window-list))
-      (when (and (eq 'ement-room-mode (buffer-local-value 'major-mode (window-buffer window)))
-                 (buffer-local-value 'ement-room (window-buffer window)))
-        (ement-room-update-read-receipt window)))))
+      (when (and (eq 'ematrix-room-mode (buffer-local-value 'major-mode (window-buffer window)))
+                 (buffer-local-value 'ematrix-room (window-buffer window)))
+        (ematrix-room-update-read-receipt window)))))
 
-(defun ement-room-update-read-receipt (window)
+(defun ematrix-room-update-read-receipt (window)
   "Update read receipt for room displayed in WINDOW.
 Also, mark room's buffer as unmodified."
   (with-selected-window window
-    (let ((read-receipt-node (ement-room--ewoc-last-matching ement-ewoc
+    (let ((read-receipt-node (ematrix-room--ewoc-last-matching ematrix-ewoc
                                (lambda (node-data)
-                                 (eq 'ement-room-read-receipt-marker node-data))))
-          (window-end-node (or (ewoc-locate ement-ewoc (window-end nil t))
-                               (ewoc-nth ement-ewoc -1))))
+                                 (eq 'ematrix-room-read-receipt-marker node-data))))
+          (window-end-node (or (ewoc-locate ematrix-ewoc (window-end nil t))
+                               (ewoc-nth ematrix-ewoc -1))))
       (when (or
              ;; The window's end has been scrolled to or past the position of the
              ;; receipt marker.
@@ -3340,10 +3341,10 @@ Also, mark room's buffer as unmodified."
                              ;; It seems like `window-end-node' shouldn't ever be nil,
                              ;; but just in case...
                              (cl-typecase (ewoc-data window-end-node)
-                               (ement-event window-end-node)
-                               (t (ement-room--ewoc-next-matching ement-ewoc window-end-node
-                                    #'ement-event-p #'ewoc-prev)))))
-               (node-after-event (ewoc-next ement-ewoc event-node))
+                               (ematrix-event window-end-node)
+                               (t (ematrix-room--ewoc-next-matching ematrix-ewoc window-end-node
+                                    #'ematrix-event-p #'ewoc-prev)))))
+               (node-after-event (ewoc-next ematrix-ewoc event-node))
                (event))
           (when event-node
             (unless (or (when node-after-event
@@ -3354,30 +3355,30 @@ Also, mark room's buffer as unmodified."
               ;; visible if even one pixel of its line is visible.  This will have to be
               ;; good enough for now.)
               ;; FIXME: Workaround that an entire line's height need not be displayed for it to be considered so.
-              (setf event-node (ement-room--ewoc-next-matching ement-ewoc event-node
-                                 #'ement-event-p #'ewoc-prev)))
+              (setf event-node (ematrix-room--ewoc-next-matching ematrix-ewoc event-node
+                                 #'ematrix-event-p #'ewoc-prev)))
             (setf event (ewoc-data event-node))
             ;; Mark the buffer as not modified so that will not contribute to its being
             ;; considered unread.  NOTE: This will mean that any room buffer displayed in
             ;; a window will have its buffer marked unmodified when this function is
             ;; called.  This is probably for the best.
             (set-buffer-modified-p nil)
-            (unless (alist-get event ement-room-read-receipt-request)
+            (unless (alist-get event ematrix-room-read-receipt-request)
               ;; No existing request for this event: cancel any outstanding request and
               ;; send a new one.
-              (when-let* ((request-process (car (map-values ement-room-read-receipt-request))))
+              (when-let* ((request-process (car (map-values ematrix-room-read-receipt-request))))
                 (when (process-live-p request-process)
                   (interrupt-process request-process)))
-              (setf ement-room-read-receipt-request nil)
-              (setf (alist-get event ement-room-read-receipt-request)
-                    (ement-room-mark-read ement-room ement-session
+              (setf ematrix-room-read-receipt-request nil)
+              (setf (alist-get event ematrix-room-read-receipt-request)
+                    (ematrix-room-mark-read ematrix-room ematrix-session
                       :read-event event)))))))))
 
-(defun ement-room-goto-fully-read-marker ()
+(defun ematrix-room-goto-fully-read-marker ()
   "Move to the fully-read marker in the current room."
   (interactive)
-  (if-let* ((fully-read-pos (when ement-room-fully-read-marker
-                             (ewoc-location ement-room-fully-read-marker))))
+  (if-let* ((fully-read-pos (when ematrix-room-fully-read-marker
+                             (ewoc-location ematrix-room-fully-read-marker))))
       (with-suppressed-warnings ((obsolete point))
         ;; I like using `point' as a GV, and I object to its being obsoleted (and said so
         ;; on emacs-devel).
@@ -3386,28 +3387,28 @@ Also, mark room's buffer as unmodified."
     ;; simple way to get the user's read-receipt marker.  So if
     ;; we haven't seen either marker in the retrieved events, we
     ;; go back to the fully-read marker.
-    (if-let* ((fully-read-event (alist-get "m.fully_read" (ement-room-account-data ement-room) nil nil #'equal))
+    (if-let* ((fully-read-event (alist-get "m.fully_read" (ematrix-room-account-data ematrix-room) nil nil #'equal))
               (fully-read-event-id (map-nested-elt fully-read-event '(content event_id))))
         ;; Fully-read account-data event is known.
-        (if (gethash fully-read-event-id (ement-session-events ement-session))
+        (if (gethash fully-read-event-id (ematrix-session-events ematrix-session))
             ;; The fully-read event (i.e. the message event that was read, not the
             ;; account-data event) is already retrieved, but the marker is not present in
             ;; the buffer (this shouldn't happen, but somehow, it can): Reset the marker,
             ;; which should work around the problem.
-            (ement-room-mark-read ement-room ement-session
-              :fully-read-event (gethash fully-read-event-id (ement-session-events ement-session)))
+            (ematrix-room-mark-read ematrix-room ematrix-session
+              :fully-read-event (gethash fully-read-event-id (ematrix-session-events ematrix-session)))
           ;; Fully-read event not retrieved: search for it in room history.
           (let ((buffer (current-buffer)))
             (message "Searching for first unread event...")
-            (ement-room-retro-to ement-room ement-session fully-read-event-id
+            (ematrix-room-retro-to ematrix-room ematrix-session fully-read-event-id
               :then (lambda ()
                       (with-current-buffer buffer
                         ;; HACK: Should probably call this function elsewhere, in a hook or something.
-                        (ement-room-move-read-markers ement-room)
-                        (ement-room-goto-fully-read-marker))))))
+                        (ematrix-room-move-read-markers ematrix-room)
+                        (ematrix-room-goto-fully-read-marker))))))
       (error "Room has no fully-read event"))))
 
-(cl-defun ement-room-mark-read (room session &key read-event fully-read-event)
+(cl-defun ematrix-room-mark-read (room session &key read-event fully-read-event)
   "Mark ROOM on SESSION as read on the server.
 Set \"m.read\" to READ-EVENT and \"m.fully_read\" to
 FULLY-READ-EVENT.  Return the API request.
@@ -3416,39 +3417,39 @@ Interactively, mark both types as read up to event at point."
   (declare (indent defun))
   (interactive
    (progn
-     (cl-assert (equal 'ement-room-mode major-mode) nil
-                "This command is to be used in `ement-room-mode' buffers")
-     (let* ((node (ewoc-locate ement-ewoc))
+     (cl-assert (equal 'ematrix-room-mode major-mode) nil
+                "This command is to be used in `ematrix-room-mode' buffers")
+     (let* ((node (ewoc-locate ematrix-ewoc))
             (event-at-point (cl-typecase (ewoc-data node)
-                              (ement-event (ewoc-data node))
-                              (t (when-let* ((prev-event-node (ement-room--ewoc-next-matching ement-ewoc node
-                                                               #'ement-event-p #'ewoc-prev)))
+                              (ematrix-event (ewoc-data node))
+                              (t (when-let* ((prev-event-node (ematrix-room--ewoc-next-matching ematrix-ewoc node
+                                                               #'ematrix-event-p #'ewoc-prev)))
                                    (ewoc-data prev-event-node)))))
-            (last-event (ewoc-data (ement-room--ewoc-last-matching ement-ewoc #'ement-event-p)))
+            (last-event (ewoc-data (ematrix-room--ewoc-last-matching ematrix-ewoc #'ematrix-event-p)))
             (event-to-mark-read (if (eq event-at-point last-event)
                                     ;; The node is at the end of the buffer: use the last event in the timeline
                                     ;; instead of the last node in the EWOC, because the last event in the timeline
                                     ;; might not be the last event in the EWOC (e.g. a reaction to an earlier event).
-                                    (car (ement-room-timeline ement-room))
+                                    (car (ematrix-room-timeline ematrix-room))
                                   event-at-point)))
-       (list ement-room ement-session
+       (list ematrix-room ematrix-session
              :read-event event-to-mark-read
              :fully-read-event event-to-mark-read))))
   (cl-assert room) (cl-assert session) (cl-assert (or read-event fully-read-event))
   (if (not fully-read-event)
       ;; Sending only a read receipt, which uses a different endpoint
       ;; than when setting the fully-read marker or both.
-      (ement-room-send-receipt room session read-event)
+      (ematrix-room-send-receipt room session read-event)
     ;; Setting the fully-read marker, and maybe the "m.read" one too.
-    (pcase-let* (((cl-struct ement-room (id room-id)) room)
+    (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
                  (endpoint (format "rooms/%s/read_markers" (url-hexify-string room-id)))
-                 (data (ement-alist "m.fully_read" (ement-event-id fully-read-event))))
+                 (data (ematrix-alist "m.fully_read" (ematrix-event-id fully-read-event))))
       (when read-event
-        (push (cons "m.read" (ement-event-id read-event)) data))
-      ;; NOTE: See similar code in `ement-room-update-read-receipt'.
-      (let ((request-process (ement-api session endpoint :method 'post :data (json-encode data)
+        (push (cons "m.read" (ematrix-event-id read-event)) data))
+      ;; NOTE: See similar code in `ematrix-room-update-read-receipt'.
+      (let ((request-process (ematrix-api session endpoint :method 'post :data (json-encode data)
                                :then (lambda (_data)
-                                       (ement-room-move-read-markers room
+                                       (ematrix-room-move-read-markers room
                                          :read-event read-event :fully-read-event fully-read-event))
                                :else (lambda (plz-error)
                                        (pcase (plz-error-message plz-error)
@@ -3457,129 +3458,129 @@ Interactively, mark both types as read up to event at point."
                                           ;; update a read marker before the previous
                                           ;; update request is completed.
                                           nil)
-                                         (_ (signal 'ement-api-error
-                                                    (list (format "Ement: (ement-room-mark-read) Unexpected API error: %s"
+                                         (_ (signal 'ematrix-api-error
+                                                    (list (format "Ematrix: (ematrix-room-mark-read) Unexpected API error: %s"
                                                                   plz-error)
                                                           plz-error))))))))
-        (when-let* ((room-buffer (alist-get 'buffer (ement-room-local room))))
+        (when-let* ((room-buffer (alist-get 'buffer (ematrix-room-local room))))
           ;; NOTE: Ideally we would do this before sending the new request, but to make
           ;; the code much simpler, we do it afterward.
           (with-current-buffer room-buffer
-            (when-let* ((request-process (car (map-values ement-room-read-receipt-request))))
+            (when-let* ((request-process (car (map-values ematrix-room-read-receipt-request))))
               (when (process-live-p request-process)
                 (interrupt-process request-process)))
-            (setf ement-room-read-receipt-request nil
-                  (alist-get read-event ement-room-read-receipt-request) request-process)))))))
+            (setf ematrix-room-read-receipt-request nil
+                  (alist-get read-event ematrix-room-read-receipt-request) request-process)))))))
 
-(cl-defun ement-room-send-receipt (room session event &key (type "m.read"))
+(cl-defun ematrix-room-send-receipt (room session event &key (type "m.read"))
   "Send receipt of TYPE for EVENT to ROOM on SESSION."
-  (pcase-let* (((cl-struct ement-room (id room-id)) room)
-               ((cl-struct ement-event (id event-id)) event)
+  (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
+               ((cl-struct ematrix-event (id event-id)) event)
                (endpoint (format "rooms/%s/receipt/%s/%s"
                                  (url-hexify-string room-id) type
                                  (url-hexify-string event-id))))
-    (ement-api session endpoint :method 'post :data "{}"
+    (ematrix-api session endpoint :method 'post :data "{}"
       :then (pcase type
               ("m.read" (lambda (_data)
-                          (ement-room-move-read-markers room
+                          (ematrix-room-move-read-markers room
                             :read-event event)))
               ;; No other type is yet specified.
               (_ #'ignore)))))
 
-(cl-defun ement-room-move-read-markers
+(cl-defun ematrix-room-move-read-markers
     (room &key
-          (read-event (when-let* ((event (alist-get "m.read" (ement-room-account-data room) nil nil #'equal)))
+          (read-event (when-let* ((event (alist-get "m.read" (ematrix-room-account-data room) nil nil #'equal)))
                         (map-nested-elt event '(content event_id))))
-          (fully-read-event (when-let* ((event (alist-get "m.fully_read" (ement-room-account-data room) nil nil #'equal)))
+          (fully-read-event (when-let* ((event (alist-get "m.fully_read" (ematrix-room-account-data room) nil nil #'equal)))
                               (map-nested-elt event '(content event_id)))))
   "Move read markers in ROOM to READ-EVENT and FULLY-READ-EVENT.
-Each event may be an `ement-event' struct or an event ID.  This
+Each event may be an `ematrix-event' struct or an event ID.  This
 updates the markers in ROOM's buffer, not on the server; see
-`ement-room-mark-read' for that."
+`ematrix-room-mark-read' for that."
   (declare (indent defun))
   (cl-labels ((update-marker (symbol to-event)
                 (let* ((old-node (symbol-value symbol))
                        (new-event-id (cl-etypecase to-event
-                                       (ement-event (ement-event-id to-event))
+                                       (ematrix-event (ematrix-event-id to-event))
                                        (string to-event)))
                        ;; FIXME: Some events, like reactions, are not inserted into the
                        ;; EWOC directly, and if a read marker refers to such an event, the
                        ;; place for the read marker will not be found.
-                       (event-node (ement-room--ewoc-last-matching ement-ewoc
+                       (event-node (ematrix-room--ewoc-last-matching ematrix-ewoc
                                      (lambda (data)
-                                       (and (ement-event-p data)
-                                            (equal (ement-event-id data) new-event-id)))))
+                                       (and (ematrix-event-p data)
+                                            (equal (ematrix-event-id data) new-event-id)))))
                        (inhibit-read-only t))
                   (with-silent-modifications
                     (when old-node
-                      (ewoc-delete ement-ewoc old-node))
+                      (ewoc-delete ematrix-ewoc old-node))
                     (set symbol (when event-node
                                   ;; If the event hasn't been inserted into the buffer yet,
                                   ;; this might be nil.  That shouldn't happen, but...
-                                  (ewoc-enter-after ement-ewoc event-node symbol)))))))
-    (when-let* ((buffer (alist-get 'buffer (ement-room-local room))))
+                                  (ewoc-enter-after ematrix-ewoc event-node symbol)))))))
+    (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room))))
       ;; MAYBE: Error if no buffer?  Or does it matter?
       (with-current-buffer buffer
         (when read-event
-          (update-marker 'ement-room-read-receipt-marker read-event))
+          (update-marker 'ematrix-room-read-receipt-marker read-event))
         (when fully-read-event
-          (update-marker 'ement-room-fully-read-marker fully-read-event))))
+          (update-marker 'ematrix-room-fully-read-marker fully-read-event))))
     ;; NOTE: Return nil so that, in the event this function is called manually with `eval-expression',
     ;; it does not cause an error due to the return value being an EWOC node, which is a structure too
     ;; big and/or circular to print.  (This was one of those bugs that only happens WHEN debugging.)
     nil))
 
-(defun ement-room-scroll-up-mark-read ()
+(defun ematrix-room-scroll-up-mark-read ()
   "Scroll buffer contents up, move fully read marker, and bury when at end.
 Moves fully read marker to the top of the window (when the
 marker's position is within the range of received events).  At
 end-of-buffer, moves fully read marker to after the last event,
 buries the buffer and shows the next unread room, if any."
-  (declare (function ement-tabulated-room-list-next-unread "ement-tabulated-room-list")
-           (function ement-room-list-next-unread "ement-room-list"))
+  (declare (function ematrix-tabulated-room-list-next-unread "ematrix-tabulated-room-list")
+           (function ematrix-room-list-next-unread "ematrix-room-list"))
   (interactive)
   (if (= (window-point) (point-max))
       (progn
         ;; At the bottom of the buffer: mark read and show next unread room.
-        (when ement-room-mark-rooms-read
-          (ement-room-mark-read ement-room ement-session
-            :read-event (ewoc-data (ement-room--ewoc-last-matching ement-ewoc
-                                     (lambda (data) (ement-event-p data))))
-            :fully-read-event (ewoc-data (ement-room--ewoc-last-matching ement-ewoc
-                                           (lambda (data) (ement-event-p data))))))
+        (when ematrix-room-mark-rooms-read
+          (ematrix-room-mark-read ematrix-room ematrix-session
+            :read-event (ewoc-data (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                     (lambda (data) (ematrix-event-p data))))
+            :fully-read-event (ewoc-data (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                           (lambda (data) (ematrix-event-p data))))))
         (set-buffer-modified-p nil)
         (if-let* ((rooms-window (cl-find-if (lambda (window)
                                              (member (buffer-name (window-buffer window))
-                                                     '("*Ement Room List*" "*Ement Rooms*")))
+                                                     '("*Ematrix Room List*" "*Ematrix Rooms*")))
                                            (window-list))))
             ;; Rooms buffer already displayed: select its window and move to next unread room.
             (progn
               (select-window rooms-window)
               (funcall (pcase-exhaustive major-mode
-                         ('ement-tabulated-room-list-mode #'ement-tabulated-room-list-next-unread)
-                         ('ement-room-list-mode #'ement-room-list-next-unread))))
+                         ('ematrix-tabulated-room-list-mode #'ematrix-tabulated-room-list-next-unread)
+                         ('ematrix-room-list-mode #'ematrix-room-list-next-unread))))
           ;; Rooms buffer not displayed: bury this room buffer, which should usually
           ;; result in another room buffer or the rooms list buffer being displayed.
           (bury-buffer))
-        (when (member major-mode '(ement-tabulated-room-list-mode ement-room-list-mode))
+        (when (member major-mode '(ematrix-tabulated-room-list-mode ematrix-room-list-mode))
           ;; Back in the room-list buffer: revert it.
           (revert-buffer)))
     ;; Not at the bottom of the buffer: scroll.
     (condition-case _err
         (scroll-up-command)
       (end-of-buffer (set-window-point nil (point-max))))
-    (when-let* ((node (ewoc-locate ement-ewoc (window-start)))
-                (event-node (ement-room--ewoc-next-matching ement-ewoc node
-                              #'ement-event-p #'ewoc-prev))
-                (fully-read-pos (and ement-room-fully-read-marker
-                                     (ewoc-location ement-room-fully-read-marker)))
+    (when-let* ((node (ewoc-locate ematrix-ewoc (window-start)))
+                (event-node (ematrix-room--ewoc-next-matching ematrix-ewoc node
+                              #'ematrix-event-p #'ewoc-prev))
+                (fully-read-pos (and ematrix-room-fully-read-marker
+                                     (ewoc-location ematrix-room-fully-read-marker)))
                 ((< fully-read-pos (ewoc-location event-node))))
       ;; Move fully-read marker to top of window.
-      (ement-room-mark-read ement-room ement-session :fully-read-event (ewoc-data event-node)))))
+      (ematrix-room-mark-read ematrix-room ematrix-session :fully-read-event (ewoc-data event-node)))))
 
 ;;;;; EWOC
 
-(cl-defun ement-room--ewoc-next-matching (ewoc node pred &optional (move-fn #'ewoc-next))
+(cl-defun ematrix-room--ewoc-next-matching (ewoc node pred &optional (move-fn #'ewoc-next))
   "Return the next node in EWOC after NODE that PRED is true of.
 PRED is called with node's data.  Moves to next node by MOVE-FN."
   (declare (indent defun))
@@ -3588,7 +3589,7 @@ PRED is called with node's data.  Moves to next node by MOVE-FN."
                      (funcall pred (ewoc-data node)))
            finally return node))
 
-(defun ement-room--ewoc-last-matching (ewoc predicate)
+(defun ematrix-room--ewoc-last-matching (ewoc predicate)
   "Return the last node in EWOC matching PREDICATE.
 PREDICATE is called with node's data.  Searches backward from
 last node."
@@ -3600,7 +3601,7 @@ last node."
            return node
            do (setf node (ewoc-prev ewoc node))))
 
-(defun ement-room--ewoc-collect-nodes (ewoc predicate)
+(defun ematrix-room--ewoc-collect-nodes (ewoc predicate)
   "Collect all nodes in EWOC matching PREDICATE.
 PREDICATE is called with the full node."
   ;; Intended to be like `ewoc-collect', but working with the full node instead of just the node's data.
@@ -3610,14 +3611,14 @@ PREDICATE is called with the full node."
            when (funcall predicate node)
            collect node))
 
-(defun ement-room--insert-ts-headers (&optional start-node end-node)
-  "Insert timestamp headers into current buffer's `ement-ewoc'.
+(defun ematrix-room--insert-ts-headers (&optional start-node end-node)
+  "Insert timestamp headers into current buffer's `ematrix-ewoc'.
 Inserts headers between START-NODE and END-NODE, which default to
 the first and last nodes in the buffer, respectively."
   (let* ((type-predicate (lambda (node-data)
-                           (and (ement-event-p node-data)
-                                (not (equal "m.room.member" (ement-event-type node-data))))))
-         (ewoc ement-ewoc)
+                           (and (ematrix-event-p node-data)
+                                (not (equal "m.room.member" (ematrix-event-type node-data))))))
+         (ewoc ematrix-ewoc)
          (end-node (or end-node
                        (ewoc-nth ewoc -1)))
          (end-pos (if end-node
@@ -3629,37 +3630,37 @@ the first and last nodes in the buffer, respectively."
          node-a)
     ;; On the first loop iteration, node-a is set to the first matching
     ;; node after node-b; then it's set to the first node after node-a.
-    (while (and (setf node-a (ement-room--ewoc-next-matching ewoc (or node-a node-b) type-predicate)
+    (while (and (setf node-a (ematrix-room--ewoc-next-matching ewoc (or node-a node-b) type-predicate)
                       node-b (when node-a
-                               (ement-room--ewoc-next-matching ewoc node-a type-predicate)))
+                               (ematrix-room--ewoc-next-matching ewoc node-a type-predicate)))
                 (not (or (> (ewoc-location node-a) end-pos)
                          (when node-b
                            (> (ewoc-location node-b) end-pos)))))
       (cl-labels ((format-event (event)
                     (format "TS:%S (%s)  Sender:%s  Message:%S"
-                            (/ (ement-event-origin-server-ts (ewoc-data event)) 1000)
+                            (/ (ematrix-event-origin-server-ts (ewoc-data event)) 1000)
                             (format-time-string "%Y-%m-%d %H:%M:%S"
-                                                (/ (ement-event-origin-server-ts (ewoc-data event)) 1000))
-                            (ement-user-id (ement-event-sender (ewoc-data event)))
-                            (when (alist-get 'body (ement-event-content (ewoc-data event)))
+                                                (/ (ematrix-event-origin-server-ts (ewoc-data event)) 1000))
+                            (ematrix-user-id (ematrix-event-sender (ewoc-data event)))
+                            (when (alist-get 'body (ematrix-event-content (ewoc-data event)))
                               (substring-no-properties
-                               (truncate-string-to-width (alist-get 'body (ement-event-content (ewoc-data event))) 20))))))
-        (ement-debug "Comparing event timestamps:"
+                               (truncate-string-to-width (alist-get 'body (ematrix-event-content (ewoc-data event))) 20))))))
+        (ematrix-debug "Comparing event timestamps:"
                      (list 'A (format-event node-a))
                      (list 'B (format-event node-b))))
       ;; NOTE: Matrix timestamps are in milliseconds.
-      (let* ((a-ts (/ (ement-event-origin-server-ts (ewoc-data node-a)) 1000))
-             (b-ts (/ (ement-event-origin-server-ts (ewoc-data node-b)) 1000))
+      (let* ((a-ts (/ (ematrix-event-origin-server-ts (ewoc-data node-a)) 1000))
+             (b-ts (/ (ematrix-event-origin-server-ts (ewoc-data node-b)) 1000))
              (diff-seconds (- b-ts a-ts))
-             (ement-room-timestamp-header-format ement-room-timestamp-header-format))
-        (when (and (>= diff-seconds ement-room-timestamp-header-delta)
+             (ematrix-room-timestamp-header-format ematrix-room-timestamp-header-format))
+        (when (and (>= diff-seconds ematrix-room-timestamp-header-delta)
                    (not (when-let* ((node-after-a (ewoc-next ewoc node-a)))
                           (pcase (ewoc-data node-after-a)
                             (`(ts . ,_) t)
-                            ((or 'ement-room-read-receipt-marker 'ement-room-fully-read-marker) t)))))
+                            ((or 'ematrix-room-read-receipt-marker 'ematrix-room-fully-read-marker) t)))))
           (unless (equal (time-to-days a-ts) (time-to-days b-ts))
             ;; Different date: bind format to print date.
-            (let ((ement-room-timestamp-header-format ement-room-timestamp-header-with-date-format))
+            (let ((ematrix-room-timestamp-header-format ematrix-room-timestamp-header-with-date-format))
               ;; Insert the date-only header.
               (setf node-a (ewoc-enter-after ewoc node-a (list 'ts b-ts)))))
           (with-silent-modifications
@@ -3668,93 +3669,93 @@ the first and last nodes in the buffer, respectively."
             ;; cause it to be marked modified, like moving the read markers).
             (ewoc-enter-after ewoc node-a (list 'ts b-ts))))))))
 
-(cl-defun ement-room--insert-sender-headers
+(cl-defun ematrix-room--insert-sender-headers
     (ewoc &optional (start-node (ewoc-nth ewoc 0)) (end-node (ewoc-nth ewoc -1)))
   ;; TODO: Use this in appropriate places.
   "Insert sender headers into EWOC.
 Inserts headers between START-NODE and END-NODE, which default to
 the first and last nodes in the buffer, respectively."
   (cl-labels ((message-event-p (data)
-                (and (ement-event-p data)
-                     (equal "m.room.message" (ement-event-type data)))))
+                (and (ematrix-event-p data)
+                     (equal "m.room.message" (ematrix-event-type data)))))
     (when (and start-node (not (message-event-p (ewoc-data start-node))))
       ;; Start node not a message event: forward to next message event (and if none are
       ;; found, there's nothing to do).
-      (setf start-node (ement-room--ewoc-next-matching ewoc start-node #'message-event-p)))
+      (setf start-node (ematrix-room--ewoc-next-matching ewoc start-node #'message-event-p)))
     (when end-node
       ;; Set end node to first message event after it.  (This simplifies the loop by
       ;; continuing until finding `end-node' or the last node, and ensures we fix headers
       ;; after any inserted messages.)
-      (setf end-node (ement-room--ewoc-next-matching ewoc end-node #'message-event-p)))
+      (setf end-node (ematrix-room--ewoc-next-matching ewoc end-node #'message-event-p)))
     (let ((event-node start-node) prev-node)
       (while (and event-node (not (eq event-node end-node)))
         (setf prev-node
               ;; Find previous message or user header.
-              (ement-room--ewoc-next-matching ewoc event-node
+              (ematrix-room--ewoc-next-matching ewoc event-node
                 (lambda (data)
-                  (or (ement-user-p data) (message-event-p data)))
+                  (or (ematrix-user-p data) (message-event-p data)))
                 #'ewoc-prev))
-        (let ((sender (ement-event-sender (ewoc-data event-node))))
+        (let ((sender (ematrix-event-sender (ewoc-data event-node))))
           (cond ((not prev-node)
                  ;; No previous message/sender: insert sender.
                  (ewoc-enter-before ewoc event-node sender))
-                ((ement-user-p (ewoc-data prev-node))
+                ((ematrix-user-p (ewoc-data prev-node))
                  ;; Previous node is a sender.
                  (unless (equal sender (ewoc-data prev-node))
                    ;; Previous node is the wrong sender: fix it.
                    (ewoc-set-data prev-node sender)))
                 ((and (message-event-p (ewoc-data prev-node))
-                      (not (equal sender (ement-event-sender (ewoc-data prev-node)))))
+                      (not (equal sender (ematrix-event-sender (ewoc-data prev-node)))))
                  ;; Previous node is a message from a different sender: insert header.
                  (ewoc-enter-before ewoc event-node sender))))
-        (setf event-node (ement-room--ewoc-next-matching ewoc event-node #'message-event-p))))))
+        (setf event-node (ematrix-room--ewoc-next-matching ewoc event-node #'message-event-p))))))
 
-(defun ement-room--coalesce-nodes (a b ewoc)
+(defun ematrix-room--coalesce-nodes (a b ewoc)
   "Try to coalesce events in nodes A and B in EWOC.
 Return absorbing node if coalesced."
-  ;; NOTE: This does not coalesce two `ement-room-membership-events' nodes; it only
+  ;; NOTE: This does not coalesce two `ematrix-room-membership-events' nodes; it only
   ;; coalesces an individual membership event into another one or into an
-  ;; `ement-room-membership-events' node.
-  ;; TODO: Allow two `ement-room-membership-events' nodes to be coalesced.
+  ;; `ematrix-room-membership-events' node.
+  ;; TODO: Allow two `ematrix-room-membership-events' nodes to be coalesced.
   (cl-labels ((coalescable-p (node)
-                (or (and (ement-event-p (ewoc-data node))
-                         (member (ement-event-type (ewoc-data node)) '("m.room.member")))
-                    (ement-room-membership-events-p (ewoc-data node)))))
+                (or (and (ematrix-event-p (ewoc-data node))
+                         (member (ematrix-event-type (ewoc-data node)) '("m.room.member")))
+                    (ematrix-room-membership-events-p (ewoc-data node)))))
     (when (and (coalescable-p a) (coalescable-p b))
-      (let* ((absorbing-node (if (or (ement-room-membership-events-p (ewoc-data a))
-                                     (not (ement-room-membership-events-p (ewoc-data b))))
+      (let* ((absorbing-node (if (or (ematrix-room-membership-events-p (ewoc-data a))
+                                     (not (ematrix-room-membership-events-p (ewoc-data b))))
                                  a b))
              (absorbed-node (if (eq absorbing-node a) b a)))
         (when (cl-etypecase (ewoc-data absorbing-node)
-                (ement-room-membership-events
-                 (pcase-exhaustive ement-room-coalesce-events
+                (ematrix-room-membership-events
+                 (pcase-exhaustive ematrix-room-coalesce-events
                    ((pred integerp)
-                    (< (length (ement-room-membership-events-events (ewoc-data absorbing-node)))
-                       ement-room-coalesce-events))
+                    (< (length (ematrix-room-membership-events-events (ewoc-data absorbing-node)))
+                       ematrix-room-coalesce-events))
                    (`t t)))
-                (ement-event
+                (ematrix-event
                  (setf (ewoc-data absorbing-node)
-                       (ement-room-membership-events--update
-                        (make-ement-room-membership-events
+                       (ematrix-room-membership-events--update
+                        (make-ematrix-room-membership-events
                          :events (list (ewoc-data absorbing-node)))))))
           (push (ewoc-data absorbed-node)
-                (ement-room-membership-events-events (ewoc-data absorbing-node)))
-          (ement-room-membership-events--update (ewoc-data absorbing-node))
+                (ematrix-room-membership-events-events (ewoc-data absorbing-node)))
+          (ematrix-room-membership-events--update (ewoc-data absorbing-node))
           (ewoc-delete ewoc absorbed-node)
           (ewoc-invalidate ewoc absorbing-node)
           absorbing-node)))))
 
-(defun ement-room--insert-event (event)
+(defun ematrix-room--insert-event (event)
   "Insert EVENT into current buffer."
   (cl-labels ((format-event (event)
                 (format "TS:%S (%s)  Sender:%s  Message:%S"
-                        (/ (ement-event-origin-server-ts event) 1000)
+                        (/ (ematrix-event-origin-server-ts event) 1000)
                         (format-time-string "%Y-%m-%d %H:%M:%S"
-                                            (/ (ement-event-origin-server-ts event) 1000))
-                        (ement-user-id (ement-event-sender event))
-                        (when (alist-get 'body (ement-event-content event))
+                                            (/ (ematrix-event-origin-server-ts event) 1000))
+                        (ematrix-user-id (ematrix-event-sender event))
+                        (when (alist-get 'body (ematrix-event-content event))
                           (substring-no-properties
-                           (truncate-string-to-width (alist-get 'body (ement-event-content event)) 20)))))
+                           (truncate-string-to-width (alist-get 'body (ematrix-event-content event)) 20)))))
               (find-node-if (ewoc pred &key (move #'ewoc-prev) (start (ewoc-nth ewoc -1)))
                 "Return node in EWOC whose data matches PRED.
 Search starts from node START and moves by NEXT."
@@ -3764,27 +3765,27 @@ Search starts from node START and moves by NEXT."
                          return node))
               (timestamped-node-p (data)
                 (pcase data
-                  ((pred ement-event-p) t)
-                  ((pred ement-room-membership-events-p) t)
+                  ((pred ematrix-event-p) t)
+                  ((pred ematrix-room-membership-events-p) t)
                   (`(ts . ,_) t)))
               (read-marker-p
-                (data) (member data '(ement-room-fully-read-marker
-                                      ement-room-read-receipt-marker)))
+                (data) (member data '(ematrix-room-fully-read-marker
+                                      ematrix-room-read-receipt-marker)))
               (node-ts (data)
                 (pcase data
-                  ((pred ement-event-p) (ement-event-origin-server-ts data))
-                  ((pred ement-room-membership-events-p)
+                  ((pred ematrix-event-p) (ematrix-event-origin-server-ts data))
+                  ((pred ematrix-room-membership-events-p)
                    ;; Not sure whether to use earliest or latest ts; let's try this for now.
-                   (ement-room-membership-events-earliest-ts data))
+                   (ematrix-room-membership-events-earliest-ts data))
                   (`(ts ,ts)
                    ;; Matrix server timestamps are in ms, so we must convert back.
                    (* 1000 ts))))
               (node< (a b)
                 "Return non-nil if event A's timestamp is before B's."
                 (< (node-ts a) (node-ts b))))
-    (ement-debug "INSERTING NEW EVENT: " (format-event event))
-    (let* ((ewoc ement-ewoc)
-           (event-node-before (ement-room--ewoc-node-before ewoc event #'node< :pred #'timestamped-node-p))
+    (ematrix-debug "INSERTING NEW EVENT: " (format-event event))
+    (let* ((ewoc ematrix-ewoc)
+           (event-node-before (ematrix-room--ewoc-node-before ewoc event #'node< :pred #'timestamped-node-p))
            new-node)
       ;; HACK: Insert after any read markers.
       (cl-loop for node-after-node-before = (ewoc-next ewoc event-node-before)
@@ -3793,60 +3794,60 @@ Search starts from node START and moves by NEXT."
                do (setf event-node-before node-after-node-before))
       (setf new-node (if (not event-node-before)
                          (progn
-                           (ement-debug "No event before it: add first.")
+                           (ematrix-debug "No event before it: add first.")
                            (if-let* ((first-node (ewoc-nth ewoc 0)))
                                (progn
-                                 (ement-debug "EWOC not empty.")
-                                 (if (and (ement-user-p (ewoc-data first-node))
-                                          (equal (ement-event-sender event)
+                                 (ematrix-debug "EWOC not empty.")
+                                 (if (and (ematrix-user-p (ewoc-data first-node))
+                                          (equal (ematrix-event-sender event)
                                                  (ewoc-data first-node)))
                                      (progn
-                                       (ement-debug "First node is header for this sender: insert after it, instead.")
+                                       (ematrix-debug "First node is header for this sender: insert after it, instead.")
                                        (setf event-node-before first-node)
                                        (ewoc-enter-after ewoc first-node event))
-                                   (ement-debug "First node is not header for this sender: insert first.")
+                                   (ematrix-debug "First node is not header for this sender: insert first.")
                                    (ewoc-enter-first ewoc event)))
-                             (ement-debug "EWOC empty: add first.")
+                             (ematrix-debug "EWOC empty: add first.")
                              (ewoc-enter-first ewoc event)))
-                       (ement-debug "Found event before new event: insert after it.")
+                       (ematrix-debug "Found event before new event: insert after it.")
                        (when-let* ((next-node (ewoc-next ewoc event-node-before)))
-                         (when (and (ement-user-p (ewoc-data next-node))
-                                    (equal (ement-event-sender event)
+                         (when (and (ematrix-user-p (ewoc-data next-node))
+                                    (equal (ematrix-event-sender event)
                                            (ewoc-data next-node)))
-                           (ement-debug "Next node is header for this sender: insert after it, instead.")
+                           (ematrix-debug "Next node is header for this sender: insert after it, instead.")
                            (setf event-node-before next-node)))
-                       (ement-debug "Inserting after event"
+                       (ematrix-debug "Inserting after event"
                                     ;; NOTE: `format-event' is only for debugging, and it
                                     ;; doesn't handle user headers, so commenting it out or now.
                                     ;; (format-event (ewoc-data event-node-before))
 
                                     ;; NOTE: And it's *Very Bad* to pass the raw node data
-                                    ;; to `ement-debug', because it makes event insertion
+                                    ;; to `ematrix-debug', because it makes event insertion
                                     ;; *Very Slow*.  So we just comment that out for now.
                                     ;; (ewoc-data event-node-before)
                                     )
                        (ewoc-enter-after ewoc event-node-before event)))
-      (when ement-room-coalesce-events
+      (when ematrix-room-coalesce-events
         ;; Try to coalesce events.
         ;; TODO: Move this to a separate function and call it from where this function is called.
         (setf new-node (or (when event-node-before
-                             (ement-room--coalesce-nodes event-node-before new-node ewoc))
+                             (ematrix-room--coalesce-nodes event-node-before new-node ewoc))
                            (when (ewoc-next ewoc new-node)
-                             (ement-room--coalesce-nodes new-node (ewoc-next ewoc new-node) ewoc))
+                             (ematrix-room--coalesce-nodes new-node (ewoc-next ewoc new-node) ewoc))
                            new-node)))
-      (when ement-room-sender-in-headers
-        (ement-room--insert-sender-headers ewoc new-node new-node))
+      (when ematrix-room-sender-in-headers
+        (ematrix-room--insert-sender-headers ewoc new-node new-node))
       ;; Return new node.
       new-node)))
 
-(defun ement-room--replace-event (new-event)
+(defun ematrix-room--replace-event (new-event)
   "Replace appropriate event with NEW-EVENT in current buffer.
 If replaced event is not found, return nil, otherwise non-nil."
-  (let* ((ewoc ement-ewoc)
-         (old-event-node (ement-room--ewoc-last-matching ewoc
+  (let* ((ewoc ematrix-ewoc)
+         (old-event-node (ematrix-room--ewoc-last-matching ewoc
                            (lambda (data)
                              (cl-typecase data
-                               (ement-event (ement--events-equal-p data new-event)))))))
+                               (ematrix-event (ematrix--events-equal-p data new-event)))))))
     (when old-event-node
       ;; TODO: Record old events in new event's local data, and make it accessible when inspecting the new event.
       (let ((node-before (ewoc-prev ewoc old-event-node))
@@ -3856,14 +3857,14 @@ If replaced event is not found, return nil, otherwise non-nil."
             (ewoc-enter-after ewoc node-before new-event)
           (ewoc-enter-first ewoc new-event))))))
 
-(cl-defun ement-room--ewoc-node-before (ewoc data <-fn
+(cl-defun ematrix-room--ewoc-node-before (ewoc data <-fn
                                              &key (from 'last) (pred #'identity))
   "Return node in EWOC that matches PRED and belongs before DATA by <-FN.
 Search from FROM (either `first' or `last')."
   (cl-assert (member from '(first last)))
   (if (null (ewoc-nth ewoc 0))
-      (ement-debug "EWOC is empty: returning nil.")
-    (ement-debug "EWOC has data: add at appropriate place.")
+      (ematrix-debug "EWOC is empty: returning nil.")
+    (ematrix-debug "EWOC has data: add at appropriate place.")
     (cl-labels ((next-matching (ewoc node next-fn pred)
                   (cl-loop do (setf node (funcall next-fn ewoc node))
                            until (or (null node)
@@ -3875,27 +3876,27 @@ Search from FROM (either `first' or `last')."
           (setf start-node (next-matching ewoc start-node next-fn pred)))
         (if (funcall <-fn (ewoc-data start-node) data)
             (progn
-              (ement-debug "New data goes before start node.")
+              (ematrix-debug "New data goes before start node.")
               start-node)
-          (ement-debug "New data goes after start node: find node before new data.")
+          (ematrix-debug "New data goes after start node: find node before new data.")
           (let ((compare-node start-node))
             (cl-loop while (setf compare-node (next-matching ewoc compare-node next-fn pred))
                      until (funcall <-fn (ewoc-data compare-node) data)
                      finally return (if compare-node
                                         (progn
-                                          (ement-debug "Found place: enter there.")
+                                          (ematrix-debug "Found place: enter there.")
                                           compare-node)
-                                      (ement-debug "Reached end of collection: insert there.")
+                                      (ematrix-debug "Reached end of collection: insert there.")
                                       (pcase from
                                         ('first (ewoc-nth ewoc -1))
                                         ('last nil))))))))))
 
 ;;;;; Formatting
 
-(defun ement-room--pp-thing (thing)
+(defun ematrix-room--pp-thing (thing)
   "Pretty-print THING.
 To be used as the pretty-printer for `ewoc-create'.  THING may be
-an `ement-event' or `ement-user' struct, or a list like `(ts
+an `ematrix-event' or `ematrix-user' struct, or a list like `(ts
 TIMESTAMP)', where TIMESTAMP is a Unix timestamp number of
 seconds."
   ;; TODO: Use handlers to insert so e.g. membership events can be inserted silently.
@@ -3905,22 +3906,22 @@ seconds."
   ;; `cl-defmethod' and using a `defun' with `pcase', so as long as the `cl-defmethod'
   ;; specializer is sufficient, I see no reason not to use it.)
   (pcase-exhaustive thing
-    ((pred ement-event-p)
-     (insert "" (ement-room--format-event thing ement-room ement-session)))
-    ((pred ement-user-p)
-     (insert (propertize (ement--format-user thing)
-                         'display ement-room-username-display-property)))
+    ((pred ematrix-event-p)
+     (insert "" (ematrix-room--format-event thing ematrix-room ematrix-session)))
+    ((pred ematrix-user-p)
+     (insert (propertize (ematrix--format-user thing)
+                         'display ematrix-room-username-display-property)))
     (`(ts ,(and (pred numberp) ts)) ;; Insert a date header.
-     (let* ((string (format-time-string ement-room-timestamp-header-format ts))
+     (let* ((string (format-time-string ematrix-room-timestamp-header-format ts))
             (width (string-width string))
-            (maybe-newline (if (equal ement-room-timestamp-header-format ement-room-timestamp-header-with-date-format)
+            (maybe-newline (if (equal ematrix-room-timestamp-header-format ematrix-room-timestamp-header-with-date-format)
                                ;; HACK: Rather than using another variable, compare the format strings to
                                ;; determine whether the date is changing: if so, add a newline before the header.
                                (progn
                                  (cl-incf width 3)
                                  "\n")
                              ""))
-            (alignment-space (pcase ement-room-timestamp-header-align
+            (alignment-space (pcase ematrix-room-timestamp-header-align
                                ('right (propertize " "
                                                    'display `(space :align-to (- text ,(1+ width)))))
                                ('center (propertize " "
@@ -3929,37 +3930,37 @@ seconds."
        (insert maybe-newline
                alignment-space
                (propertize string
-                           'face 'ement-room-timestamp-header))))
-    ((or 'ement-room-read-receipt-marker 'ement-room-fully-read-marker)
+                           'face 'ematrix-room-timestamp-header))))
+    ((or 'ematrix-room-read-receipt-marker 'ematrix-room-fully-read-marker)
      (insert (propertize " "
                          'display '(space :width text :height (1))
                          'face thing)))
-    ((pred ement-room-membership-events-p)
-     (let ((formatted-events (ement-room--format-membership-events thing ement-room)))
+    ((pred ematrix-room-membership-events-p)
+     (let ((formatted-events (ematrix-room--format-membership-events thing ematrix-room)))
        (add-face-text-property 0 (length formatted-events)
-                               'ement-room-membership 'append formatted-events)
-       (insert (ement-room-wrap-prefix formatted-events))))))
+                               'ematrix-room-membership 'append formatted-events)
+       (insert (ematrix-room-wrap-prefix formatted-events))))))
 
-;; (defun ement-room--format-event (event)
-;;   "Format `ement-event' EVENT."
-;;   (pcase-let* (((cl-struct ement-event sender type content origin-server-ts) event)
+;; (defun ematrix-room--format-event (event)
+;;   "Format `ematrix-event' EVENT."
+;;   (pcase-let* (((cl-struct ematrix-event sender type content origin-server-ts) event)
 ;;                ((map body format ('formatted_body formatted-body)) content)
 ;;                (ts (/ origin-server-ts 1000)) ; Matrix timestamps are in milliseconds.
 ;;                (body (if (not formatted-body)
 ;;                          body
 ;;                        (pcase format
 ;;                          ("org.matrix.custom.html"
-;;                           (ement-room--render-html formatted-body))
+;;                           (ematrix-room--render-html formatted-body))
 ;;                          (_ (format "[unknown formatted-body format: %s] %s" format body)))))
 ;;                (timestamp (propertize
 ;;                            " " 'display `((margin left-margin)
-;;                                           ,(propertize (format-time-string ement-room-timestamp-format ts)
-;;                                                        'face 'ement-room-timestamp))))
+;;                                           ,(propertize (format-time-string ematrix-room-timestamp-format ts)
+;;                                                        'face 'ematrix-room-timestamp))))
 ;;                (body-face (pcase type
-;;                             ("m.room.member" 'ement-room-membership)
-;;                             (_ (if (equal (ement-user-id sender)
-;;                                           (ement-user-id (ement-session-user ement-session)))
-;;                                 'ement-room-self-message 'default))))
+;;                             ("m.room.member" 'ematrix-room-membership)
+;;                             (_ (if (equal (ematrix-user-id sender)
+;;                                           (ematrix-user-id (ematrix-session-user ematrix-session)))
+;;                                 'ematrix-room-self-message 'default))))
 ;;                (string (pcase type
 ;;                          ("m.room.message" body)
 ;;                          ("m.room.member" "")
@@ -3971,59 +3972,59 @@ seconds."
 ;;       ;; EWOC with point at the insertion position).  Seems to work...
 ;;       (pcase type
 ;;         ("m.room.member"
-;;          (widget-create 'ement-room-membership
-;;                      :button-face 'ement-room-membership
+;;          (widget-create 'ematrix-room-membership
+;;                      :button-face 'ematrix-room-membership
 ;;                         :value (list (alist-get 'membership content))))))))
 
-(defun ement-room--format-event (event room session)
+(defun ematrix-room--format-event (event room session)
   "Return EVENT in ROOM on SESSION formatted.
-Formats according to `ement-room-message-format-spec', which see."
-  (concat (pcase (ement-event-type event)
+Formats according to `ematrix-room-message-format-spec', which see."
+  (concat (pcase (ematrix-event-type event)
             ;; TODO: Define these with a macro, like the defevent and format-spec ones.
-            ("m.room.message" (ement-room--format-message event room session))
+            ("m.room.message" (ematrix-room--format-message event room session))
             ("m.room.member"
-             (widget-create 'ement-room-membership
-                            :button-face 'ement-room-membership
+             (widget-create 'ematrix-room-membership
+                            :button-face 'ematrix-room-membership
                             :value event)
              "")
             ("m.reaction"
              ;; Handled by defevent-based handler.
              "")
             ("m.room.avatar"
-             (ement-room-wrap-prefix
+             (ematrix-room-wrap-prefix
                (format "%s changed the room's avatar."
-                       (propertize (ement--user-displayname-in room (ement-event-sender event))
-                                   'help-echo (ement-user-id (ement-event-sender event))))
-               'face 'ement-room-membership))
+                       (propertize (ematrix--user-displayname-in room (ematrix-event-sender event))
+                                   'help-echo (ematrix-user-id (ematrix-event-sender event))))
+               'face 'ematrix-room-membership))
             ("m.room.power_levels"
-             (ement-room--format-power-levels-event event room session))
+             (ematrix-room--format-power-levels-event event room session))
             ("m.room.canonical_alias"
-             (ement-room--format-canonical-alias-event event room session))
-            (_ (ement-room-wrap-prefix
+             (ematrix-room--format-canonical-alias-event event room session))
+            (_ (ematrix-room-wrap-prefix
                  (format "[sender:%s type:%s]"
-                         (ement-user-id (ement-event-sender event))
-                         (ement-event-type event))
-                 'help-echo (format "%S" (ement-event-content event)))))
+                         (ematrix-user-id (ematrix-event-sender event))
+                         (ematrix-event-type event))
+                 'help-echo (format "%S" (ematrix-event-content event)))))
           (propertize " "
-                      'display ement-room-event-separator-display-property)))
+                      'display ematrix-room-event-separator-display-property)))
 
-(defun ement-room--format-reactions (event room)
+(defun ematrix-room--format-reactions (event room)
   "Return formatted reactions to EVENT in ROOM."
   ;; TODO: Like other events, pop to a buffer showing the raw reaction events when a key is pressed.
   (cl-labels
       ((format-reaction (ks)
          (pcase-let* ((`(,key . ,senders) ks)
-                      (key (propertize key 'face 'ement-room-reactions-key))
+                      (key (propertize key 'face 'ematrix-room-reactions-key))
                       (count (propertize (format " (%s)"
-                                                 (if (length> senders ement-room-reaction-names-limit)
+                                                 (if (length> senders ematrix-room-reaction-names-limit)
                                                      (length senders)
                                                    (senders-names senders room)))
-                                         'face 'ement-room-reactions))
+                                         'face 'ematrix-room-reactions))
                       (string
                        (propertize (concat key count)
                                    'button '(t)
                                    'category 'default-button
-                                   'action #'ement-room-reaction-button-action
+                                   'action #'ematrix-room-reaction-button-action
                                    'follow-link t
                                    'help-echo (lambda (_window buffer _pos)
                                                 ;; NOTE: If the reaction key string is a Unicode character composed
@@ -4033,50 +4034,50 @@ Formats according to `ement-room-message-format-spec', which see."
                                                 ;; for the tooltip.
                                                 (concat
                                                  (get-char-code-property (string-to-char key) 'name) ": "
-                                                 (senders-names senders (buffer-local-value 'ement-room buffer))))))
-                      (local-user-p (cl-member (ement-user-id (ement-session-user ement-session)) senders
-                                               :key #'ement-user-id :test #'equal)))
+                                                 (senders-names senders (buffer-local-value 'ematrix-room buffer))))))
+                      (local-user-p (cl-member (ematrix-user-id (ematrix-session-user ematrix-session)) senders
+                                               :key #'ematrix-user-id :test #'equal)))
            (when local-user-p
              (add-face-text-property 0 (length string) '(:box (:style pressed-button) :inverse-video t)
                                      nil string))
-           (ement--remove-face-property string 'button)
+           (ematrix--remove-face-property string 'button)
            string))
        (senders-names (senders room)
          (cl-loop for sender in senders
-                  collect (ement--user-displayname-in room sender)
+                  collect (ematrix--user-displayname-in room sender)
                   into names
                   finally return (string-join names ", "))))
-    (if-let* ((reactions (map-elt (ement-event-local event) 'reactions)))
+    (if-let* ((reactions (map-elt (ematrix-event-local event) 'reactions)))
         (cl-loop with keys-senders
                  for reaction in reactions
-                 for key = (map-nested-elt (ement-event-content reaction) '(m.relates_to key))
-                 for sender = (ement-event-sender reaction)
+                 for key = (map-nested-elt (ematrix-event-content reaction) '(m.relates_to key))
+                 for sender = (ematrix-event-sender reaction)
                  do (push sender (alist-get key keys-senders nil nil #'string=))
                  finally do (setf keys-senders (cl-sort keys-senders #'> :key (lambda (pair) (length (cdr pair)))))
                  finally return (concat "\n  " (mapconcat #'format-reaction keys-senders "  ")))
       "")))
 
-(cl-defun ement-room--format-message (event room session &optional (format ement-room-message-format-spec))
+(cl-defun ematrix-room--format-message (event room session &optional (format ematrix-room-message-format-spec))
   "Return EVENT in ROOM on SESSION formatted according to FORMAT.
-Format defaults to `ement-room-message-format-spec', which see."
+Format defaults to `ematrix-room-message-format-spec', which see."
   ;; Bind this locally so formatters can modify it for this call.
-  (let ((ement-room--format-message-margin-p)
-        (left-margin-width ement-room-left-margin-width)
-        (right-margin-width ement-room-right-margin-width))
+  (let ((ematrix-room--format-message-margin-p)
+        (left-margin-width ematrix-room-left-margin-width)
+        (right-margin-width ematrix-room-right-margin-width))
     ;; Copied from `format-spec'.
     (with-current-buffer
-        (or (get-buffer " *ement-room--format-message*")
+        (or (get-buffer " *ematrix-room--format-message*")
             ;; TODO: Kill this buffer when disconnecting from all sessions.
-            (with-current-buffer (get-buffer-create " *ement-room--format-message*")
+            (with-current-buffer (get-buffer-create " *ematrix-room--format-message*")
               (setq buffer-undo-list t)
               (current-buffer)))
       (erase-buffer)
       ;; Pretend this is a room buffer.
-      (setf ement-session session
-            ement-room room)
+      (setf ematrix-session session
+            ematrix-room room)
       ;; HACK: Setting these buffer-locally in a temp buffer is ugly.
-      (setq-local ement-room-left-margin-width left-margin-width)
-      (setq-local ement-room-right-margin-width right-margin-width)
+      (setq-local ematrix-room-left-margin-width left-margin-width)
+      (setq-local ematrix-room-right-margin-width right-margin-width)
       (insert format)
       (goto-char (point-min))
       (while (search-forward "%" nil t)
@@ -4092,7 +4093,7 @@ Format defaults to `ement-room-message-format-spec', which see."
                   ;; We delete the specifier now, because the formatter may change the
                   ;; match data, and we already have what we need.
                   (delete-region (1- (match-beginning 0)) (match-end 0)))
-                 (formatter (or (alist-get spec ement-room-event-formatters)
+                 (formatter (or (alist-get spec ematrix-room-event-formatters)
                                 (error "Invalid format character: `%%%c'" spec)))
                  (val (or (funcall formatter event room session)
                           (let ((print-level 1))
@@ -4104,9 +4105,9 @@ Format defaults to `ement-room-message-format-spec', which see."
             (insert text)))
          (t
           ;; Signal an error on bogus format strings.
-          (error "ement-room--format-message: Invalid format string: %S" format))))
+          (error "ematrix-room--format-message: Invalid format string: %S" format))))
       ;; Propertize margin text.
-      (when ement-room--format-message-wrap-prefix
+      (when ematrix-room--format-message-wrap-prefix
         (when-let* ((wrap-prefix-end (next-single-property-change (point-min) 'wrap-prefix-end)))
           (goto-char wrap-prefix-end)
           (delete-char 1)
@@ -4117,7 +4118,7 @@ Format defaults to `ement-room-message-format-spec', which see."
             ;; body as `line-prefix'.
             (put-text-property (point-min) (point-max) 'wrap-prefix prefix)
             (put-text-property (point) (point-max) 'line-prefix prefix))))
-      (when ement-room--format-message-margin-p
+      (when ematrix-room--format-message-margin-p
         (when-let* ((left-margin-end (next-single-property-change (point-min) 'left-margin-end)))
           (goto-char left-margin-end)
           (delete-char 1)
@@ -4151,10 +4152,10 @@ Format defaults to `ement-room-message-format-spec', which see."
                          'display `((margin right-margin) ,string))))))
       (buffer-string))))
 
-(cl-defun ement-room--format-message-body (event session &key (formatted-p t))
+(cl-defun ematrix-room--format-message-body (event session &key (formatted-p t))
   "Return formatted body of \"m.room.message\" EVENT on SESSION.
 If FORMATTED-P, return the formatted body content, when available."
-  (pcase-let* (((cl-struct ement-event content
+  (pcase-let* (((cl-struct ematrix-event content
                            (unsigned (map ('redacted_by unsigned-redacted-by)))
                            (local (map ('redacted-by local-redacted-by))))
                 event)
@@ -4171,22 +4172,22 @@ If FORMATTED-P, return the formatted body content, when available."
                        (pcase (or new-content-format content-format)
                          ("org.matrix.custom.html"
                           (save-match-data
-                            (ement-room--render-html formatted-body)))
+                            (ematrix-room--render-html formatted-body)))
                          (_ (format "[unknown body format: %s] %s"
                                     (or new-content-format content-format) body)))))
                (appendix (pcase msgtype
                            ;; TODO: Face for m.notices.
                            ((or "m.text" "m.emote" "m.notice") nil)
-                           ("m.image" (ement-room--format-m.image event session))
-                           ("m.file" (ement-room--format-m.file event))
-                           ("m.video" (ement-room--format-m.video event))
-                           ("m.audio" (ement-room--format-m.audio event))
+                           ("m.image" (ematrix-room--format-m.image event session))
+                           ("m.file" (ematrix-room--format-m.file event))
+                           ("m.video" (ematrix-room--format-m.video event))
+                           ("m.audio" (ematrix-room--format-m.audio event))
                            (_ (if (or local-redacted-by unsigned-redacted-by)
                                   nil
                                 (format "[unsupported msgtype: %s]" msgtype ))))))
     (when body
       ;; HACK: Once I got an error when body was nil, so let's avoid that.
-      (setf body (ement-room--linkify-urls body)))
+      (setf body (ematrix-room--linkify-urls body)))
     ;; HACK: Ensure body isn't nil (e.g. redacted messages can have empty bodies).
     (unless body
       (setf body (copy-sequence
@@ -4204,7 +4205,7 @@ If FORMATTED-P, return the formatted body content, when available."
       ;; Message is an edit.
       (setf body (concat body " " (propertize "[edited]" 'face 'font-lock-comment-face))))
     (when (and (or local-redacted-by unsigned-redacted-by)
-               ement-room-hide-redacted-message-content)
+               ematrix-room-hide-redacted-message-content)
       ;; Message is redacted and hiding is enabled: override the body to hide the content.
       ;; (This is a bit of a hack, since we've already prepared the body at this point,
       ;; but retrofitting this into the existing logic is more than I want to do right
@@ -4213,13 +4214,13 @@ If FORMATTED-P, return the formatted body content, when available."
       (setf body "[redacted]"))
     body))
 
-(defconst ement-room--spoiler-overwritten-properties
-  '(button button-data category action mouse-action ement-room--spoiler-data follow-link
+(defconst ematrix-room--spoiler-overwritten-properties
+  '(button button-data category action mouse-action ematrix-room--spoiler-data follow-link
            help-echo mouse-face keymap display)
   "Text properties temporarily overwritten by concealed spoilers.")
 
-(defun ement-room--spoiler-save-properties (beg end)
-  "Return properties Ement will overwrite between BEG and END.
+(defun ematrix-room--spoiler-save-properties (beg end)
+  "Return properties Ematrix will overwrite between BEG and END.
 The returned positions are relative to BEG."
   (let ((pos beg)
         saved)
@@ -4227,7 +4228,7 @@ The returned positions are relative to BEG."
       (let* ((next (next-property-change pos nil end))
              (properties (text-properties-at pos))
              kept)
-        (dolist (property ement-room--spoiler-overwritten-properties)
+        (dolist (property ematrix-room--spoiler-overwritten-properties)
           (when (plist-member properties property)
             (setq kept (plist-put kept property (plist-get properties property)))))
         (when kept
@@ -4235,9 +4236,9 @@ The returned positions are relative to BEG."
         (setq pos next)))
     (nreverse saved)))
 
-(defun ement-room--spoiler-restore-properties (beg end saved)
+(defun ematrix-room--spoiler-restore-properties (beg end saved)
   "Restore SAVED spoiler properties between BEG and END."
-  (remove-list-of-text-properties beg end ement-room--spoiler-overwritten-properties)
+  (remove-list-of-text-properties beg end ematrix-room--spoiler-overwritten-properties)
   (dolist (run saved)
     (pcase-let* ((`(,relative-beg ,relative-end ,properties) run)
                  (run-beg (+ beg relative-beg))
@@ -4245,7 +4246,7 @@ The returned positions are relative to BEG."
       (when (< run-beg run-end)
         (add-text-properties run-beg run-end properties)))))
 
-(defun ement-room--spoiler-mask-line (line reason)
+(defun ematrix-room--spoiler-mask-line (line reason)
   "Return a redaction bar for LINE with optional REASON."
   (let* ((reason (and reason (not (string-empty-p reason)) reason))
          (reason-width (if reason (string-width reason) 0))
@@ -4255,49 +4256,49 @@ The returned positions are relative to BEG."
                    (concat (make-string left ?\s) reason
                            (make-string (- width left reason-width) ?\s))
                  (make-string width ?\s))))
-    (add-face-text-property 0 (length mask) 'ement-room-spoiler nil mask)
+    (add-face-text-property 0 (length mask) 'ematrix-room-spoiler nil mask)
     (when reason
       ;; The button face makes the reason visibly actionable while the spoiler face
       ;; supplies the continuous bar behind it.
       (add-face-text-property left (+ left (length reason)) '(button bold) nil mask))
     mask))
 
-(defun ement-room--spoiler-mask (text reason)
+(defun ematrix-room--spoiler-mask (text reason)
   "Return a redaction bar for spoiler TEXT with optional REASON."
   (let* ((lines (split-string text "\n" nil))
-         (mask (cons (ement-room--spoiler-mask-line (car lines) reason)
+         (mask (cons (ematrix-room--spoiler-mask-line (car lines) reason)
                      (mapcar (lambda (line)
-                               (ement-room--spoiler-mask-line line nil))
+                               (ematrix-room--spoiler-mask-line line nil))
                              (cdr lines)))))
     (mapconcat #'identity mask "\n")))
 
-(defun ement-room--conceal-spoiler (beg end saved mask)
+(defun ematrix-room--conceal-spoiler (beg end saved mask)
   "Conceal spoiler between BEG and END using SAVED properties and MASK."
   (let ((inhibit-read-only t))
     (with-silent-modifications
-      (ement-room--spoiler-restore-properties beg end saved)
+      (ematrix-room--spoiler-restore-properties beg end saved)
       ;; `button-data' changes the argument passed to a button's action, so an underlying
       ;; button must not leak its value into the spoiler button.
       (remove-list-of-text-properties beg end '(button-data))
       (make-text-button beg end
-                        'action #'ement-room--reveal-spoiler
-                        'mouse-action #'ement-room--reveal-spoiler
-                        'ement-room--spoiler-data (list saved mask 0 (- end beg))
+                        'action #'ematrix-room--reveal-spoiler
+                        'mouse-action #'ematrix-room--reveal-spoiler
+                        'ematrix-room--spoiler-data (list saved mask 0 (- end beg))
                         'follow-link t
                         'help-echo "Reveal spoiler"
                         'keymap button-map
                         'mouse-face 'highlight)
       (put-text-property beg end 'display mask))))
 
-(defun ement-room--hide-spoiler (button)
+(defun ematrix-room--hide-spoiler (button)
   "Hide the spoiler represented by revealed BUTTON."
   (pcase-let* ((`(,saved ,mask ,offset ,span-length)
-                (button-get button 'ement-room--spoiler-data))
+                (button-get button 'ematrix-room--spoiler-data))
                (beg (- (button-start button) offset))
                (end (+ beg span-length)))
-    (ement-room--conceal-spoiler beg end saved mask)))
+    (ematrix-room--conceal-spoiler beg end saved mask)))
 
-(defun ement-room--make-rehide-buttons (beg end saved mask)
+(defun ematrix-room--make-rehide-buttons (beg end saved mask)
   "Make non-button text between BEG and END hide the spoiler again."
   (let ((pos beg)
         (span-length (- end beg)))
@@ -4308,30 +4309,30 @@ The returned positions are relative to BEG."
                            (get-text-property pos 'keymap))))
         (unless occupied
           (make-text-button pos next
-                            'action #'ement-room--hide-spoiler
-                            'ement-room--spoiler-data
+                            'action #'ematrix-room--hide-spoiler
+                            'ematrix-room--spoiler-data
                             (list saved mask (- pos beg) span-length)
                             'follow-link t
                             'help-echo "Hide spoiler"))
         (setq pos next)))))
 
-(defun ement-room--reveal-spoiler (button)
+(defun ematrix-room--reveal-spoiler (button)
   "Reveal the spoiler represented by BUTTON."
   (pcase-let* ((`(,saved ,mask ,_offset ,_span-length)
-                (button-get button 'ement-room--spoiler-data))
+                (button-get button 'ematrix-room--spoiler-data))
                (beg (button-start button))
                (end (button-end button))
                (inhibit-read-only t))
     (with-silent-modifications
-      (ement-room--spoiler-restore-properties beg end saved)
-      (ement-room--make-rehide-buttons beg end saved mask))))
+      (ematrix-room--spoiler-restore-properties beg end saved)
+      (ematrix-room--make-rehide-buttons beg end saved mask))))
 
 (declare-function sgml-beginning-of-tag "sgml-mode")
 (declare-function sgml-lexical-context "sgml-mode")
 (defvar sgml-mode-syntax-table)
 (defvar sgml-xml-mode)
 
-(defun ement-room--normalize-spoiler-attributes ()
+(defun ematrix-room--normalize-spoiler-attributes ()
   "Give bare Matrix spoiler attributes an explicit empty value."
   ;; Emacs omits valueless attributes from the DOM returned by `libxml-parse-html-region',
   ;; while Matrix explicitly permits this form.  Use the SGML parser to distinguish
@@ -4369,30 +4370,30 @@ The returned positions are relative to BEG."
               (goto-char end)
               (insert "=\"\"")))))))))
 
-(defun ement-room--shr-render-spoiler (dom reason)
+(defun ematrix-room--shr-render-spoiler (dom reason)
   "Render spoiler span DOM with optional REASON using SHR."
   (let ((beg (point)))
     (shr-generic dom)
     (let ((end (point)))
       (when (< beg end)
-        (let ((saved (ement-room--spoiler-save-properties beg end))
-              (mask (ement-room--spoiler-mask
+        (let ((saved (ematrix-room--spoiler-save-properties beg end))
+              (mask (ematrix-room--spoiler-mask
                      (buffer-substring-no-properties beg end) reason)))
-          (ement-room--conceal-spoiler beg end saved mask))))))
+          (ematrix-room--conceal-spoiler beg end saved mask))))))
 
-(defun ement-room--render-html (string)
+(defun ematrix-room--render-html (string)
   "Return rendered version of HTML STRING.
 HTML is rendered to Emacs text using `shr-insert-document'."
   (with-current-buffer
-      (or (get-buffer " *ement-room--render-html*")
+      (or (get-buffer " *ematrix-room--render-html*")
           ;; TODO: Kill this buffer when disconnecting from all sessions.
-          (with-current-buffer (get-buffer-create " *ement-room--render-html*")
+          (with-current-buffer (get-buffer-create " *ematrix-room--render-html*")
             (setq buffer-undo-list t)
             (current-buffer)))
     (erase-buffer)
     (insert string)
     (save-excursion
-      (ement-room--normalize-spoiler-attributes)
+      (ematrix-room--normalize-spoiler-attributes)
       ;; NOTE: We workaround `shr`'s not indenting the blockquote properly (it
       ;; doesn't seem to compensate for the margin).  I don't know exactly how
       ;; `shr-tag-blockquote' and `shr-mark-fill' and `shr-fill-line' and
@@ -4400,7 +4401,7 @@ HTML is rendered to Emacs text using `shr-insert-document'."
       ;; seems to work.  It even seems to work properly when a window is
       ;; resized (i.e. the wrapping is adjusted automatically by redisplay
       ;; rather than requiring the message to be re-rendered to HTML).
-      (let ((shr-use-fonts ement-room-use-variable-pitch)
+      (let ((shr-use-fonts ematrix-room-use-variable-pitch)
             ;; Bind to variables to avoid unknown-function linting errors.
             (old-blockquote-fn (symbol-function 'shr-tag-blockquote))
             (old-span-fn (symbol-function 'shr-tag-span)))
@@ -4412,28 +4413,28 @@ HTML is rendered to Emacs text using `shr-insert-document'."
                        (add-text-properties beg (point-max)
                                             '( wrap-prefix "    "
                                                line-prefix "    "))
-                       ;; NOTE: We use our own gv, `ement-text-property'; very convenient.
-                       (add-face-text-property beg (point-max) 'ement-room-quote 'append))))
+                       ;; NOTE: We use our own gv, `ematrix-text-property'; very convenient.
+                       (add-face-text-property beg (point-max) 'ematrix-room-quote 'append))))
                   ((symbol-function 'shr-tag-span)
                    (lambda (dom)
                      (if-let* ((spoiler-attribute
                                (assq 'data-mx-spoiler (dom-attributes dom))))
-                         (ement-room--shr-render-spoiler dom (cdr spoiler-attribute))
+                         (ematrix-room--shr-render-spoiler dom (cdr spoiler-attribute))
                        (funcall old-span-fn dom)))))
           (shr-insert-document
            (libxml-parse-html-region (point-min) (point-max))))))
     (string-trim (buffer-substring (point) (point-max)))))
 
-(cl-defun ement-room--event-mentions-user-p (event user &optional (room ement-room))
+(cl-defun ematrix-room--event-mentions-user-p (event user &optional (room ematrix-room))
   "Return non-nil if EVENT in ROOM mentions USER.
 When present, use the explicit m.mentions user IDs.  Otherwise,
 match non-empty names at word boundaries in the plain-text body."
-  (pcase-let* (((cl-struct ement-event content) event)
+  (pcase-let* (((cl-struct ematrix-event content) event)
                ((map body) content))
     (if (assq 'm.mentions content)
         ;; An empty mentions object explicitly means no users were mentioned.
         (seq-contains-p (map-nested-elt content '(m.mentions user_ids))
-                        (ement-user-id user))
+                        (ematrix-user-id user))
       ;; Do not search formatted_body: tag names and attributes are not mentions.
       (when (stringp body)
         (cl-labels ((matches-body-p (string)
@@ -4445,11 +4446,11 @@ match non-empty names at word boundaries in the plain-text body."
                          body))))
           ;; Keep the username fallback for older events, but do not match it
           ;; inside words (e.g. username "i" in "This is fine").
-          (or (matches-body-p (ement-user-username user))
-              (matches-body-p (ement--user-displayname-in room user))
-              (matches-body-p (ement-user-id user))))))))
+          (or (matches-body-p (ematrix-user-username user))
+              (matches-body-p (ematrix--user-displayname-in room user))
+              (matches-body-p (ematrix-user-id user))))))))
 
-(defun ement-room--linkify-urls (string)
+(defun ematrix-room--linkify-urls (string)
   "Return STRING with URLs in it made clickable."
   ;; Is there an existing Emacs function to do this?  I couldn't find one.
   ;; Yes, maybe: `goto-address-mode'.  TODO: Try goto-address-mode.
@@ -4472,16 +4473,16 @@ match non-empty names at word boundaries in the plain-text body."
 ;; unknown.  So we have to set the help-echo to a string rather than a function.  But the
 ;; function may be useful in the future, so leaving it commented for now.
 
-;; (defun ement-room--user-help-echo (window _object pos)
+;; (defun ematrix-room--user-help-echo (window _object pos)
 ;;   "Return user ID string for POS in WINDOW.
-;; For use as a `help-echo' function on `ement-user' headings."
+;; For use as a `help-echo' function on `ematrix-user' headings."
 ;;   (let ((data (with-selected-window window
-;;                 (ewoc-data (ewoc-locate ement-ewoc pos)))))
+;;                 (ewoc-data (ewoc-locate ematrix-ewoc pos)))))
 ;;     (cl-typecase data
-;;       (ement-event (ement-user-id (ement-event-sender data)))
-;;       (ement-user (ement-user-id data)))))
+;;       (ematrix-event (ematrix-user-id (ematrix-event-sender data)))
+;;       (ematrix-user (ematrix-user-id data)))))
 
-(defun ement-room--user-color (user)
+(defun ematrix-room--user-color (user)
   "Return a color in which to display USER's messages."
   (cl-labels ((relative-luminance (rgb)
                 ;; Copy of `modus-themes-wcag-formula', an elegant
@@ -4507,8 +4508,8 @@ match non-empty names at word boundaries in the plain-text body."
                            ;; Avoid infinite loop in case of weirdness
                            ;; by returning color as a fallback.
                            finally return (or new-color color)))))
-    (let* ((id (ement-user-id user))
-           (id-hash (float (+ (abs (sxhash id)) ement-room-prism-color-adjustment)))
+    (let* ((id (ematrix-user-id user))
+           (id-hash (float (+ (abs (sxhash id)) ematrix-room-prism-color-adjustment)))
            ;; TODO: Wrap-around the value to get the color I want.
            (ratio (/ id-hash (float most-positive-fixnum)))
            (color-num (round (* (* 255 255 255) ratio)))
@@ -4516,8 +4517,8 @@ match non-empty names at word boundaries in the plain-text body."
                             (/ (float (ash (logand color-num 65280) -8)) 255)
                             (/ (float (ash (logand color-num 16711680) -16)) 255)))
            (background-rgb (color-name-to-rgb (face-background 'default))))
-      (when (< (contrast-ratio color-rgb background-rgb) ement-room-prism-minimum-contrast)
-        (setf color-rgb (increase-contrast color-rgb background-rgb ement-room-prism-minimum-contrast
+      (when (< (contrast-ratio color-rgb background-rgb) ematrix-room-prism-minimum-contrast)
+        (setf color-rgb (increase-contrast color-rgb background-rgb ematrix-room-prism-minimum-contrast
                                            (color-name-to-rgb (face-foreground 'default)))))
       (apply #'color-rgb-to-hex (append color-rgb (list 2))))))
 
@@ -4525,23 +4526,23 @@ match non-empty names at word boundaries in the plain-text body."
 
 ;; Compose messages in a separate buffer, like `org-edit-special'.
 
-(defvar-local ement-room-compose-buffer nil
+(defvar-local ematrix-room-compose-buffer nil
   "Non-nil in buffers that are composing a message to a room.")
 
-(cl-defun ement-room-compose-message (room session &key body)
+(cl-defun ematrix-room-compose-message (room session &key body)
   "Compose a message to ROOM on SESSION.
 Interactively, with prefix, prompt for room and session,
 otherwise use current room.  With BODY, use it as the initial
 message contents."
   (interactive
-   (ement-with-room-and-session
-     (list ement-room ement-session)))
-  (let* ((compose-buffer (generate-new-buffer (format "*Ement compose: %s*" (ement--room-display-name ement-room))))
-         (send-message-filter ement-room-send-message-filter))
-    (ement-room-compose-highlight compose-buffer)
+   (ematrix-with-room-and-session
+     (list ematrix-room ematrix-session)))
+  (let* ((compose-buffer (generate-new-buffer (format "*Ematrix compose: %s*" (ematrix--room-display-name ematrix-room))))
+         (send-message-filter ematrix-room-send-message-filter))
+    (ematrix-room-compose-highlight compose-buffer)
     (with-current-buffer compose-buffer
-      (ement-room-init-compose-buffer room session)
-      (setf ement-room-send-message-filter send-message-filter)
+      (ematrix-room-init-compose-buffer room session)
+      (setf ematrix-room-send-message-filter send-message-filter)
       ;; TODO: Make mode configurable.
       (when body
         (insert body))
@@ -4551,85 +4552,85 @@ message contents."
       ;;               ;; HACK: Since `org-mode' kills buffer-local variables we need, we add
       ;;               ;; buffer-local advice to prevent that from happening in case a user enables it.
       ;;               (lambda (&rest _ignore)
-      ;;                 (message "Use `ement-room-compose-org' to activate Org in this buffer")))
+      ;;                 (message "Use `ematrix-room-compose-org' to activate Org in this buffer")))
 
-      ;; NOTE: Surprisingly, we don't run this hook in `ement-room-init-compose-buffer',
+      ;; NOTE: Surprisingly, we don't run this hook in `ematrix-room-init-compose-buffer',
       ;; because if a function in that hook calls the init function (like
-      ;; `ement-room-compose-org' does), it makes `run-hooks' recursive.  As long as this
+      ;; `ematrix-room-compose-org' does), it makes `run-hooks' recursive.  As long as this
       ;; is the only function that makes the compose buffer, and as long as none of the
       ;; hooks do anything that activating `org-mode' nullifies, this should be okay...
-      (run-hooks 'ement-room-compose-hook))
+      (run-hooks 'ematrix-room-compose-hook))
     ;; Display the compose buffer.  This might obscure the room buffer's window
     ;; point, so minimise the amount of scrolling which occurs to restore that
     ;; to a visible position.
-    (pop-to-buffer compose-buffer ement-room-compose-buffer-display-action)
-    (unless ement-room-compose-buffer-window-auto-height
+    (pop-to-buffer compose-buffer ematrix-room-compose-buffer-display-action)
+    (unless ematrix-room-compose-buffer-window-auto-height
       (let ((scroll-conservatively 101))
         (redisplay)))))
 
-(defun ement-room-compose-edit (event room session body)
+(defun ematrix-room-compose-edit (event room session body)
   "Edit EVENT in ROOM on SESSION to have new BODY, using a compose buffer.
 The message must be one sent by the local user."
-  ;; See also `ement-room-edit-message'.
+  ;; See also `ematrix-room-edit-message'.
   (interactive (cl-destructuring-bind (event body)
-                   (ement-room-edit-message-prepare)
-                 (list event ement-room ement-session body)))
-  (cl-assert (ement-event-p event)) (cl-assert room) (cl-assert session)
-  (let ((ement-room-editing-event event))
-    (ement-room-with-highlighted-event-at (point)
-      (ement-room-compose-message room session :body body))))
+                   (ematrix-room-edit-message-prepare)
+                 (list event ematrix-room ematrix-session body)))
+  (cl-assert (ematrix-event-p event)) (cl-assert room) (cl-assert session)
+  (let ((ematrix-room-editing-event event))
+    (ematrix-room-with-highlighted-event-at (point)
+      (ematrix-room-compose-message room session :body body))))
 
-(defun ement-room-compose-reply (event)
+(defun ematrix-room-compose-reply (event)
   "Write and send a reply to EVENT, using a compose buffer.
 Interactively, to event at point."
-  ;; See also `ement-room-write-reply'.
-  (interactive (progn (cl-assert ement-ewoc)
-                      (list (ewoc-data (ewoc-locate ement-ewoc)))))
-  (cl-assert ement-room) (cl-assert ement-session) (cl-assert (ement-event-p event))
-  (let ((ement-room-replying-to-event event))
-    (ement-room-with-highlighted-event-at (point)
-      (ement-room-compose-message ement-room ement-session))))
+  ;; See also `ematrix-room-write-reply'.
+  (interactive (progn (cl-assert ematrix-ewoc)
+                      (list (ewoc-data (ewoc-locate ematrix-ewoc)))))
+  (cl-assert ematrix-room) (cl-assert ematrix-session) (cl-assert (ematrix-event-p event))
+  (let ((ematrix-room-replying-to-event event))
+    (ematrix-room-with-highlighted-event-at (point)
+      (ematrix-room-compose-message ematrix-room ematrix-session))))
 
-(defun ement-room-compose-from-minibuffer ()
+(defun ematrix-room-compose-from-minibuffer ()
   "Edit the current message in a compose buffer.
 To be called from a minibuffer opened from
-`ement-room-read-string'."
+`ematrix-room-read-string'."
   (interactive)
-  (cl-assert (minibufferp)) (cl-assert ement-room) (cl-assert ement-session)
+  (cl-assert (minibufferp)) (cl-assert ematrix-room) (cl-assert ematrix-session)
   ;; TODO: When requiring Emacs 27, use `letrec'.
   ;; HACK: I can't seem to find a better way to do this, to exit the minibuffer without exiting this command too.
   (let* ((body (minibuffer-contents))
-         (compose-fn-symbol (gensym (format "ement-compose-%s" (or (ement-room-canonical-alias ement-room)
-                                                                   (ement-room-id ement-room)))))
+         (compose-fn-symbol (gensym (format "ematrix-compose-%s" (or (ematrix-room-canonical-alias ematrix-room)
+                                                                   (ematrix-room-id ematrix-room)))))
          (input-method current-input-method) ; Capture this value from the minibuffer.
-         (send-message-filter ement-room-send-message-filter)
-         (replying-to-event ement-room-replying-to-event)
-         (editing-event ement-room-editing-event)
+         (send-message-filter ematrix-room-send-message-filter)
+         (replying-to-event ematrix-room-replying-to-event)
+         (editing-event ematrix-room-editing-event)
          (compose-fn (lambda ()
                        ;; HACK: Since exiting the minibuffer restores the previous window configuration,
                        ;; we have to do some magic to get the new compose buffer to appear.
                        ;; TODO: Use letrec with Emacs 27.
                        (remove-hook 'minibuffer-exit-hook compose-fn-symbol)
                        ;; FIXME: Probably need to unintern the symbol.
-                       (ement-room-compose-message ement-room ement-session :body body)
+                       (ematrix-room-compose-message ematrix-room ematrix-session :body body)
 		       ;; FIXME: This doesn't propagate the send-message-filter to the minibuffer.
-                       (setf ement-room-send-message-filter send-message-filter)
-                       (setq-local ement-room-replying-to-event replying-to-event
-                                   ement-room-editing-event editing-event)
+                       (setf ematrix-room-send-message-filter send-message-filter)
+                       (setq-local ematrix-room-replying-to-event replying-to-event
+                                   ematrix-room-editing-event editing-event)
                        (cond (replying-to-event
                               (setq-local header-line-format
                                           (concat header-line-format
                                                   (format " (Replying to message from %s)"
-                                                          (ement--user-displayname-in
-                                                           ement-room (ement-event-sender replying-to-event))))))
+                                                          (ematrix--user-displayname-in
+                                                           ematrix-room (ematrix-event-sender replying-to-event))))))
                              (editing-event
                               (setq-local header-line-format (concat header-line-format " (Editing message)"))))
                        (let* ((compose-buffer (current-buffer))
-                              (show-buffer-fn-symbol (gensym "ement-show-compose-buffer"))
+                              (show-buffer-fn-symbol (gensym "ematrix-show-compose-buffer"))
                               (show-buffer-fn (lambda ()
                                                 (remove-hook 'window-configuration-change-hook show-buffer-fn-symbol)
                                                 ;; FIXME: Probably need to unintern the symbol.
-                                                (pop-to-buffer compose-buffer ement-room-compose-buffer-display-action)
+                                                (pop-to-buffer compose-buffer ematrix-room-compose-buffer-display-action)
                                                 (set-input-method input-method))))
                          (fset show-buffer-fn-symbol show-buffer-fn)
                          (add-hook 'window-configuration-change-hook show-buffer-fn-symbol)))))
@@ -4640,7 +4641,7 @@ To be called from a minibuffer opened from
     (deactivate-input-method)
     (abort-recursive-edit)))
 
-(defun ement-room-compose-buffer-string-trimmed ()
+(defun ematrix-room-compose-buffer-string-trimmed ()
   "Like `buffer-string' trimmed with `string-trim'."
   (save-excursion
     (save-restriction
@@ -4652,175 +4653,175 @@ To be called from a minibuffer opened from
                       (skip-chars-backward " \t\r\n")
                       (point))))))
 
-(defun ement-room-compose-send-prepare ()
-  "Bindings for `ement-room-compose-send' and `ement-room-compose-send-direct'."
-  (cl-assert ement-room-compose-buffer)
-  (cl-assert ement-room) (cl-assert ement-session)
+(defun ematrix-room-compose-send-prepare ()
+  "Bindings for `ematrix-room-compose-send' and `ematrix-room-compose-send-direct'."
+  (cl-assert ematrix-room-compose-buffer)
+  (cl-assert ematrix-room) (cl-assert ematrix-session)
   ;; Capture the necessary values from the compose buffer before killing it and
   ;; switching back to the room buffer.  Return the values as a list.
-  (let ((body (ement-room-compose-buffer-string-trimmed))
+  (let ((body (ematrix-room-compose-buffer-string-trimmed))
         (input-method current-input-method)
-        (send-message-filter ement-room-send-message-filter)
-        (replying-to-event ement-room-replying-to-event)
-        (editing-event ement-room-editing-event)
-        (room ement-room)
-        (session ement-session))
-    (ement-room-compose-buffer-quit-restore-window)
-    (ement-view-room room session)
-    (add-to-history 'ement-room-message-history body)
+        (send-message-filter ematrix-room-send-message-filter)
+        (replying-to-event ematrix-room-replying-to-event)
+        (editing-event ematrix-room-editing-event)
+        (room ematrix-room)
+        (session ematrix-session))
+    (ematrix-room-compose-buffer-quit-restore-window)
+    (ematrix-view-room room session)
+    (add-to-history 'ematrix-room-message-history body)
     (list body input-method send-message-filter replying-to-event editing-event room session)))
 
-(defun ement-room-compose-send ()
+(defun ematrix-room-compose-send ()
   "Prompt to send the current compose buffer's contents.
-To be called from an `ement-room-compose' buffer.
-See also `ement-room-compose-send-direct'."
+To be called from an `ematrix-room-compose' buffer.
+See also `ematrix-room-compose-send-direct'."
   (interactive)
   (cl-destructuring-bind (body input-method send-message-filter
                                replying-to-event editing-event room session)
-      (ement-room-compose-send-prepare)
-    (let* ((prompt (format "Send message (%s): " (ement-room-display-name room)))
+      (ematrix-room-compose-send-prepare)
+    (let* ((prompt (format "Send message (%s): " (ematrix-room-display-name room)))
            (current-input-method input-method) ; Bind around read-string call.
-           (ement-room-send-message-filter send-message-filter)
+           (ematrix-room-send-message-filter send-message-filter)
            (body (if (or editing-event replying-to-event)
-                     (let ((pos (ewoc-location (ement-room--ewoc-last-matching ement-ewoc
+                     (let ((pos (ewoc-location (ematrix-room--ewoc-last-matching ematrix-ewoc
                                                  (lambda (data)
                                                    (eq data (or editing-event
                                                                 replying-to-event)))))))
-                       (ement-room-with-highlighted-event-at pos
-                         (ement-room-read-string prompt body 'ement-room-message-history
+                       (ematrix-room-with-highlighted-event-at pos
+                         (ematrix-room-read-string prompt body 'ematrix-room-message-history
                                                  nil 'inherit-input-method)))
-                   (ement-room-read-string prompt body 'ement-room-message-history
+                   (ematrix-room-read-string prompt body 'ematrix-room-message-history
                                            nil 'inherit-input-method))))
       (if editing-event
-          (ement-room-edit-message (ement--original-event-for editing-event session)
+          (ematrix-room-edit-message (ematrix--original-event-for editing-event session)
                                    room session body)
-        (ement-room-send-message room session
+        (ematrix-room-send-message room session
                                  :body body
                                  :replying-to-event (and replying-to-event
-                                                         (ement--original-event-for
+                                                         (ematrix--original-event-for
                                                           replying-to-event session)))))))
 
-(defun ement-room-compose-send-direct ()
+(defun ematrix-room-compose-send-direct ()
   "Directly send the current compose buffer's contents.
-To be called from an `ement-room-compose' buffer.
-See also `ement-room-compose-send'."
+To be called from an `ematrix-room-compose' buffer.
+See also `ematrix-room-compose-send'."
   (interactive)
   (cl-destructuring-bind (body _input-method send-message-filter
                                replying-to-event editing-event room session)
-      (ement-room-compose-send-prepare)
-    (let ((ement-room-send-message-filter send-message-filter))
+      (ematrix-room-compose-send-prepare)
+    (let ((ematrix-room-send-message-filter send-message-filter))
       (if editing-event
-          (ement-room-edit-message (ement--original-event-for editing-event session)
+          (ematrix-room-edit-message (ematrix--original-event-for editing-event session)
                                    room session body)
-        (ement-room-send-message room session
+        (ematrix-room-send-message room session
                                  :body body
                                  :replying-to-event (and replying-to-event
-                                                         (ement--original-event-for
+                                                         (ematrix--original-event-for
                                                           replying-to-event session)))))))
 
-(defun ement-room-compose-abort (&optional no-history)
+(defun ematrix-room-compose-abort (&optional no-history)
   "Kill the compose buffer and window.
-With prefix arg NO-HISTORY, do not add to `ement-room-message-history'."
+With prefix arg NO-HISTORY, do not add to `ematrix-room-message-history'."
   (interactive "P")
-  (let ((body (ement-room-compose-buffer-string-trimmed))
-        (room ement-room))
+  (let ((body (ematrix-room-compose-buffer-string-trimmed))
+        (room ematrix-room))
     (unless no-history
-      (add-to-history 'ement-room-message-history body))
-    (ement-room-compose-buffer-quit-restore-window)
+      (add-to-history 'ematrix-room-message-history body))
+    (ematrix-room-compose-buffer-quit-restore-window)
     ;; Make sure we end up with the associated room buffer selected.
     (when-let* ((win (catch 'room-win
                       (walk-windows
                        (lambda (win)
                          (with-selected-window win
-                           (and (derived-mode-p 'ement-room-mode)
-                                (bound-and-true-p ement-room)
-                                (eq ement-room room)
+                           (and (derived-mode-p 'ematrix-room-mode)
+                                (bound-and-true-p ematrix-room)
+                                (eq ematrix-room room)
                                 (throw 'room-win win))))))))
       (select-window win))))
 
-(defun ement-room-compose-abort-no-history ()
+(defun ematrix-room-compose-abort-no-history ()
   "Kill the compose buffer and window without adding to the history."
   (interactive)
-  (ement-room-compose-abort t))
+  (ematrix-room-compose-abort t))
 
-(defun ement-room-init-compose-buffer (room session)
+(defun ematrix-room-init-compose-buffer (room session)
   "Set up the current buffer as a compose buffer.
 Sets ROOM and SESSION buffer-locally, binds `save-buffer' in
 a copy of the local keymap, and sets `header-line-format'."
   ;; Using a macro for this seems awkward but necessary.
-  (setq-local ement-room room)
-  (setq-local ement-session session)
-  (setq-local ement-room-replying-to-event ement-room-replying-to-event)
-  (setq-local ement-room-editing-event ement-room-editing-event)
-  (setf ement-room-compose-buffer t)
+  (setq-local ematrix-room room)
+  (setq-local ematrix-session session)
+  (setq-local ematrix-room-replying-to-event ematrix-room-replying-to-event)
+  (setq-local ematrix-room-editing-event ematrix-room-editing-event)
+  (setf ematrix-room-compose-buffer t)
   (setq-local completion-at-point-functions
-              (append '(ement-room--complete-members-at-point ement-room--complete-rooms-at-point)
+              (append '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point)
                       completion-at-point-functions))
-  (setq-local dabbrev-select-buffers-function #'ement-compose-dabbrev-select-buffers
-              dabbrev-friend-buffer-function #'ement-room-mode-p)
+  (setq-local dabbrev-select-buffers-function #'ematrix-compose-dabbrev-select-buffers
+              dabbrev-friend-buffer-function #'ematrix-room-mode-p)
   (setq-local yank-excluded-properties
               (append '(line-prefix wrap-prefix)
                       (default-value 'yank-excluded-properties)))
-  (add-hook 'isearch-mode-hook 'ement-room-compose-history-isearch-setup nil t)
+  (add-hook 'isearch-mode-hook 'ematrix-room-compose-history-isearch-setup nil t)
   ;; FIXME: Compose with local map?
   (use-local-map (if (current-local-map)
                      (copy-keymap (current-local-map))
                    (make-sparse-keymap)))
-  ;; When `ement-room-self-insert-mode' is enabled, deleting the final character of the
+  ;; When `ematrix-room-self-insert-mode' is enabled, deleting the final character of the
   ;; message aborts and kills the compose buffer.
   (local-set-key [remap delete-backward-char]
-                 `(menu-item "" ement-room-compose-abort-no-history
+                 `(menu-item "" ematrix-room-compose-abort-no-history
                              :filter ,(lambda (cmd)
-                                        (and ement-room-self-insert-mode
+                                        (and ematrix-room-self-insert-mode
                                              (<= (buffer-size) 1)
                                              (save-restriction (widen) (eobp))
                                              cmd))))
-  (local-set-key [remap save-buffer] #'ement-room-dispatch-send-message)
-  (local-set-key (kbd "C-c C-k") #'ement-room-compose-abort)
-  (local-set-key (kbd "M-p") #'ement-room-compose-history-prev-message)
-  (local-set-key (kbd "M-n") #'ement-room-compose-history-next-message)
-  (local-set-key (kbd "M-r") #'ement-room-compose-history-isearch-backward)
-  (local-set-key (kbd "C-M-r") #'ement-room-compose-history-isearch-backward-regexp)
+  (local-set-key [remap save-buffer] #'ematrix-room-dispatch-send-message)
+  (local-set-key (kbd "C-c C-k") #'ematrix-room-compose-abort)
+  (local-set-key (kbd "M-p") #'ematrix-room-compose-history-prev-message)
+  (local-set-key (kbd "M-n") #'ematrix-room-compose-history-next-message)
+  (local-set-key (kbd "M-r") #'ematrix-room-compose-history-isearch-backward)
+  (local-set-key (kbd "C-M-r") #'ematrix-room-compose-history-isearch-backward-regexp)
   (setq header-line-format
         (concat (substitute-command-keys
-                 (format " Press \\[save-buffer] to send message to room (%s), or \\[ement-room-compose-abort] to cancel."
-                         (ement-room-display-name room)))
-                (cond (ement-room-replying-to-event
+                 (format " Press \\[save-buffer] to send message to room (%s), or \\[ematrix-room-compose-abort] to cancel."
+                         (ematrix-room-display-name room)))
+                (cond (ematrix-room-replying-to-event
                        (format " (Replying to message from %s)"
-                               (ement--user-displayname-in
-                                ement-room (ement-event-sender
-                                            ement-room-replying-to-event))))
-                      (ement-room-editing-event
+                               (ematrix--user-displayname-in
+                                ematrix-room (ematrix-event-sender
+                                            ematrix-room-replying-to-event))))
+                      (ematrix-room-editing-event
                        " (Editing message)"))))
   ;; Adjust the window height automatically.
-  (when ement-room-compose-buffer-window-auto-height
+  (when ematrix-room-compose-buffer-window-auto-height
     (add-hook 'post-command-hook
-              #'ement-room-compose-buffer-window-auto-height nil :local)
+              #'ematrix-room-compose-buffer-window-auto-height nil :local)
     ;; Our `window-min-height' comprises header & mode line + body lines.
     (setq-local window-min-height
-                (+ 2 (if ement-room-compose-buffer-window-auto-height-min
-                         (max 1 ement-room-compose-buffer-window-auto-height-min)
+                (+ 2 (if ematrix-room-compose-buffer-window-auto-height-min
+                         (max 1 ematrix-room-compose-buffer-window-auto-height-min)
                        1)))
-    (when ement-room-compose-buffer-window-auto-height-fixed
+    (when ematrix-room-compose-buffer-window-auto-height-fixed
       (setq-local window-size-fixed
-                  ement-room-compose-buffer-window-auto-height-fixed))
+                  ematrix-room-compose-buffer-window-auto-height-fixed))
     ;; The following helps when `window--sanitize-window-sizes' adjusts all
     ;; windows in a frame (e.g. when splitting windows), as otherwise any
     ;; existing compose buffer windows are liable to be resized line-wise,
     ;; resulting in excess padding being introduced.
-    (when ement-room-compose-buffer-window-auto-height-pixelwise
+    (when ematrix-room-compose-buffer-window-auto-height-pixelwise
       (setq-local window-resize-pixelwise t)))
   ;; Other compose buffer window behaviours.
   (add-hook 'window-state-change-functions
-            #'ement-room-compose-buffer-window-state-change-handler nil :local)
+            #'ematrix-room-compose-buffer-window-state-change-handler nil :local)
   (add-hook 'window-buffer-change-functions
-            #'ement-room-compose-buffer-window-buffer-change-handler nil :local))
+            #'ematrix-room-compose-buffer-window-buffer-change-handler nil :local))
 
-(defun ement-room-compose-buffer-window-auto-height ()
+(defun ematrix-room-compose-buffer-window-auto-height ()
   "Ensure that the compose buffer displays the whole message.
 
 Called via `post-command-hook' if option
-`ement-room-compose-buffer-window-auto-height' is non-nil."
+`ematrix-room-compose-buffer-window-auto-height' is non-nil."
   ;; We use `post-command-hook' (rather than, say, `after-change-functions'),
   ;; because the required window height might change for reasons other than text
   ;; editing (e.g. changes to the window's width or the font size).
@@ -4830,10 +4831,10 @@ Called via `post-command-hook' if option
   ;; itself didn't change.
   ;;
   ;; The following may also clear the cache in order to force a recalculation:
-  ;; - `ement-room-compose-buffer-window-state-change-handler'
-  ;; - `ement-room-compose-buffer-window-buffer-change-handler'
+  ;; - `ematrix-room-compose-buffer-window-state-change-handler'
+  ;; - `ematrix-room-compose-buffer-window-buffer-change-handler'
   ;;
-  ;; Global mutex `ement-room-compose-buffer-window-auto-height-resizing-p'
+  ;; Global mutex `ematrix-room-compose-buffer-window-auto-height-resizing-p'
   ;; ensures that we cannot run recursively.  We also resize only the selected
   ;; window, even if there are compose buffers displayed in other windows which
   ;; might also be affected.  This conservative approach can prevent desirable
@@ -4854,7 +4855,7 @@ Called via `post-command-hook' if option
   ;; vast majority of situations.
 
   ;; Skip resizing if we are being called recursively...
-  (unless (or (bound-and-true-p ement-room-compose-buffer-window-auto-height-resizing-p)
+  (unless (or (bound-and-true-p ematrix-room-compose-buffer-window-auto-height-resizing-p)
               ;; ...or there are no other windows to resize...
               (window-full-height-p)
               ;; ...or we have just switched to this buffer from another buffer
@@ -4862,7 +4863,7 @@ Called via `post-command-hook' if option
               (and (window-old-buffer)
                    (not (eq (window-old-buffer) (current-buffer)))))
     ;; Manipulate the window body height.
-    (let* ((pixelwise (and ement-room-compose-buffer-window-auto-height-pixelwise
+    (let* ((pixelwise (and ematrix-room-compose-buffer-window-auto-height-pixelwise
                            (display-graphic-p)))
            (lineheight (and pixelwise (default-line-height)))
            (buflines (max 1 (count-screen-lines nil nil t)))
@@ -4870,17 +4871,17 @@ Called via `post-command-hook' if option
                       (* buflines lineheight)
                     buflines))
            (wcache (window-parameter
-                    nil 'ement-room-compose-buffer-window-auto-height-cache)))
+                    nil 'ematrix-room-compose-buffer-window-auto-height-cache)))
       ;; Do nothing if the desired height has not changed.
       (unless (and wcache (eql cache wcache))
         ;; Otherwise resize the window...
         (set-window-parameter
-         nil 'ement-room-compose-buffer-window-auto-height-cache cache)
-        (let* ((ement-room-compose-buffer-window-auto-height-resizing-p t)
-               (minheight (if ement-room-compose-buffer-window-auto-height-min
-                              (max 1 ement-room-compose-buffer-window-auto-height-min)
+         nil 'ematrix-room-compose-buffer-window-auto-height-cache cache)
+        (let* ((ematrix-room-compose-buffer-window-auto-height-resizing-p t)
+               (minheight (if ematrix-room-compose-buffer-window-auto-height-min
+                              (max 1 ematrix-room-compose-buffer-window-auto-height-min)
                             1))
-               (maxheight ement-room-compose-buffer-window-auto-height-max)
+               (maxheight ematrix-room-compose-buffer-window-auto-height-max)
                (maxlines (or (and maxheight (min buflines maxheight))
                              buflines))
                (reqlines (max maxlines minheight)))
@@ -4919,7 +4920,7 @@ Called via `post-command-hook' if option
           (let ((scroll-conservatively 101))
             (redisplay)))))))
 
-(defun ement-room-compose-buffer-window-state-change-handler (win)
+(defun ematrix-room-compose-buffer-window-state-change-handler (win)
   "Called via buffer-local `window-state-change-functions' in compose buffers.
 
 Called for any window WIN showing a compose buffer if that window
@@ -4932,7 +4933,7 @@ other than the auto-height feature resizes the window.  We simply
 flush the auto-height cache, thus ensuring the required height is
 recalculated on the next cycle).
 
-See also `ement-room-compose-buffer-window-buffer-change-handler'."
+See also `ematrix-room-compose-buffer-window-buffer-change-handler'."
   ;; Ignore the window state changes triggered by our auto-height resizing.
   ;;
   ;; Also do nothing if the state change is for the selected window, as
@@ -4941,15 +4942,15 @@ See also `ement-room-compose-buffer-window-buffer-change-handler'."
   ;; from elsewhere.  This means we skip the case whereby the selected
   ;; window has just switched to the compose buffer, and so we use
   ;; `window-buffer-change-functions' as well to capture that case.
-  ;; (See `ement-room-compose-buffer-window-buffer-change-handler'.)
-  (when ement-room-compose-buffer-window-auto-height
-    (unless (or (bound-and-true-p ement-room-compose-buffer-window-auto-height-resizing-p)
+  ;; (See `ematrix-room-compose-buffer-window-buffer-change-handler'.)
+  (when ematrix-room-compose-buffer-window-auto-height
+    (unless (or (bound-and-true-p ematrix-room-compose-buffer-window-auto-height-resizing-p)
                 (eq win (selected-window)))
       ;; Clear the auto-height cache for this window.
       (set-window-parameter
-       win 'ement-room-compose-buffer-window-auto-height-cache nil))))
+       win 'ematrix-room-compose-buffer-window-auto-height-cache nil))))
 
-(defun ement-room-compose-buffer-window-buffer-change-handler (win)
+(defun ematrix-room-compose-buffer-window-buffer-change-handler (win)
   "Called via buffer-local `window-buffer-change-functions' in compose buffers.
 
 Called for any window WIN showing a compose buffer if that window
@@ -4961,37 +4962,37 @@ recalculated on the next cycle.
 
 Also detect whether a composer buffer's window was created for
 that purpose, as this information affects the behaviour of
-`ement-room-compose-buffer-quit-restore-window'.
+`ematrix-room-compose-buffer-quit-restore-window'.
 
-See also `ement-room-compose-buffer-window-state-change-handler'."
+See also `ematrix-room-compose-buffer-window-state-change-handler'."
   (with-selected-window win
-    (when ement-room-compose-buffer-window-auto-height
+    (when ematrix-room-compose-buffer-window-auto-height
       ;; Clear the auto-height cache for this window.
       (set-window-parameter
-       win 'ement-room-compose-buffer-window-auto-height-cache nil))
+       win 'ematrix-room-compose-buffer-window-auto-height-cache nil))
     ;; Establish whether we've processed this window before, and whether it was
     ;; created to display a compose buffer.  We set a window property the first
     ;; time that we see the window, so if it's set at all, we've seen it before.
-    (unless (assq 'ement-room-compose-buffer-window-created-p (window-parameters win))
+    (unless (assq 'ematrix-room-compose-buffer-window-created-p (window-parameters win))
       ;; If the window has never shown any other buffer, then it was created
       ;; specifically to display a compose buffer.
       (let ((created-for-compose-p (set-window-parameter
-                                    win 'ement-room-compose-buffer-window-created-p
+                                    win 'ematrix-room-compose-buffer-window-created-p
                                     (not (window-prev-buffers win)))))
-        ;; Process `ement-room-compose-buffer-window-dedicated' when the compose
+        ;; Process `ematrix-room-compose-buffer-window-dedicated' when the compose
         ;; buffer is first displayed in this window, to decide whether the
         ;; window should be dedicated to the buffer.
-        (when (cl-case ement-room-compose-buffer-window-dedicated
+        (when (cl-case ematrix-room-compose-buffer-window-dedicated
                 (created created-for-compose-p)
-                (auto-height ement-room-compose-buffer-window-auto-height)
+                (auto-height ematrix-room-compose-buffer-window-auto-height)
                 (delete nil)
-                (t ement-room-compose-buffer-window-dedicated))
+                (t ematrix-room-compose-buffer-window-dedicated))
           (set-window-dedicated-p win t))))))
 
-(defun ement-room-compose-buffer-quit-restore-window ()
+(defun ematrix-room-compose-buffer-quit-restore-window ()
   "Kill the current compose buffer and deal appropriately with its window.
 
-The default `ement-room-compose-buffer-window-dedicated' value
+The default `ematrix-room-compose-buffer-window-dedicated' value
 ensures that the window is dedicated and therefore that it will
 be deleted.
 
@@ -4999,112 +5000,112 @@ A non-dedicated window which has displayed another buffer at any
 point will not be deleted."
   ;; N.b. This function exists primarily for documentation purposes,
   ;; to clarify the side-effect of using a dedicated window.
-  (when (eq ement-room-compose-buffer-window-dedicated 'delete)
+  (when (eq ematrix-room-compose-buffer-window-dedicated 'delete)
     ;; `quit-restore-window' always deletes a dedicated window.
     (set-window-dedicated-p nil t))
   (quit-restore-window nil 'kill))
 
 (declare-function dabbrev--select-buffers "dabbrev")
 
-(defun ement-compose-dabbrev-select-buffers ()
+(defun ematrix-compose-dabbrev-select-buffers ()
   "Used as `dabbrev-select-buffers-function' in compose buffers."
   (let ((buflist (dabbrev--select-buffers))
-        (roombuf (map-elt (ement-room-local ement-room) 'buffer)))
+        (roombuf (map-elt (ematrix-room-local ematrix-room) 'buffer)))
     (if (and roombuf (buffer-live-p roombuf))
         (cons roombuf (delq roombuf buflist))
       buflist)))
 
-(defun ement-room-mode-p (buffer)
-  "Non-nil if BUFFER has `ement-room-mode' as its major mode.
+(defun ematrix-room-mode-p (buffer)
+  "Non-nil if BUFFER has `ematrix-room-mode' as its major mode.
 Used with `dabbrev-friend-buffer-function'."
   (with-current-buffer buffer
-    (derived-mode-p 'ement-room-mode)))
+    (derived-mode-p 'ematrix-room-mode)))
 
 ;;; Message history for compose buffers.  Isearch code is derived from comint.el.
 
-(defvar-local ement-room--compose-message-history-index -1)
-(defvar-local ement-room--compose-message-history-initial "")
-(defvar-local ement-room--compose-history-isearch nil)
+(defvar-local ematrix-room--compose-message-history-index -1)
+(defvar-local ematrix-room--compose-message-history-initial "")
+(defvar-local ematrix-room--compose-history-isearch nil)
 
-(defun ement-room-compose-message-history-insert (hist-pos &optional with-message)
+(defun ematrix-room-compose-message-history-insert (hist-pos &optional with-message)
   "Insert text of the absolute history position HIST-POS."
   ;; Store the not-from-history buffer message.
-  (when (< ement-room--compose-message-history-index 0)
-    (setq ement-room--compose-message-history-initial
-          (ement-room-compose-buffer-string-trimmed)))
+  (when (< ematrix-room--compose-message-history-index 0)
+    (setq ematrix-room--compose-message-history-initial
+          (ematrix-room-compose-buffer-string-trimmed)))
   ;; Update the index.
-  (setq ement-room--compose-message-history-index (or hist-pos -1))
+  (setq ematrix-room--compose-message-history-index (or hist-pos -1))
   (when (and with-message hist-pos (>= hist-pos 0))
     (let ((message-log-max nil))
       (message "History item %d" hist-pos)))
   ;; Update the buffer.
   (erase-buffer)
-  (insert (if (< ement-room--compose-message-history-index 0)
-              ement-room--compose-message-history-initial
-            (or (nth ement-room--compose-message-history-index
-                     ement-room-message-history)
-                (format "[invalid ement message history element %d]"
-                        ement-room--compose-message-history-index)))))
+  (insert (if (< ematrix-room--compose-message-history-index 0)
+              ematrix-room--compose-message-history-initial
+            (or (nth ematrix-room--compose-message-history-index
+                     ematrix-room-message-history)
+                (format "[invalid ematrix message history element %d]"
+                        ematrix-room--compose-message-history-index)))))
 
-(defun ement-room-compose-history-prev-message (arg)
+(defun ematrix-room-compose-history-prev-message (arg)
   "Cycle backward through message history, after saving current message.
 With a numeric prefix ARG, go back ARG messages."
   (interactive "*p")
-  (let ((len (length ement-room-message-history)))
+  (let ((len (length ematrix-room-message-history)))
     ;; Valid index values: -1 <= idx < len.
     (cond ((<= len 0)
            (user-error "Empty message history"))
           ((eql arg 0)) ;; No-op.
-          ((and (> arg 0) (>= ement-room--compose-message-history-index (1- len)))
+          ((and (> arg 0) (>= ematrix-room--compose-message-history-index (1- len)))
            (user-error "Beginning of history; no preceding item"))
-          ((and (< arg 0) (< ement-room--compose-message-history-index 0))
+          ((and (< arg 0) (< ematrix-room--compose-message-history-index 0))
            (user-error "End of history; no next item"))
           (t
            ;; It's still possible to move in the specified direction.
-           (ement-room-compose-message-history-insert
-            (let ((hist-pos (+ arg ement-room--compose-message-history-index)))
+           (ematrix-room-compose-message-history-insert
+            (let ((hist-pos (+ arg ematrix-room--compose-message-history-index)))
               (cond ((>= hist-pos len) (1- len))
                     ((< hist-pos -1) -1)
                     (t hist-pos)))
             :with-message)))))
 
-(defun ement-room-compose-history-next-message (arg)
+(defun ematrix-room-compose-history-next-message (arg)
   "Cycle forward through message history, after saving current message.
 With a numeric prefix ARG, go forward ARG messages."
   (interactive "*p")
-  (ement-room-compose-history-prev-message (- arg)))
+  (ematrix-room-compose-history-prev-message (- arg)))
 
-(defun ement-room-compose-history-isearch-backward ()
+(defun ematrix-room-compose-history-isearch-backward ()
   "Search for a string in the message history using Isearch.
 Use \\[isearch-backward] and \\[isearch-forward] to continue searching."
   (interactive)
-  (setq ement-room--compose-history-isearch t)
+  (setq ematrix-room--compose-history-isearch t)
   (isearch-backward nil t))
 
-(defun ement-room-compose-history-isearch-backward-regexp ()
+(defun ematrix-room-compose-history-isearch-backward-regexp ()
   "Search for a regular expression in the message history using Isearch.
 Use \\[isearch-backward] and \\[isearch-forward] to continue searching."
   (interactive)
-  (setq ement-room--compose-history-isearch t)
+  (setq ematrix-room--compose-history-isearch t)
   (isearch-backward-regexp nil t))
 
-(defun ement-room-compose-history-isearch-setup ()
-  "Set up Isearch to search `ement-room-message-history'.
-Intended to be added to `isearch-mode-hook' in an ement compose buffer."
-  (when (eq ement-room--compose-history-isearch t)
+(defun ematrix-room-compose-history-isearch-setup ()
+  "Set up Isearch to search `ematrix-room-message-history'.
+Intended to be added to `isearch-mode-hook' in an ematrix compose buffer."
+  (when (eq ematrix-room--compose-history-isearch t)
     (setq isearch-message-prefix-add "history ")
     (setq-local isearch-search-fun-function
-                #'ement-room-compose-history-isearch-search)
+                #'ematrix-room-compose-history-isearch-search)
     (setq-local isearch-message-function
-                #'ement-room-compose-history-isearch-message)
+                #'ematrix-room-compose-history-isearch-message)
     (setq-local isearch-wrap-function
-                #'ement-room-compose-history-isearch-wrap)
+                #'ematrix-room-compose-history-isearch-wrap)
     (setq-local isearch-push-state-function
-                #'ement-room-compose-history-isearch-push-state)
+                #'ematrix-room-compose-history-isearch-push-state)
     (setq-local isearch-lazy-count nil)
-    (add-hook 'isearch-mode-end-hook 'ement-room-compose-history-isearch-end nil t)))
+    (add-hook 'isearch-mode-end-hook 'ematrix-room-compose-history-isearch-end nil t)))
 
-(defun ement-room-compose-history-isearch-end ()
+(defun ematrix-room-compose-history-isearch-end ()
   "Clean up the buffer after terminating Isearch.
 Called via `isearch-mode-end-hook'."
   (setq isearch-message-prefix-add nil)
@@ -5114,16 +5115,16 @@ Called via `isearch-mode-end-hook'."
   ;; Force isearch to not change mark.
   (setq isearch-opoint (point))
   (kill-local-variable 'isearch-lazy-count)
-  (remove-hook 'isearch-mode-end-hook 'ement-room-compose-history-isearch-end t)
+  (remove-hook 'isearch-mode-end-hook 'ematrix-room-compose-history-isearch-end t)
   (unless isearch-suspended
-    (setq ement-room--compose-history-isearch nil)))
+    (setq ematrix-room--compose-history-isearch nil)))
 
-(defun ement-room-compose-history-isearch-search ()
+(defun ematrix-room-compose-history-isearch-search ()
   "Return the search function for Isearch in message history.
 This function is used as the value of `isearch-search-fun-function'."
-  #'ement-room-compose-history-isearch-function)
+  #'ematrix-room-compose-history-isearch-function)
 
-(defun ement-room-compose-history-isearch-function (string bound noerror)
+(defun ematrix-room-compose-history-isearch-function (string bound noerror)
   "Isearch in message history."
   (let ((search-fun
 	 ;; Use standard functions to search within message text
@@ -5140,92 +5141,92 @@ This function is used as the value of `isearch-search-fun-function'."
 	   (progn
 	     (while (not found)
 	       (if isearch-forward
-		   (ement-room-compose-history-next-message 1)
-		 (ement-room-compose-history-prev-message 1))
+		   (ematrix-room-compose-history-next-message 1)
+		 (ematrix-room-compose-history-prev-message 1))
                (goto-char (if isearch-forward (point-min) (point-max)))
 	       (setq isearch-barrier (point)
                      isearch-opoint (point))
 	       ;; After putting the next/prev history element, search the string in
-               ;; them again, until `ement-room-compose-history-next-message' or
-	       ;; `ement-room-compose-history-prev-message' raises an error at the
+               ;; them again, until `ematrix-room-compose-history-next-message' or
+	       ;; `ematrix-room-compose-history-prev-message' raises an error at the
 	       ;; beginning/end of history.
 	       (setq found (funcall search-fun string nil noerror)))
 	     ;; Return point of the new search result.
 	     (point))
 	 ;; Return nil on any isearch errors, including the "no next/preceding item"
-         ;; user-errors signalled from `ement-room-compose-history-prev-message'.
+         ;; user-errors signalled from `ematrix-room-compose-history-prev-message'.
          (error nil))))))
 
-(defun ement-room-compose-history-isearch-message (&optional c-q-hack ellipsis)
+(defun ematrix-room-compose-history-isearch-message (&optional c-q-hack ellipsis)
   "Display the isearch message.
 This function is used as the value of `isearch-message-function'."
   (setq isearch-message-prefix-add
         (if (and isearch-success
                  (not isearch-error)
-                 (>= ement-room--compose-message-history-index 0))
+                 (>= ematrix-room--compose-message-history-index 0))
             (format "history item %d: "
-                    ement-room--compose-message-history-index)
+                    ematrix-room--compose-message-history-index)
           "history "))
   (isearch-message c-q-hack ellipsis))
 
-(defun ement-room-compose-history-isearch-wrap ()
+(defun ematrix-room-compose-history-isearch-wrap ()
   "Wrap the history search when search fails.
 Move point to the first history element for a forward search,
 or to the last history element for a backward search.
 This function is used as the value of `isearch-wrap-function'."
-  ;; When `ement-room-compose-history-isearch-search' fails on reaching the
+  ;; When `ematrix-room-compose-history-isearch-search' fails on reaching the
   ;; beginning/end of the history, wrap the search to the first/last
   ;; input history element.
-  (ement-room-compose-message-history-insert
+  (ematrix-room-compose-message-history-insert
    (if isearch-forward
-       (1- (length ement-room-message-history))
+       (1- (length ematrix-room-message-history))
      -1))
   (goto-char (if isearch-forward (point-min) (point-max))))
 
-(defun ement-room-compose-history-isearch-push-state ()
+(defun ematrix-room-compose-history-isearch-push-state ()
   "Save a function restoring the state of input history search.
-Save `ement-room--compose-message-history-index' to the additional state parameter
+Save `ematrix-room--compose-message-history-index' to the additional state parameter
 in the search status stack.
 This function is used as the value of `isearch-push-state-function'."
-  (let ((index ement-room--compose-message-history-index))
+  (let ((index ematrix-room--compose-message-history-index))
     (lambda (cmd)
-      (ement-room-compose-history-isearch-pop-state cmd index))))
+      (ematrix-room-compose-history-isearch-pop-state cmd index))))
 
-(defun ement-room-compose-history-isearch-pop-state (_cmd hist-pos)
+(defun ematrix-room-compose-history-isearch-pop-state (_cmd hist-pos)
   "Restore the input history search state.
 Go to the history element by the absolute history position HIST-POS.
-See `ement-room-compose-history-isearch-push-state'."
-  (ement-room-compose-message-history-insert hist-pos))
+See `ematrix-room-compose-history-isearch-push-state'."
+  (ematrix-room-compose-message-history-insert hist-pos))
 
 ;;;;; Widgets
 
 (require 'widget)
 
-(define-widget 'ement-room-membership 'item
+(define-widget 'ematrix-room-membership 'item
   "Widget for membership events."
   ;; FIXME: This makes it hard to add a timestamp according to the buffer's message format spec.
   ;; NOTE: The widget needs something before and after "%v" to correctly apply the
-  ;; `ement-room-membership' face. We could use a zero-width space, but that won't work on
+  ;; `ematrix-room-membership' face. We could use a zero-width space, but that won't work on
   ;; a TTY. So we use a regular space but replace it with nothing with a display spec.
   :format (let ((zws (propertize " " 'display "")))
             (concat "%{" zws "%v" zws "%}"))
-  :sample-face 'ement-room-membership
+  :sample-face 'ematrix-room-membership
   :value-create (lambda (widget)
                   (pcase-let* ((event (widget-value widget)))
-                    (insert (ement-room-wrap-prefix
-                              (ement-room--format-member-event event ement-room))))))
+                    (insert (ematrix-room-wrap-prefix
+                              (ematrix-room--format-member-event event ematrix-room))))))
 
-(defun ement-room--format-member-event (event room)
+(defun ematrix-room--format-member-event (event room)
   "Return formatted string for \"m.room.member\" EVENT in ROOM."
   ;; SPEC: Section 9.3.4: "m.room.member".
-  (pcase-let* (((cl-struct ement-event sender state-key
+  (pcase-let* (((cl-struct ematrix-event sender state-key
                            (content (map reason ('avatar_url new-avatar-url)
                                          ('membership new-membership) ('displayname new-displayname)))
                            (unsigned (map ('prev_content (map ('avatar_url old-avatar-url)
                                                               ('membership prev-membership)
                                                               ('displayname prev-displayname))))))
                 event)
-               (sender-name (ement--user-displayname-in ement-room sender)))
+               (sender-name (ematrix--user-displayname-in ematrix-room sender)))
     (cl-macrolet ((nes (var)
                     ;; For "non-empty-string".  Needed because the displayname can be
                     ;; an empty string, but apparently is never null.  (Note that the
@@ -5235,7 +5236,7 @@ See `ement-room-compose-history-isearch-push-state'."
                        ,var))
                   (sender-name-id-string ()
                     `(propertize sender-name
-                                 'help-echo (ement-user-id sender)))
+                                 'help-echo (ematrix-user-id sender)))
                   (new-displayname-sender-name-state-key-string ()
                     `(propertize (or (nes new-displayname) (nes sender-name) (nes state-key))
                                  'help-echo state-key))
@@ -5244,7 +5245,7 @@ See `ement-room-compose-history-isearch-push-state'."
                                  'help-echo state-key))
                   (prev-displayname-id-string ()
                     `(propertize (or prev-displayname sender-name)
-                                 'help-echo (ement-user-id sender))))
+                                 'help-echo (ematrix-user-id sender))))
       (pcase-exhaustive new-membership
         ("invite"
          (pcase prev-membership
@@ -5263,7 +5264,7 @@ See `ement-room-compose-history-isearch-push-state'."
            ("join"
             (cond ((not (equal new-displayname prev-displayname))
                    (propertize (format "%s changed name to %s"
-                                       prev-displayname (or new-displayname (ement--user-displayname-in room sender)))
+                                       prev-displayname (or new-displayname (ematrix--user-displayname-in room sender)))
                                'help-echo state-key))
                   ((not (equal new-avatar-url old-avatar-url))
                    (format "%s changed avatar"
@@ -5283,7 +5284,7 @@ See `ement-room-compose-history-isearch-push-state'."
          (pcase prev-membership
            ("invite"
             (pcase state-key
-              ((pred (equal (ement-user-id sender)))
+              ((pred (equal (ematrix-user-id sender)))
                (format "%s rejected invitation"
                        (sender-name-id-string)))
               (_ (format "%s revoked %s's invitation"
@@ -5291,7 +5292,7 @@ See `ement-room-compose-history-isearch-push-state'."
                          (new-displayname-sender-name-state-key-string)))))
            ("join"
             (pcase state-key
-              ((pred (equal (ement-user-id sender)))
+              ((pred (equal (ematrix-user-id sender)))
                (format "%s left%s"
                        (prev-displayname-id-string)
                        (if reason
@@ -5338,23 +5339,23 @@ See `ement-room-compose-history-isearch-push-state'."
 
 ;; NOTE: Widgets are only currently used for single membership events, not grouped ones.
 
-(defun ement-room--format-membership-events (struct room)
+(defun ematrix-room--format-membership-events (struct room)
   "Return string for STRUCT in ROOM.
-STRUCT should be an `ement-room-membership-events' struct."
+STRUCT should be an `ematrix-room-membership-events' struct."
   (cl-labels ((event-user (event)
-                (propertize (if-let* ((user (gethash (ement-event-state-key event) ement-users)))
-                                (ement--user-displayname-in room user)
-                              (ement-event-state-key event))
-                            'help-echo (concat (ement-room--format-member-event event room)
-                                               " <" (ement-event-state-key event) ">")))
+                (propertize (if-let* ((user (gethash (ematrix-event-state-key event) ematrix-users)))
+                                (ematrix--user-displayname-in room user)
+                              (ematrix-event-state-key event))
+                            'help-echo (concat (ematrix-room--format-member-event event room)
+                                               " <" (ematrix-event-state-key event) ">")))
               (old-membership (event)
-                (map-nested-elt (ement-event-unsigned event) '(prev_content membership)))
+                (map-nested-elt (ematrix-event-unsigned event) '(prev_content membership)))
               (new-membership (event)
-                (alist-get 'membership (ement-event-content event))))
-    (pcase-let* (((cl-struct ement-room-membership-events events) struct))
+                (alist-get 'membership (ematrix-event-content event))))
+    (pcase-let* (((cl-struct ematrix-room-membership-events events) struct))
       (pcase (length events)
-        (0 (warn "No events in `ement-room-membership-events' struct"))
-        (1 (ement-room--format-member-event (car events) room))
+        (0 (warn "No events in `ematrix-room-membership-events' struct"))
+        (1 (ematrix-room--format-member-event (car events) room))
         (_ (let* ((left-events (cl-remove-if-not (lambda (event)
                                                    (and (equal "leave" (new-membership event))
                                                         (not (member (old-membership event) '("ban" "invite")))))
@@ -5385,8 +5386,8 @@ STRUCT should be an `ement-room-membership-events' struct."
                   (kicked-events (cl-remove-if-not (lambda (event)
                                                      (and (equal "join" (old-membership event))
                                                           (equal "leave" (new-membership event))
-                                                          (not (equal (ement-user-id (ement-event-sender event))
-                                                                      (ement-event-state-key event)))))
+                                                          (not (equal (ematrix-user-id (ematrix-event-sender event))
+                                                                      (ematrix-event-state-key event)))))
                                                    events))
                   (kick-and-ban-events (cl-remove-if-not (lambda (event)
                                                            (and (equal "join" (old-membership event))
@@ -5395,57 +5396,57 @@ STRUCT should be an `ement-room-membership-events' struct."
                   (rename-events (cl-remove-if-not (lambda (event)
                                                      (and (equal "join" (old-membership event))
                                                           (equal "join" (new-membership event))
-                                                          (equal (alist-get 'avatar_url (ement-event-content event))
-                                                                 (map-nested-elt (ement-event-unsigned event)
+                                                          (equal (alist-get 'avatar_url (ematrix-event-content event))
+                                                                 (map-nested-elt (ematrix-event-unsigned event)
                                                                                  '(prev_content avatar_url)))))
                                                    events))
                   (avatar-events (cl-remove-if-not (lambda (event)
                                                      (and (equal "join" (old-membership event))
                                                           (equal "join" (new-membership event))
-                                                          (not (equal (alist-get 'avatar_url (ement-event-content event))
-                                                                      (map-nested-elt (ement-event-unsigned event)
+                                                          (not (equal (alist-get 'avatar_url (ematrix-event-content event))
+                                                                      (map-nested-elt (ematrix-event-unsigned event)
                                                                                       '(prev_content avatar_url))))))
                                                    events))
                   join-and-leave-events rejoin-and-leave-events kicked-and-rejoined-events)
              ;; Remove apparent duplicates between join/rejoin events.
              (setf join-events (cl-delete-if (lambda (event)
-                                               (cl-find (ement-event-state-key event) rejoin-events
-                                                        :test #'equal :key #'ement-event-state-key))
+                                               (cl-find (ematrix-event-state-key event) rejoin-events
+                                                        :test #'equal :key #'ematrix-event-state-key))
                                              join-events)
                    rejoin-events (cl-delete-if (lambda (event)
-                                                 (cl-find (ement-event-state-key event) join-events
-                                                          :test #'equal :key #'ement-event-state-key))
+                                                 (cl-find (ematrix-event-state-key event) join-events
+                                                          :test #'equal :key #'ematrix-event-state-key))
                                                rejoin-events)
                    join-and-leave-events (cl-loop for join-event in join-events
-                                                  for left-event = (cl-find (ement-event-state-key join-event) left-events
-                                                                            :test #'equal :key #'ement-event-state-key)
+                                                  for left-event = (cl-find (ematrix-event-state-key join-event) left-events
+                                                                            :test #'equal :key #'ematrix-event-state-key)
                                                   when left-event
                                                   collect left-event
-                                                  and do (setf join-events (cl-delete (ement-event-state-key join-event) join-events
-                                                                                      :test #'equal :key #'ement-event-state-key)
-                                                               left-events (cl-delete (ement-event-state-key left-event) left-events
-                                                                                      :test #'equal :key #'ement-event-state-key)))
+                                                  and do (setf join-events (cl-delete (ematrix-event-state-key join-event) join-events
+                                                                                      :test #'equal :key #'ematrix-event-state-key)
+                                                               left-events (cl-delete (ematrix-event-state-key left-event) left-events
+                                                                                      :test #'equal :key #'ematrix-event-state-key)))
                    kicked-and-rejoined-events (cl-loop for rejoin-event in rejoin-events
-                                                       for kicked-event = (cl-find (ement-event-state-key rejoin-event) kicked-events
-                                                                                   :test #'equal :key #'ement-event-state-key)
+                                                       for kicked-event = (cl-find (ematrix-event-state-key rejoin-event) kicked-events
+                                                                                   :test #'equal :key #'ematrix-event-state-key)
                                                        when kicked-event collect kicked-event
-                                                       and do (setf rejoin-events (cl-delete (ement-event-state-key kicked-event) rejoin-events
-                                                                                             :test #'equal :key #'ement-event-state-key)
-                                                                    left-events (cl-delete (ement-event-state-key kicked-event) left-events
-                                                                                           :test #'equal :key #'ement-event-state-key)))
+                                                       and do (setf rejoin-events (cl-delete (ematrix-event-state-key kicked-event) rejoin-events
+                                                                                             :test #'equal :key #'ematrix-event-state-key)
+                                                                    left-events (cl-delete (ematrix-event-state-key kicked-event) left-events
+                                                                                           :test #'equal :key #'ematrix-event-state-key)))
                    rejoin-and-leave-events (cl-loop for rejoin-event in rejoin-events
-                                                    for left-event = (cl-find (ement-event-state-key rejoin-event) left-events
-                                                                              :test #'equal :key #'ement-event-state-key)
+                                                    for left-event = (cl-find (ematrix-event-state-key rejoin-event) left-events
+                                                                              :test #'equal :key #'ematrix-event-state-key)
                                                     when left-event
                                                     collect left-event
                                                     and do (setf rejoin-events (cl-delete
-                                                                                (ement-event-state-key rejoin-event) rejoin-events
-                                                                                :test #'equal :key #'ement-event-state-key)
-                                                                 left-events (cl-delete (ement-event-state-key left-event) left-events
-                                                                                        :test #'equal :key #'ement-event-state-key))))
+                                                                                (ematrix-event-state-key rejoin-event) rejoin-events
+                                                                                :test #'equal :key #'ematrix-event-state-key)
+                                                                 left-events (cl-delete (ematrix-event-state-key left-event) left-events
+                                                                                        :test #'equal :key #'ematrix-event-state-key))))
              (format "Membership: %s."
                      (string-join (cl-loop for (type . events)
-                                           in (ement-alist "rejoined" rejoin-events
+                                           in (ematrix-alist "rejoined" rejoin-events
                                                            "joined" join-events
                                                            "left" left-events
                                                            "joined and left" join-and-leave-events
@@ -5460,7 +5461,7 @@ STRUCT should be an `ement-room-membership-events' struct."
                                                            "changed avatar" avatar-events)
                                            for users = (mapcar #'event-user
                                                                (cl-delete-duplicates
-                                                                events :key #'ement-event-state-key))
+                                                                events :key #'ematrix-event-state-key))
                                            for number = (length users)
                                            when events
                                            collect (format "%s %s (%s)" number
@@ -5474,21 +5475,21 @@ STRUCT should be an `ement-room-membership-events' struct."
 
 (require 'image)
 
-(defvar ement-room-image-keymap
+(defvar ematrix-room-image-keymap
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map image-map)
-    (define-key map (kbd "M-RET") #'ement-room-image-scale)
-    (define-key map (kbd "RET") #'ement-room-image-show)
-    (define-key map [mouse-1] #'ement-room-image-scale-mouse)
-    (define-key map [double-mouse-1] #'ement-room-image-show-mouse)
+    (define-key map (kbd "M-RET") #'ematrix-room-image-scale)
+    (define-key map (kbd "RET") #'ematrix-room-image-show)
+    (define-key map [mouse-1] #'ematrix-room-image-scale-mouse)
+    (define-key map [double-mouse-1] #'ematrix-room-image-show-mouse)
     map)
   "Keymap for images in room buffers.")
 
-(defgroup ement-room-images nil
+(defgroup ematrix-room-images nil
   "Showing images in rooms."
-  :group 'ement-room)
+  :group 'ematrix-room)
 
-(defcustom ement-room-images t
+(defcustom ematrix-room-images t
   "Download and show images in messages, avatars, etc."
   :type 'boolean
   :set (lambda (option value)
@@ -5498,37 +5499,37 @@ STRUCT should be an `ement-room-membership-events' struct."
              (set-default option value)
            (set-default option nil)
            (when (and value (display-images-p))
-             (display-warning 'ement "This Emacs was not built with ImageMagick support, nor does it support Cairo/XRender scaling, so images can't be displayed in Ement")))))
+             (display-warning 'ematrix "This Emacs was not built with ImageMagick support, nor does it support Cairo/XRender scaling, so images can't be displayed in Ematrix")))))
 
-(defcustom ement-room-image-thumbnail-height 0.2
+(defcustom ematrix-room-image-thumbnail-height 0.2
   "Scale thumbnail images to this multiple of the window body height.
 Should be a number between 0 and 1.
-See also `ement-room-image-thumbnail-height-min'."
+See also `ematrix-room-image-thumbnail-height-min'."
   :type '(number :tag "Multiple of the window body height"))
 
-(defcustom ement-room-image-thumbnail-height-min 30
+(defcustom ematrix-room-image-thumbnail-height-min 30
   "Minimum height in pixels when scaling thumbnail images.
-See also `ement-room-image-thumbnail-height'."
+See also `ematrix-room-image-thumbnail-height'."
   :type 'natnum)
 
-(defcustom ement-room-image-initial-height ement-room-image-thumbnail-height
+(defcustom ematrix-room-image-initial-height ematrix-room-image-thumbnail-height
   "Limit images' initial display height.
 If a number, it should be no larger than 1 (because Emacs can't
 display images larger than the window body height)."
   :type '(choice (const :tag "Use full window height (or width)" nil)
                  (number :tag "Multiple of the window body height")))
 
-(defcustom ement-room-image-margin 5
+(defcustom ematrix-room-image-margin 5
   "How many pixels to add as an extra margin around the image."
   :type 'natnum)
 
-(defcustom ement-room-image-relief 2
+(defcustom ematrix-room-image-relief 2
   "Width in pixels of shadow rectangle around the image.
 If negative, shadows are drawn so that the image appears as a
 pressed button; otherwise, it appears as an unpressed button."
   :type 'integer)
 
-(defun ement-room-image-scale-mouse (event)
+(defun ematrix-room-image-scale-mouse (event)
   "Toggle scale of image at mouse EVENT.
 Scale image to fit within the window's body.  If image is already
 fit to the window, reduce its max-height to 10% of the window's
@@ -5537,14 +5538,14 @@ height."
   (let* ((pos (event-start event))
          (window (posn-window pos)))
     (with-selected-window window
-      (ement-room-image-scale (posn-point pos)))))
+      (ematrix-room-image-scale (posn-point pos)))))
 
-(defun ement-room-image-scale (pos)
+(defun ematrix-room-image-scale (pos)
   "Toggle scale of image at POS.
 Scale image to fit the window body.  If the image already fits
 the window body, reduce its max-height in accordance with user
-options `ement-room-image-thumbnail-height' and
-`ement-room-image-thumbnail-height-min'."
+options `ematrix-room-image-thumbnail-height' and
+`ematrix-room-image-thumbnail-height-min'."
   (interactive "d")
   (pcase-let* ((image (get-text-property pos 'display))
                (max-height (image-property image :max-height))
@@ -5558,10 +5559,10 @@ options `ement-room-image-thumbnail-height' and
                ;; See <https://github.com/alphapapa/ement.el/issues/39>.
                (new-height (if use-window-body-size
                                window-height
-                             (max ement-room-image-thumbnail-height-min
+                             (max ematrix-room-image-thumbnail-height-min
                                   ;; Emacs doesn't like floats as the max-height.
                                   (truncate (* window-height
-                                               ement-room-image-thumbnail-height))))))
+                                               ematrix-room-image-thumbnail-height))))))
     (when (fboundp 'imagemagick-types)
       ;; Only do this when ImageMagick is supported.
       ;; FIXME: When requiring Emacs 27+, remove this (I guess?).
@@ -5577,24 +5578,24 @@ options `ement-room-image-thumbnail-height' and
         (setf (image-property image :relief) nil
               (image-property image :margin) nil
               (window-start) pos)
-      (setf (image-property image :relief) ement-room-image-relief
-            (image-property image :margin) ement-room-image-margin))))
+      (setf (image-property image :relief) ematrix-room-image-relief
+            (image-property image :margin) ematrix-room-image-margin))))
 
-(defun ement-room-image-show-mouse (event)
+(defun ematrix-room-image-show-mouse (event)
   "Show image at mouse EVENT in a new buffer."
   (interactive "e")
   (let* ((pos (event-start event))
          (window (posn-window pos)))
     (with-selected-window window
-      (ement-room-image-show (posn-point pos)))))
+      (ematrix-room-image-show (posn-point pos)))))
 
-(defun ement-room-image-show (pos)
+(defun ematrix-room-image-show (pos)
   "Show image at POS in a new buffer."
   (interactive "d")
   (pcase-let* ((image (copy-sequence (get-text-property pos 'display)))
-               (ement-event (ewoc-data (ewoc-locate ement-ewoc pos)))
-               ((cl-struct ement-event id) ement-event)
-               (buffer-name (format "*Ement image: %s*" id)))
+               (ematrix-event (ewoc-data (ewoc-locate ematrix-ewoc pos)))
+               ((cl-struct ematrix-event id) ematrix-event)
+               (buffer-name (format "*Ematrix image: %s*" id)))
     (when (fboundp 'imagemagick-types)
       ;; Only do this when ImageMagick is supported.
       ;; FIXME: When requiring Emacs 27+, remove this (I guess?).
@@ -5611,30 +5612,30 @@ options `ement-room-image-thumbnail-height' and
                    '((display-buffer-pop-up-frame
                       (pop-up-frame-parameters . ((fullscreen . t) (maximized . t))))))))
 
-(cl-defun ement-room--image-download (event session &key then else (authenticatedp t))
+(cl-defun ematrix-room--image-download (event session &key then else (authenticatedp t))
   "Download image EVENT on SESSION and call THEN, else ELSE.
 If AUTHENTICATEDP, send authenticated request to new
 endpoint (Matrix 1.11, MSC3911); otherwise send old-style,
 unauthenticated request to old endpoint."
   (declare (indent defun))
-  (pcase-let* (((cl-struct ement-event content) event)
+  (pcase-let* (((cl-struct ematrix-event content) event)
                ((map ('url mxc)) content))
-    (ement--media-request mxc session :then then :else else
-      :queue ement-images-queue :authenticatedp authenticatedp)))
+    (ematrix--media-request mxc session :then then :else else
+      :queue ematrix-images-queue :authenticatedp authenticatedp)))
 
-(defun ement-room--format-m.image (event session)
+(defun ematrix-room--format-m.image (event session)
   "Return \"m.image\" EVENT on SESSION formatted as a string.
-When `ement-room-images' is non-nil, also download it and then
+When `ematrix-room-images' is non-nil, also download it and then
 show it in the buffer."
-  (pcase-let* (((cl-struct ement-event (local event-local)) event)
+  (pcase-let* (((cl-struct ematrix-event (local event-local)) event)
                ;; HACK: Get the room's buffer from the variable (the current buffer
                ;; will be a temp formatting buffer when this is called, but it still
-               ;; inherits the `ement-room' variable from the room buffer, thankfully).
-               ((cl-struct ement-room local) ement-room)
+               ;; inherits the `ematrix-room' variable from the room buffer, thankfully).
+               ((cl-struct ematrix-room local) ematrix-room)
                ((map buffer) local)
                ;; TODO: Thumbnail support.
                ((map image) event-local)
-               (then (apply-partially #'ement-room--m.image-callback event ement-room))
+               (then (apply-partially #'ematrix-room--m.image-callback event ematrix-room))
                (else (lambda (plz-error)
                        "Handle PLZ-ERROR for a failed request to download an image."
                        (pcase-let* (((cl-struct plz-error response
@@ -5660,10 +5661,10 @@ show it in the buffer."
                             ;; Resend unauthenticated media request for older servers.
                             ;; FIXME: Test the "/versions" endpoint to see what's supported.  See
                             ;; <https://matrix.org/blog/2024/06/20/matrix-v1.11-release/>.
-                            (ement-room--image-download event session :authenticatedp nil
+                            (ematrix-room--image-download event session :authenticatedp nil
                               :then then))
-                           (_ (signal 'ement-api-error (list error-message))))))))
-    (if (and ement-room-images image)
+                           (_ (signal 'ematrix-api-error (list error-message))))))))
+    (if (and ematrix-room-images image)
         ;; Images enabled and image downloaded: create image and
         ;; return it in a string.
         (condition-case err
@@ -5672,13 +5673,13 @@ show it in the buffer."
                                    (get-buffer-window buffer)))
                   max-height max-width)
               ;; Calculate max image display size.
-              (cond (ement-room-image-initial-height
+              (cond (ematrix-room-image-initial-height
                      ;; Use configured value.
-                     (setf max-height (max ement-room-image-thumbnail-height-min
+                     (setf max-height (max ematrix-room-image-thumbnail-height-min
                                            ;; Emacs doesn't like floats as the max-height.
                                            (truncate
                                             (* (window-body-height buffer-window t)
-                                               ement-room-image-initial-height)))
+                                               ematrix-room-image-initial-height)))
                            max-width (window-body-width buffer-window t)))
                     (buffer-window
                      ;; Buffer displayed: use window size.
@@ -5694,23 +5695,23 @@ show it in the buffer."
                 (setf (image-property image :type) 'imagemagick))
               (setf (image-property image :max-width) max-width
                     (image-property image :max-height) max-height
-                    (image-property image :relief) ement-room-image-relief
-                    (image-property image :margin) ement-room-image-margin
+                    (image-property image :relief) ematrix-room-image-relief
+                    (image-property image :margin) ematrix-room-image-margin
                     (image-property image :pointer) 'hand)
               (concat "\n"
-                      (ement-room-wrap-prefix " "
+                      (ematrix-room-wrap-prefix " "
                         'display image
-                        'keymap ement-room-image-keymap)))
+                        'keymap ematrix-room-image-keymap)))
           (error (format "\n [error inserting image: %s]" (error-message-string err))))
       ;; Image not downloaded: insert URL as button, and download if enabled.
       (prog1
-          (ement-room-wrap-prefix "[image]"
-            'action (apply-partially #'apply #'ement-room--image-download)
+          (ematrix-room-wrap-prefix "[image]"
+            'action (apply-partially #'apply #'ematrix-room--image-download)
             'button t
             'button-data (list event session
                                :then (lambda (&rest args)
                                        ;; Bind non-nil to force the image to be displayed.
-                                       (let ((ement-room-images t))
+                                       (let ((ematrix-room-images t))
                                          (apply then args)))
                                :else else)
             'category t
@@ -5719,34 +5720,34 @@ show it in the buffer."
             'help-echo "Show image"
             'keymap button-map
             'mouse-face 'highlight)
-        (when ement-room-images
+        (when ematrix-room-images
           ;; Images enabled: download it.
-          (ement-room--image-download event session
+          (ematrix-room--image-download event session
             :then then :else else))))))
 
-(defun ement-room--m.image-callback (event room data)
+(defun ematrix-room--m.image-callback (event room data)
   "Add downloaded image from DATA to EVENT in ROOM.
 Then invalidate EVENT's node to show the image."
-  (pcase-let* (((cl-struct ement-room (local (map buffer))) room))
-    (setf (map-elt (ement-event-local event) 'image) data)
+  (pcase-let* (((cl-struct ematrix-room (local (map buffer))) room))
+    (setf (map-elt (ematrix-event-local event) 'image) data)
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (if-let* ((node (ement-room--ewoc-last-matching ement-ewoc
+        (if-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
                         (lambda (node-data)
                           (eq node-data event)))))
-            (ewoc-invalidate ement-ewoc node)
+            (ewoc-invalidate ematrix-ewoc node)
           ;; This shouldn't happen, but very rarely, it can.  I haven't figured out why
           ;; yet, so checking whether a node is found rather than blindly calling
           ;; `ewoc-invalidate' prevents an error from aborting event processing.
-          (display-warning 'ement-room--m.image-callback
+          (display-warning 'ematrix-room--m.image-callback
                            (format "Event %S not found in room %S (a very rare, as-yet unexplained bug, which can be safely ignored; you may disconnect and reconnect if you wish, but it isn't strictly necessary)"
-                                   (ement-event-id event)
-                                   (ement-room-display-name room))))))))
+                                   (ematrix-event-id event)
+                                   (ematrix-room-display-name room))))))))
 
-(defun ement-room--format-m.file (event)
+(defun ematrix-room--format-m.file (event)
   "Return \"m.file\" EVENT formatted as a string."
   ;; TODO: Insert thumbnail images when enabled.
-  (pcase-let* (((cl-struct ement-event
+  (pcase-let* (((cl-struct ematrix-event
                            (content (map filename
                                          ('info (map mimetype size))
                                          ('url mxc-url))))
@@ -5757,7 +5758,7 @@ Then invalidate EVENT's node to show the image."
     (concat (propertize string
                         'action #'call-interactively
                         'button t
-                        'button-data #'ement-room-download-file
+                        'button-data #'ematrix-room-download-file
                         'category t
                         'face 'button
                         'follow-link t
@@ -5767,10 +5768,10 @@ Then invalidate EVENT's node to show the image."
             (propertize " "
                         'display '(space :relative-height 1.5)))))
 
-(defun ement-room--format-m.video (event)
+(defun ematrix-room--format-m.video (event)
   "Return \"m.video\" EVENT formatted as a string."
   ;; TODO: Insert thumbnail images when enabled.
-  (pcase-let* (((cl-struct ement-event
+  (pcase-let* (((cl-struct ematrix-event
                            (content (map body
                                          ('info (map mimetype size w h))
                                          ('url mxc-url))))
@@ -5780,7 +5781,7 @@ Then invalidate EVENT's node to show the image."
     (concat (propertize string
                         'action #'call-interactively
                         'button t
-                        'button-data #'ement-room-download-file
+                        'button-data #'ematrix-room-download-file
                         'category t
                         'face 'button
                         'follow-link t
@@ -5790,9 +5791,9 @@ Then invalidate EVENT's node to show the image."
             (propertize " "
                         'display '(space :relative-height 1.5)))))
 
-(defun ement-room--format-m.audio (event)
+(defun ematrix-room--format-m.audio (event)
   "Return \"m.audio\" EVENT formatted as a string."
-  (pcase-let* (((cl-struct ement-event
+  (pcase-let* (((cl-struct ematrix-event
                            (content (map body
                                          ('info (map mimetype duration size))
                                          ('url mxc-url))))
@@ -5803,7 +5804,7 @@ Then invalidate EVENT's node to show the image."
                                    "0:00"))
                (string (format "[audio: %s (%s) (%s)%s]" body mimetype human-duration (or human-size ""))))
     (concat (propertize string
-                        'action #'ement-room-download-file
+                        'action #'ematrix-room-download-file
                         'button t
                         'button-data event
                         'category t
@@ -5840,33 +5841,33 @@ Then invalidate EVENT's node to show the image."
 (declare-function org-html-format-code "ox-html")
 (declare-function org-link-set-parameters "ol")
 
-(defun ement-room-compose-org ()
+(defun ematrix-room-compose-org ()
   "Activate `org-mode' in current compose buffer.
 Configures the buffer appropriately so that saving it will export
 the Org buffer's contents."
   (interactive)
-  (unless ement-room-compose-buffer
-    (user-error "This command should be run in a compose buffer.  Use `ement-room-compose-message' first"))
+  (unless ematrix-room-compose-buffer
+    (user-error "This command should be run in a compose buffer.  Use `ematrix-room-compose-message' first"))
   ;; Calling `org-mode' seems to wipe out local variables.
-  (let ((room ement-room)
-        (session ement-session))
+  (let ((room ematrix-room)
+        (session ematrix-session))
     (org-mode)
-    (ement-room-init-compose-buffer room session))
-  (setq-local ement-room-send-message-filter #'ement-room-send-org-filter))
+    (ematrix-room-init-compose-buffer room session))
+  (setq-local ematrix-room-send-message-filter #'ematrix-room-send-org-filter))
 
-(defun ement-room--org-export-spoiler (reason description backend _info)
+(defun ematrix-room--org-export-spoiler (reason description backend _info)
   "Export an Org spoiler link with REASON and DESCRIPTION for BACKEND."
   (if (eq 'html backend)
       (if (string-empty-p (or reason ""))
           (format "<span data-mx-spoiler=\"\">%s</span>" (or description ""))
         (format "<span data-mx-spoiler=\"%s\">%s</span>"
-                (ement--xml-escape-string reason) (or description "")))
+                (ematrix--xml-escape-string reason) (or description "")))
     (or description "")))
 
 (with-eval-after-load 'ol
-  (org-link-set-parameters "spoiler" :export #'ement-room--org-export-spoiler))
+  (org-link-set-parameters "ematrix-spoiler" :export #'ematrix-room--org-export-spoiler))
 
-(defun ement-room--org-spoiler-fallback (body)
+(defun ematrix-room--org-spoiler-fallback (body)
   "Return BODY with Org spoiler links replaced by non-spoiling labels."
   (require 'org)
   (with-temp-buffer
@@ -5876,7 +5877,7 @@ the Org buffer's contents."
     (let (spoilers)
       (org-element-map (org-element-parse-buffer) 'link
         (lambda (link)
-          (when (equal "spoiler" (org-element-property :type link))
+          (when (equal "ematrix-spoiler" (org-element-property :type link))
             (push (list (org-element-property :begin link)
                         (- (org-element-property :end link)
                            (or (org-element-property :post-blank link) 0))
@@ -5893,7 +5894,7 @@ the Org buffer's contents."
                     (format "[Spoiler: %s]" reason)))))
       (buffer-string))))
 
-(defun ement-room-send-org-filter (content room)
+(defun ematrix-room-send-org-filter (content room)
   "Return event CONTENT for ROOM having processed its Org content.
 The CONTENT's body is exported with
 `org-html-export-as-html' (with some adjustments for
@@ -5905,10 +5906,10 @@ compatibility), and the result is added to the CONTENT as
                (formatted-body
                 (save-window-excursion
                   (with-temp-buffer
-                    (insert (ement--format-body-mentions body room
+                    (insert (ematrix--format-body-mentions body room
                               :template "[[https://matrix.to/#/%s][%s]]"))
                     (cl-letf (((symbol-function 'org-html-src-block)
-                               (symbol-function 'ement-room--org-html-src-block)))
+                               (symbol-function 'ematrix-room--org-html-src-block)))
                       (let ((org-export-with-toc nil)
                             (org-export-with-broken-links t)
                             (org-export-with-section-numbers nil)
@@ -5928,12 +5929,12 @@ compatibility), and the result is added to the CONTENT as
                       (prog1 (string-trim (buffer-string))
                         (kill-buffer)))))))
     (setf (alist-get "body" content nil nil #'equal)
-          (ement-room--org-spoiler-fallback body)
+          (ematrix-room--org-spoiler-fallback body)
           (alist-get "formatted_body" content nil nil #'equal) formatted-body
           (alist-get "format" content nil nil #'equal) "org.matrix.custom.html")
     content))
 
-(defun ement-room--org-html-src-block (src-block _contents info)
+(defun ematrix-room--org-html-src-block (src-block _contents info)
   "Transcode a SRC-BLOCK element from Org to HTML.
 CONTENTS holds the contents of the item.  INFO is a plist holding
 contextual information.
@@ -5975,7 +5976,7 @@ Web-compatible HTML output, using HTML like:
 
 ;; Completing member and room names.
 
-(defun ement-room--complete-members-at-point ()
+(defun ematrix-room--complete-members-at-point ()
   "Complete member names and IDs at point.
 Uses members in the current buffer's room.  For use in
 `completion-at-point-functions'."
@@ -5989,11 +5990,11 @@ Uses members in the current buffer's room.  For use in
                         ;; arguments, but the `completion-table-dynamic' docstring
                         ;; seems to say that it should use the argument.
                         (lambda (_ignore)
-                          (ement-room--member-names-and-ids)))))
+                          (ematrix-room--member-names-and-ids)))))
     (when beg
       (list beg end collection-fn :exclusive 'no))))
 
-(defun ement-room--complete-rooms-at-point ()
+(defun ematrix-room--complete-rooms-at-point ()
   "Complete room aliases and IDs at point.
 For use in `completion-at-point-functions'."
   (let ((beg (save-excursion
@@ -6006,13 +6007,13 @@ For use in `completion-at-point-functions'."
                         ;; arguments, but the `completion-table-dynamic' docstring
                         ;; seems to say that it should use the argument.
                         (lambda (_ignore)
-                          (ement-room--room-aliases-and-ids)))))
+                          (ematrix-room--room-aliases-and-ids)))))
     (when beg
       (list beg end collection-fn :exclusive 'no))))
 
 ;; TODO: Use `cl-pushnew' in these two functions instead of `delete-dups'.
 
-(defun ement-room--member-names-and-ids ()
+(defun ematrix-room--member-names-and-ids ()
   "Return a list of member names and IDs seen in current room.
 If room's `members' table is filled, use it; otherwise, fetch
 members list and return already-seen members instead.  For use in
@@ -6022,102 +6023,102 @@ members list and return already-seen members instead.  For use in
   ;; would be more suitable for completing names according to the spec.
   (pcase-let* ((room (if (minibufferp)
                          (buffer-local-value
-                          'ement-room (window-buffer (minibuffer-selected-window)))
-                       ement-room))
+                          'ematrix-room (window-buffer (minibuffer-selected-window)))
+                       ematrix-room))
                (session (if (minibufferp)
                             (buffer-local-value
-                             'ement-session (window-buffer (minibuffer-selected-window)))
-                          ement-session))
-               ((cl-struct ement-room members) room)
-               (members (if (alist-get 'fetched-members-p (ement-room-local room))
+                             'ematrix-session (window-buffer (minibuffer-selected-window)))
+                          ematrix-session))
+               ((cl-struct ematrix-room members) room)
+               (members (if (alist-get 'fetched-members-p (ematrix-room-local room))
                             (hash-table-values members)
                           ;; HACK: Members table empty: update list and use known events
                           ;; for now.
-                          (ement-singly (alist-get 'getting-members-p (ement-room-local room))
-                            (ement--get-joined-members room session
-                              :then (lambda (_) (setf (alist-get 'getting-members-p (ement-room-local room)) nil))
-                              :else (lambda (_) (setf (alist-get 'getting-members-p (ement-room-local room)) nil))))
-                          (mapcar #'ement-event-sender
-                                  (ement-room-timeline ement-room)))))
+                          (ematrix-singly (alist-get 'getting-members-p (ematrix-room-local room))
+                            (ematrix--get-joined-members room session
+                              :then (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))
+                              :else (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))))
+                          (mapcar #'ematrix-event-sender
+                                  (ematrix-room-timeline ematrix-room)))))
     (delete-dups
      (cl-loop for member in members
-              collect (ement-user-id member)
-              collect (ement--user-displayname-in room member)))))
+              collect (ematrix-user-id member)
+              collect (ematrix--user-displayname-in room member)))))
 
-(defun ement-room--room-aliases-and-ids ()
+(defun ematrix-room--room-aliases-and-ids ()
   "Return a list of room names and aliases seen in current session.
 For use in `completion-at-point-functions'."
   (let* ((session (if (minibufferp)
                       (buffer-local-value
-                       'ement-session (window-buffer (minibuffer-selected-window)))
-                    ement-session)))
+                       'ematrix-session (window-buffer (minibuffer-selected-window)))
+                    ematrix-session)))
     (delete-dups
-     (delq nil (cl-loop for room in (ement-session-rooms session)
-                        collect (ement-room-id room)
-                        collect (ement-room-canonical-alias room))))))
+     (delq nil (cl-loop for room in (ematrix-session-rooms session)
+                        collect (ematrix-room-id room)
+                        collect (ematrix-room-canonical-alias room))))))
 
 ;;;;; Transient
 
 (require 'transient)
 
-(transient-define-prefix ement-room-transient ()
-  "Transient for Ement Room buffers."
+(transient-define-prefix ematrix-room-transient ()
+  "Transient for Ematrix Room buffers."
   [:pad-keys t
              ["Movement"
-              ("TAB" "Next event" ement-room-goto-next)
-              ("<backtab>" "Previous event" ement-room-goto-prev)
-              ("SPC" "Scroll up and mark read" ement-room-scroll-up-mark-read)
-              ("S-SPC" "Scroll down" ement-room-scroll-down-command)
-              ("M-SPC" "Jump to fully-read marker" ement-room-goto-fully-read-marker)
-              ("m" "Move read markers to point" ement-room-mark-read)]
+              ("TAB" "Next event" ematrix-room-goto-next)
+              ("<backtab>" "Previous event" ematrix-room-goto-prev)
+              ("SPC" "Scroll up and mark read" ematrix-room-scroll-up-mark-read)
+              ("S-SPC" "Scroll down" ematrix-room-scroll-down-command)
+              ("M-SPC" "Jump to fully-read marker" ematrix-room-goto-fully-read-marker)
+              ("m" "Move read markers to point" ematrix-room-mark-read)]
              ["Switching"
-              ("M-g M-l" "List rooms" ement-room-list)
-              ("M-g M-r" "Switch to other room" ement-view-room)
-              ("M-g M-m" "Switch to mentions buffer" ement-notify-switch-to-mentions-buffer)
-              ("M-g M-n" "Switch to notifications buffer" ement-notify-switch-to-notifications-buffer)
+              ("M-g M-l" "List rooms" ematrix-room-list)
+              ("M-g M-r" "Switch to other room" ematrix-view-room)
+              ("M-g M-m" "Switch to mentions buffer" ematrix-notify-switch-to-mentions-buffer)
+              ("M-g M-n" "Switch to notifications buffer" ematrix-notify-switch-to-notifications-buffer)
               ("q" "Quit window" quit-window)]]
   [:pad-keys t
              ["Messages"
-              ("c" "Composition format" ement-room-set-composition-format
+              ("c" "Composition format" ematrix-room-set-composition-format
                :description (lambda ()
                               (concat "Composition format: "
-                                      (propertize (car (cl-rassoc ement-room-send-message-filter
+                                      (propertize (car (cl-rassoc ematrix-room-send-message-filter
                                                                   (list (cons "Plain-text" nil)
-                                                                        (cons "Org-mode" 'ement-room-send-org-filter))
+                                                                        (cons "Org-mode" 'ematrix-room-send-org-filter))
                                                                   :test #'equal))
                                                   'face 'transient-value))))
-              ("RET" "Write message" ement-room-dispatch-new-message)
-              ("M-RET" "Write message (alternative)" ement-room-dispatch-new-message-alt)
-              ("S-<return>" "Write reply" ement-room-dispatch-reply-to-message)
-              ("<insert>" "Edit message" ement-room-dispatch-edit-message)
-              ("C-k" "Delete message" ement-room-delete-message)
-              ("s r" "Send reaction" ement-room-send-reaction)
-              ("s e" "Send emote" ement-room-send-emote)
-              ("s f" "Send file" ement-room-send-file)
-              ("s i" "Send image" ement-room-send-image)
-              ("D" "Download event media" ement-room-download-file)]
+              ("RET" "Write message" ematrix-room-dispatch-new-message)
+              ("M-RET" "Write message (alternative)" ematrix-room-dispatch-new-message-alt)
+              ("S-<return>" "Write reply" ematrix-room-dispatch-reply-to-message)
+              ("<insert>" "Edit message" ematrix-room-dispatch-edit-message)
+              ("C-k" "Delete message" ematrix-room-delete-message)
+              ("s r" "Send reaction" ematrix-room-send-reaction)
+              ("s e" "Send emote" ematrix-room-send-emote)
+              ("s f" "Send file" ematrix-room-send-file)
+              ("s i" "Send image" ematrix-room-send-image)
+              ("D" "Download event media" ematrix-room-download-file)]
              ["Users"
-              ("u RET" "Send direct message" ement-send-direct-message)
-              ("u i" "Invite user" ement-invite-user)
-              ("u I" "Ignore user" ement-ignore-user)]]
+              ("u RET" "Send direct message" ematrix-send-direct-message)
+              ("u i" "Invite user" ematrix-invite-user)
+              ("u I" "Ignore user" ematrix-ignore-user)]]
   [:pad-keys t
              ["Room"
-              ("M-s o" "Occur search in room" ement-room-occur)
-              ("r d" "Describe room" ement-describe-room)
-              ("r m" "List members" ement-list-members)
-              ("r t" "Set topic" ement-room-set-topic)
-              ("r f" "Set message format" ement-room-set-message-format)
-              ("r N" "Override name" ement-room-override-name
+              ("M-s o" "Occur search in room" ematrix-room-occur)
+              ("r d" "Describe room" ematrix-describe-room)
+              ("r m" "List members" ematrix-list-members)
+              ("r t" "Set topic" ematrix-room-set-topic)
+              ("r f" "Set message format" ematrix-room-set-message-format)
+              ("r N" "Override name" ematrix-room-override-name
                :description (lambda ()
                               (format "Name override: %s"
                                       (if-let* ((event (alist-get "org.matrix.msc3015.m.room.name.override"
-                                                                  (ement-room-account-data ement-room) nil nil #'equal))
+                                                                  (ematrix-room-account-data ematrix-room) nil nil #'equal))
                                                 (name (map-nested-elt event '(content name))))
                                           (propertize name 'face 'transient-value)
                                         (propertize "none" 'face 'transient-inactive-value)))))
-              ("r n" "Set notification state" ement-room-set-notification-state
+              ("r n" "Set notification state" ematrix-room-set-notification-state
                :description (lambda ()
-                              (let ((state (ement-room-notification-state ement-room ement-session)))
+                              (let ((state (ematrix-room-notification-state ematrix-room ematrix-session)))
                                 (format "Notifications (%s|%s|%s|%s|%s)"
                                         (propertize "default"
                                                     'face (pcase state
@@ -6139,56 +6140,56 @@ For use in `completion-at-point-functions'."
                                                     'face (pcase state
                                                             ('none 'transient-value)
                                                             (_ 'transient-inactive-value)))))))
-              ("r T" "Tag/untag room" ement-tag-room
+              ("r T" "Tag/untag room" ematrix-tag-room
                :description (lambda ()
                               (format "Tag/untag room (%s|%s)"
                                       (propertize "Fav"
-                                                  'face (if (ement--room-tagged-p "m.favourite" ement-room)
+                                                  'face (if (ematrix--room-tagged-p "m.favourite" ematrix-room)
                                                             'transient-value 'transient-inactive-value))
                                       (propertize "Low-prio"
-                                                  'face (if (ement--room-tagged-p "m.lowpriority" ement-room)
+                                                  'face (if (ematrix--room-tagged-p "m.lowpriority" ematrix-room)
                                                             'transient-value 'transient-inactive-value)))))]
              ["Room membership"
-              ("R c" "Create room" ement-create-room)
-              ("R j" "Join room" ement-join-room)
-              ("R l" "Leave room" ement-leave-room)
-              ("R F" "Forget room" ement-forget-room)
-              ("R n" "Set nick" ement-room-set-display-name
+              ("R c" "Create room" ematrix-create-room)
+              ("R j" "Join room" ematrix-join-room)
+              ("R l" "Leave room" ematrix-leave-room)
+              ("R F" "Forget room" ematrix-forget-room)
+              ("R n" "Set nick" ematrix-room-set-display-name
                :description (lambda ()
                               (format "Set nick (%s)"
-                                      (propertize (ement--user-displayname-in
-                                                   ement-room (gethash (ement-user-id (ement-session-user ement-session))
-                                                                       ement-users))
+                                      (propertize (ematrix--user-displayname-in
+                                                   ematrix-room (gethash (ematrix-user-id (ematrix-session-user ematrix-session))
+                                                                       ematrix-users))
                                                   'face 'transient-value))))
-              ("R s" "Toggle spaces" ement-room-toggle-space
+              ("R s" "Toggle spaces" ematrix-room-toggle-space
                :description (lambda ()
                               (format "Toggle spaces (%s)"
-                                      (if-let* ((spaces (ement--room-spaces ement-room ement-session)))
+                                      (if-let* ((spaces (ematrix--room-spaces ematrix-room ematrix-session)))
                                           (string-join
                                            (mapcar (lambda (space)
-                                                     (propertize (ement-room-display-name space)
+                                                     (propertize (ematrix-room-display-name space)
                                                                  'face 'transient-value))
                                                    spaces)
                                            ", ")
                                         (propertize "none" 'face 'transient-inactive-value)))))]]
   ["Other"
-   ("v" "View event" ement-room-view-event)
-   ("g" "Sync new messages" ement-room-sync
+   ("v" "View event" ematrix-room-view-event)
+   ("g" "Sync new messages" ematrix-room-sync
     :if (lambda ()
           (interactive)
-          (or (not ement-auto-sync)
-              (not (map-elt ement-syncs ement-session)))))])
+          (or (not ematrix-auto-sync)
+              (not (map-elt ematrix-syncs ematrix-session)))))])
 
 ;;;; Browsing URLs, EWW
 
-(defun ement-room-browse-mxc (mxc)
+(defun ematrix-room-browse-mxc (mxc)
   ;; TODO: If prefix arg, prompt for destination and download to file.
-  "Browse MXC URL on current `ement-session'."
+  "Browse MXC URL on current `ematrix-session'."
   ;; For authenticated media, we have to provide our own version of `eww-retrieve'.
-  (let ((session ement-session))
+  (let ((session ematrix-session))
     (cl-letf (((symbol-function 'eww-retrieve)
                (lambda (mxc callback cbargs)
-                 (ement--media-request mxc session
+                 (ematrix--media-request mxc session
                    :as (lambda ()
                          ;; EWW wants to parse the headers itself, so widen and decode them.
                          (widen)
@@ -6202,14 +6203,14 @@ For use in `completion-at-point-functions'."
 ;; We load `eww' to define this variable on-demand.
 (defvar eww-download-directory)
 
-(defun ement-room-download-file (event destination)
+(defun ematrix-room-download-file (event destination)
   "Download EVENT's file to DESTINATION.
 If DESTINATION is a directory, use the file's default name;
 otherwise, download to the filename.  Interactively, download to
 `eww-download-directory'; with prefix, prompt for destination."
   (interactive (progn
                  (require 'eww)
-                 (list (ement-room--event-at (point))
+                 (list (ematrix-room--event-at (point))
                        (if current-prefix-arg
                            (expand-file-name
                             (read-file-name
@@ -6221,7 +6222,7 @@ otherwise, download to the filename.  Interactively, download to
                           (cl-typecase eww-download-directory
                             (string eww-download-directory)
                             (function (funcall eww-download-directory))))))))
-  (pcase-let* (((cl-struct ement-event
+  (pcase-let* (((cl-struct ematrix-event
                            (content (map ('filename event-filename) ('url mxc-url)
                                          body)))
                 event)
@@ -6244,7 +6245,7 @@ otherwise, download to the filename.  Interactively, download to
     ;; TODO: For bonus points, provide a way to cancel a download (otherwise the user
     ;; would have to use `list-processes' and find the right one to delete), and to see
     ;; progress (perhaps borrowing some of the relevant code in hyperdrive.el).
-    (ement--media-request mxc-url ement-session :authenticatedp t
+    (ematrix--media-request mxc-url ematrix-session :authenticatedp t
       :as `(file ,destination)
       :then (lambda (&rest _)
               (let* ((file-size (file-attribute-size
@@ -6259,6 +6260,6 @@ otherwise, download to the filename.  Interactively, download to
 
 ;;;; Footer
 
-(provide 'ement-room)
+(provide 'ematrix-room)
 
-;;; ement-room.el ends here
+;;; ematrix-room.el ends here

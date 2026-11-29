@@ -1,4 +1,4 @@
-;;; ement-format-tests.el --- Characterization tests for message formatting  -*- lexical-binding: t; -*-
+;;; ematrix-format-tests.el --- Characterization tests for message formatting  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026  Ben H. W.
 
@@ -24,63 +24,63 @@
 
 (require 'ert)
 
-(require 'ement)
+(require 'ematrix)
 
-(defun ement-format-tests--session ()
+(defun ematrix-format-tests--session ()
   "Return a fresh session struct for tests."
-  (make-ement-session
-   :user (make-ement-user :id "@me:example.org")
-   :server (make-ement-server :name "example.org" :uri-prefix "https://example.org")
+  (make-ematrix-session
+   :user (make-ematrix-user :id "@me:example.org")
+   :server (make-ematrix-server :name "example.org" :uri-prefix "https://example.org")
    :events (make-hash-table :test #'equal)))
 
-(defun ement-format-tests--body (content)
+(defun ematrix-format-tests--body (content)
   "Return the formatted body of a message with CONTENT, without properties."
   (substring-no-properties
-   (ement-room--format-message-body
-    (make-ement-event :id "$event" :type "m.room.message"
-                      :sender (make-ement-user :id "@bob:example.org")
+   (ematrix-room--format-message-body
+    (make-ematrix-event :id "$event" :type "m.room.message"
+                      :sender (make-ematrix-user :id "@bob:example.org")
                       :origin-server-ts 1000 :content content)
-    (ement-format-tests--session))))
+    (ematrix-format-tests--session))))
 
-(ert-deftest ement-format-plain-text ()
+(ert-deftest ematrix-format-plain-text ()
   (should (equal "hello"
-                 (ement-format-tests--body '((msgtype . "m.text") (body . "hello"))))))
+                 (ematrix-format-tests--body '((msgtype . "m.text") (body . "hello"))))))
 
-(ert-deftest ement-format-html ()
+(ert-deftest ematrix-format-html ()
   (should (equal "bold text"
-                 (ement-format-tests--body
+                 (ematrix-format-tests--body
                   '((msgtype . "m.text") (body . "**bold** text")
                     (format . "org.matrix.custom.html")
                     (formatted_body . "<b>bold</b> text"))))))
 
-(ert-deftest ement-format-edit-uses-new-content ()
+(ert-deftest ematrix-format-edit-uses-new-content ()
   (should (equal "new [edited]"
-                 (ement-format-tests--body
+                 (ematrix-format-tests--body
                   '((msgtype . "m.text") (body . "* new")
                     (m.new_content (msgtype . "m.text") (body . "new"))
                     (m.relates_to (rel_type . "m.replace") (event_id . "$original")))))))
 
-(ert-deftest ement-format-file ()
+(ert-deftest ematrix-format-file ()
   (should (equal "f.pdf [file: f.pdf (application/pdf) (2k)] "
-                 (ement-format-tests--body
+                 (ematrix-format-tests--body
                   '((msgtype . "m.file") (body . "f.pdf") (filename . "f.pdf")
                     (info (size . 2048) (mimetype . "application/pdf"))
                     (url . "mxc://example.org/abc"))))))
 
-(ert-deftest ement-format-body-face-variable-pitch-first ()
+(ert-deftest ematrix-format-body-face-variable-pitch-first ()
   "The variable-pitch face takes precedence, and prism colors still apply (PR #307)."
-  (let* ((ement-room-use-variable-pitch t)
-         (ement-room-prism 'both)
-         (session (ement-format-tests--session))
-         (sender (make-ement-user :id "@bob:example.org" :message-color "#123456"))
-         (event (make-ement-event :id "$event" :type "m.room.message" :sender sender
+  (let* ((ematrix-room-use-variable-pitch t)
+         (ematrix-room-prism 'both)
+         (session (ematrix-format-tests--session))
+         (sender (make-ematrix-user :id "@bob:example.org" :message-color "#123456"))
+         (event (make-ematrix-event :id "$event" :type "m.room.message" :sender sender
                                   :origin-server-ts 1000
                                   :content '((msgtype . "m.text") (body . "hello"))))
-         (face (ement-room--event-body-face event (make-ement-room :id "!r:example.org") session)))
-    (should (eq ement-room-variable-pitch-face (car (plist-get face :inherit))))
-    (should (memq 'ement-room-message-text (plist-get face :inherit)))
+         (face (ematrix-room--event-body-face event (make-ematrix-room :id "!r:example.org") session)))
+    (should (eq ematrix-room-variable-pitch-face (car (plist-get face :inherit))))
+    (should (memq 'ematrix-room-message-text (plist-get face :inherit)))
     (should (equal "#123456" (plist-get face :foreground)))))
 
-(provide 'ement-format-tests)
+(provide 'ematrix-format-tests)
 
-;;; ement-format-tests.el ends here
+;;; ematrix-format-tests.el ends here

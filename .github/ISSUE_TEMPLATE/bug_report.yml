@@ -39,8 +39,8 @@ body:
   - type: input
     id: package-provenance
     attributes:
-      label: Ement package version and provenance
-      description: What version of Ement.el are you using, where did you acquire it, and how did you install it?
+      label: Ematrix package version and provenance
+      description: What version of Ematrix.el are you using, where did you acquire it, and how did you install it?
     validations:
       required: true
   - type: textarea

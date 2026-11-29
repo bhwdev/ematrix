@@ -52,7 +52,7 @@ endif
 # site-lisp by default, see scripts/emacs-batch), unlike the makem.sh
 # targets below, which build a sandbox from package archives.
 
-.PHONY: check compile local-test rust-test
+.PHONY: check compile local-test local-lint rust-test
 
 check: compile local-test rust-test
 
@@ -61,6 +61,9 @@ compile:
 
 local-test:
 	@scripts/test
+
+local-lint:
+	@scripts/lint
 
 rust-test:
 	@if [ -d e2ee ]; then scripts/cargo-check; fi

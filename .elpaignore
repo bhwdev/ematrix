@@ -4,4 +4,8 @@ LICENSE
 Makefile
 makem.sh
 NOTES.org
+plan.md
+doc/
+scripts/
+tests/
 screenshots/
