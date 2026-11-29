@@ -61,6 +61,7 @@ is passed through `ematrix--make-event'."
 ;;;; Variables
 
 (declare-function ematrix-room-list "ematrix-room-list")
+(declare-function ematrix-search "ematrix-search")
 (defvar ematrix-notifications-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "<return>") #'ematrix-notifications-jump)
@@ -70,6 +71,7 @@ is passed through `ematrix--make-event'."
     (define-key map (kbd "M-g M-l") #'ematrix-room-list)
     (define-key map (kbd "M-g M-m") #'ematrix-notify-switch-to-mentions-buffer)
     (define-key map (kbd "M-g M-n") #'ematrix-notify-switch-to-notifications-buffer)
+    (define-key map (kbd "M-s s") #'ematrix-search)
     (define-key map [remap scroll-down-command] #'ematrix-notifications-scroll-down-command)
     (define-key map [remap mwheel-scroll] #'ematrix-notifications-mwheel-scroll)
     (make-composed-keymap (list map) 'view-mode-map))
@@ -198,8 +200,19 @@ to `ematrix-api', which see."
 ;;;; Functions
 
 (cl-defun ematrix-notifications-log-to-buffer (session notification &key (buffer-name "*Ematrix Notifications*"))
-  "Log EVENT in ROOM on SESSION to \"*Ematrix NOTIFICATIONS*\" buffer."
-  (with-demoted-errors "ematrix-notifications-log-to-buffer: %S"
+  "Log NOTIFICATION on SESSION to buffer named BUFFER-NAME."
+  (pcase-let (((cl-struct ematrix-notification room-id event) notification))
+    (ematrix-notifications-log-event-to-buffer session room-id event
+                                             :buffer-name buffer-name)))
+
+(cl-defun ematrix-notifications-log-event-to-buffer
+    (session room-id event &key (buffer-name "*Ematrix Notifications*"))
+  "Log EVENT in room ROOM-ID on SESSION to buffer named BUFFER-NAME.
+The buffer is made in `ematrix-notifications-mode' if it does not exist.
+EVENT is displayed with the name of its room, and with the session, room,
+and event applied as text properties, so commands like
+`ematrix-notifications-jump' work on it."
+  (with-demoted-errors "ematrix-notifications-log-event-to-buffer: %S"
     (with-current-buffer (ematrix-notifications--log-buffer :name buffer-name)
       (save-window-excursion
         (when-let* ((buffer-window (get-buffer-window (current-buffer))))
@@ -207,11 +220,10 @@ to `ematrix-api', which see."
           (select-window buffer-window))
         ;; TODO: Use the :readp slot to mark unread events.
         (save-mark-and-excursion
-          (pcase-let* (((cl-struct ematrix-notification room-id event) notification)
-                       (ematrix-session session)
+          (pcase-let* ((ematrix-session session)
                        (ematrix-room (or (cl-find room-id (ematrix-session-rooms session)
                                                 :key #'ematrix-room-id :test #'equal)
-                                       (error "ematrix-notifications-log-to-buffer: Can't find room <%s>; discarding notification" room-id)))
+                                       (error "ematrix-notifications-log-event-to-buffer: Can't find room <%s>; discarding event" room-id)))
                        (ematrix-room-sender-in-left-margin nil)
                        (ematrix-room-message-format-spec "%o%O »%W %S> %B%R%t")
                        (new-node (ematrix-room--insert-event event))

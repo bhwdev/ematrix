@@ -63,6 +63,7 @@
 (require 'ematrix-room)
 (require 'ematrix-notifications)
 (require 'ematrix-notify)
+(require 'ematrix-search)
 
 ;;;; Variables
 

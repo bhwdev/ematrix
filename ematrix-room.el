@@ -129,6 +129,7 @@ Should be used to, e.g. propagate variables to the minibuffer.")
 Used to, e.g. call `ematrix-room-compose-org'.")
 
 (declare-function ematrix-room-list "ematrix-room-list.el")
+(declare-function ematrix-search "ematrix-search")
 (declare-function ematrix-notify-switch-to-mentions-buffer "ematrix-notify")
 (declare-function ematrix-notify-switch-to-notifications-buffer "ematrix-notify")
 
@@ -220,6 +221,7 @@ keymap directly the issue may be visible.")
 
     ;; Room
     (define-key map (kbd "M-s o") #'ematrix-room-occur)
+    (define-key map (kbd "M-s s") #'ematrix-search)
     (define-key map (kbd "r d") #'ematrix-describe-room)
     (define-key map (kbd "r m") #'ematrix-list-members)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
@@ -289,6 +291,15 @@ makes a best effort to keep it accurate.")
 (defvar ematrix-room-sender-in-headers nil
   "Non-nil when sender is displayed in headers.
 In that case, sender names are aligned to the margin edge.")
+
+(defvar-local ematrix-room-newest-first nil
+  "Non-nil means insert events newest-first in this buffer.
+Intended for buffers that list events gathered from several rooms, like
+`ematrix-search' results, in which the newest event is the most
+interesting one rather than the end of a conversation.  Note that
+`ematrix-room--insert-ts-headers' inserts nothing into such a buffer,
+because it only inserts a header where the following event is later than
+the preceding one; a buffer that sets this should insert its own.")
 
 (defvar ematrix-room-messages-filter
   '((lazy_load_members . t))
@@ -4232,8 +4243,12 @@ Search starts from node START and moves by NEXT."
                    ;; Matrix server timestamps are in ms, so we must convert back.
                    (* 1000 ts))))
               (node< (a b)
-                "Return non-nil if event A's timestamp is before B's."
-                (< (node-ts a) (node-ts b))))
+                "Return non-nil if event A should be inserted before event B.
+That is, if A's timestamp is before B's -- or after it, when
+`ematrix-room-newest-first' is non-nil in this buffer."
+                (if ematrix-room-newest-first
+                    (> (node-ts a) (node-ts b))
+                  (< (node-ts a) (node-ts b)))))
     (ematrix-debug "INSERTING NEW EVENT: " (format-event event))
     (let* ((ewoc ematrix-ewoc)
            (event-node-before (ematrix-room--ewoc-node-before ewoc event #'node< :pred #'timestamped-node-p))
@@ -6563,6 +6578,7 @@ For use in `completion-at-point-functions'."
   [:pad-keys t
              ["Room"
               ("M-s o" "Occur search in room" ematrix-room-occur)
+              ("M-s s" "Search all rooms" ematrix-search)
               ("r d" "Describe room" ematrix-describe-room)
               ("r m" "List members" ematrix-list-members)
               ("r t" "Set topic" ematrix-room-set-topic)

@@ -29,6 +29,7 @@
 (require 'ematrix-lib)
 (require 'ematrix-room)
 (require 'ematrix-room-list)
+(require 'ematrix-search)
 
 ;;;; Tests
 
@@ -292,6 +293,21 @@
             (should inner-button)
             (ematrix-room--reveal-spoiler inner-button)
             (should-not (get-text-property inner-pos 'display))))))))
+
+(ert-deftest ematrix-search--data ()
+  (let ((plain (map-nested-elt (json-parse-string (ematrix-search--data "hello" nil nil)
+                                                  :object-type 'alist)
+                               '(search_categories room_events)))
+        (limited (map-nested-elt (json-parse-string
+                                  (ematrix-search--data "hi" '("!a:example.org") "28")
+                                  :object-type 'alist)
+                                 '(search_categories room_events))))
+    (should (equal "hello" (map-elt plain 'search_term)))
+    (should (equal "recent" (map-elt plain 'order_by)))
+    (should-not (map-elt plain 'filter))
+    (should-not (map-elt plain 'next_batch))
+    (should (equal ["!a:example.org"] (map-nested-elt limited '(filter rooms))))
+    (should (equal "28" (map-elt limited 'next_batch)))))
 
 (provide 'ematrix-tests)
 
