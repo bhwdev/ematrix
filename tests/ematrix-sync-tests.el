@@ -158,6 +158,23 @@ sessions `ematrix-after-initial-sync-hook' was run with."
         (should (equal (list (list room session "t_gap_start" "s1_initial"))
                        retro-calls))))))
 
+(ert-deftest ematrix-sync-push-dedup ()
+  "With :dedup, events the session has already are not pushed again."
+  (ematrix-sync-tests--with-environment
+    (let* ((session (ematrix-sync-tests--session))
+           (room (ematrix--room-for-id session "!r:example.org"))
+           (events (vector '((type . "m.room.message") (event_id . "$a")
+                             (sender . "@bob:example.org") (origin_server_ts . 1)
+                             (content (msgtype . "m.text") (body . "a"))))))
+      (ematrix--push-state-and-timeline room session nil events)
+      (ematrix--push-state-and-timeline room session nil events :dedup t)
+      (should (equal '("$a") (mapcar #'ematrix-event-id (ematrix-room-timeline room))))
+      ;; Without it, they are.
+      (ematrix--push-state-and-timeline room session nil events)
+      (should (= 2 (length (ematrix-room-timeline room))))
+      ;; The same room is found again.
+      (should (eq room (ematrix--room-for-id session "!r:example.org"))))))
+
 (provide 'ematrix-sync-tests)
 
 ;;; ematrix-sync-tests.el ends here

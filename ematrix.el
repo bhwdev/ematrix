@@ -732,126 +732,152 @@ called in `ematrix-sync-callback-hook'."
             (alist-get 'new-events (ematrix-room-local room)) nil
             (alist-get 'new-account-data-events (ematrix-room-local room)) nil))))
 
+;;;;;; Pushing events into rooms
+
+;; These functions put the events of a sync response into session and room structs.  Both
+;; /v3/sync (`ematrix--push-joined-room-events') and sliding sync (`ematrix-sss') use them.
+
+;; NOTE: The idea is that, assuming that events in the sync response are in chronological
+;; order, we push them to the lists in the room slots in that order, leaving the head of
+;; each list as the most recent event of that type.  That means that, e.g. the room state
+;; events may be searched in order to find, e.g. the most recent room name event.
+;; However, chronological order is not guaranteed, e.g. after loading older messages (the
+;; "retro" function).
+
+(defun ematrix--room-for-id (session id)
+  "Return SESSION's room with ID, a string, making it if need be."
+  ;; TODO: Make ematrix-session-rooms a hash-table.
+  (or (cl-find-if (lambda (room)
+                    (equal id (ematrix-room-id room)))
+                  (ematrix-session-rooms session))
+      (car (push (make-ematrix-room :id id) (ematrix-session-rooms session)))))
+
+(defun ematrix--push-invite-state (room session events)
+  "Push stripped-state EVENTS, a sequence of raw events, into ROOM on SESSION.
+These events have no timestamps.  The event hook runs for them,
+because for invited rooms they include the room name, topic, etc."
+  (seq-doseq (event events)
+    (let ((event (ematrix--make-event event)))
+      (push event (ematrix-room-invite-state room))
+      (run-hook-with-args 'ematrix-event-hook event room session))))
+
+(defun ematrix--update-room-summary (room summary)
+  "Update ROOM's summary from SUMMARY, an alist of room summary fields.
+Only fields present in SUMMARY are changed (they are only sent when
+they change)."
+  (dolist (parameter '(m.heroes m.joined_member_count m.invited_member_count))
+    (when (alist-get parameter summary)
+      (setf (alist-get parameter (ematrix-room-summary room)) (alist-get parameter summary)))))
+
+(defun ematrix--push-room-account-data (room events)
+  "Put the account data EVENTS, a sequence of raw events, into ROOM."
+  ;; According to the spec, only one of each event type is supposed to be present in a
+  ;; room's account data, so we store them as an alist keyed on their type.  (NOTE: We
+  ;; don't currently make them into event structs, but maybe we should in the future.)
+  (seq-doseq (event events)
+    (setf (alist-get (alist-get 'type event) (ematrix-room-account-data room) nil nil #'equal)
+          event))
+  ;; But we also need to track just the new events so we can process those in a room
+  ;; buffer (and for some reason, we do make them into structs here, but I don't
+  ;; remember why).  FIXME: Unify this.
+  (cl-callf2 append (mapcar #'ematrix--make-event events)
+             (alist-get 'new-account-data-events (ematrix-room-local room))))
+
+(cl-defun ematrix--push-state-and-timeline (room session state-events timeline-events
+                                                 &key dedup)
+  "Push STATE-EVENTS and TIMELINE-EVENTS into ROOM on SESSION.
+Both are sequences of raw events.  Queue the timeline events for
+the room's buffer, update the room's latest timestamp, and run
+`ematrix-event-hook' for them all.  With DEDUP, leave out events
+SESSION already has (e.g. when a sliding sync connection is
+restarted and sends a room again)."
+  (cl-labels ((structs (events)
+                (cl-loop for event being the elements of events
+                         unless (and dedup
+                                     (gethash (alist-get 'event_id event)
+                                              (ematrix-session-events session)))
+                         collect (ematrix--make-event event)))
+              (push-events (events accessor-setter)
+                ;; Push EVENTS, returning the latest timestamp pushed.
+                (let ((ts 0))
+                  (dolist (event events)
+                    (funcall accessor-setter event)
+                    (when (ematrix--sync-messages-p session)
+                      (ematrix-progress-update))
+                    ;; One would think that one should use `maximizing' here, but it has
+                    ;; been seen to return nil, so do the equivalent manually.
+                    (when (> (ematrix-event-origin-server-ts event) ts)
+                      (setf ts (ematrix-event-origin-server-ts event))))
+                  ts))
+              (run-hooks-for (events)
+                (dolist (event events)
+                  (run-hook-with-args 'ematrix-event-hook event room session)
+                  (when (ematrix--sync-messages-p session)
+                    (ematrix-progress-update)))))
+    (let* ((state (structs state-events))
+           (timeline (structs timeline-events))
+           (latest-timestamp
+            (max (push-events state (lambda (event) (push event (ematrix-room-state room))))
+                 (push-events timeline (lambda (event) (push event (ematrix-room-timeline room)))))))
+      ;; NOTE: We also append the new events to the new-events list in the room's local
+      ;; slot, which is used by `ematrix--update-room-buffers' to insert only new events.
+      (cl-callf2 append timeline (alist-get 'new-events (ematrix-room-local room)))
+      (when (> latest-timestamp (or (ematrix-room-latest-ts room) 0))
+        (setf (ematrix-room-latest-ts room) latest-timestamp))
+      (run-hooks-for state)
+      (run-hooks-for timeline))))
+
+(defun ematrix--push-ephemeral (room session events)
+  "Push ephemeral EVENTS, a sequence of raw events, into ROOM on SESSION.
+Call this after the state and timeline events are pushed, so that
+those events are in the hash tables."
+  (seq-doseq (event events)
+    (let ((event (ematrix--make-event event)))
+      (push event (ematrix-room-ephemeral room))
+      (ematrix--process-event event room session))))
+
+(defun ematrix--maybe-fill-gap (room session limited prev-batch)
+  "Fill the gap in ROOM on SESSION if its timeline was LIMITED.
+PREV-BATCH is the token before the new events.  Gaps are not
+filled on the initial sync, only in later ones (e.g. after the
+system has slept)."
+  ;; NOTE: When not limited, the read value is `:json-false', so we must explicitly
+  ;; compare to t.
+  (when (and (ematrix-session-has-synced-p session) (eq t limited))
+    ;; Start filling the gap, retrieving up to the session's current next-batch token
+    ;; (this function is not called when retrieving older messages, so the session's
+    ;; next-batch token is only evaluated once, when this chain begins, and then that
+    ;; token is passed to repeated calls to `ematrix-room-retro-to-token' until the gap
+    ;; is filled).
+    (ematrix-room-retro-to-token room session prev-batch
+                                 (ematrix-session-next-batch session))))
+
 (cl-defun ematrix--push-joined-room-events (session joined-room &optional (status 'join))
-  "Push events for JOINED-ROOM into that room in SESSION.
-Also used for left rooms, in which case STATUS should be set to
-`leave'."
+  "Push events for JOINED-ROOM, from a /v3/sync response, into that room in SESSION.
+Also used for invited and left rooms, in which case STATUS should
+be `invite' or `leave'."
   (pcase-let* ((`(,id . ,event-types) joined-room)
-               (id (symbol-name id)) ; Really important that the ID is a STRING!
-               ;; TODO: Make ematrix-session-rooms a hash-table.
-               (room (or (cl-find-if (lambda (room)
-                                       (equal id (ematrix-room-id room)))
-                                     (ematrix-session-rooms session))
-                         (car (push (make-ematrix-room :id id) (ematrix-session-rooms session)))))
+               ;; Really important that the ID is a STRING!
+               (room (ematrix--room-for-id session (symbol-name id)))
                ((map summary state ephemeral timeline
                      ('invite_state (map ('events invite-state-events)))
                      ('account_data (map ('events account-data-events)))
                      ('unread_notifications unread-notifications))
-                event-types)
-               (latest-timestamp))
+                event-types))
     (setf (ematrix-room-status room) status
           (ematrix-room-unread-notifications room) unread-notifications)
-    ;; NOTE: The idea is that, assuming that events in the sync response are in
-    ;; chronological order, we push them to the lists in the room slots in that order,
-    ;; leaving the head of each list as the most recent event of that type.  That means
-    ;; that, e.g. the room state events may be searched in order to find, e.g. the most
-    ;; recent room name event.  However, chronological order is not guaranteed, e.g. after
-    ;; loading older messages (the "retro" function; this behavior is in development).
-
-    ;; MAYBE: Use queue.el to store the events in a DLL, so they could
-    ;; be accessed from either end.  Could be useful.
-
-    ;; Push the StrippedState events to the room's invite-state.  (These events have no
-    ;; timestamp data.)  We also run the event hook, because for invited rooms, the
-    ;; invite-state events include room name, topic, etc.
-    (cl-loop for event across-ref invite-state-events do
-             (setf event (ematrix--make-event event))
-             (push event (ematrix-room-invite-state room))
-             (run-hook-with-args 'ematrix-event-hook event room session))
-
-    ;; Save room summary.
-    (dolist (parameter '(m.heroes m.joined_member_count m.invited_member_count))
-      (when (alist-get parameter summary)
-        ;; These fields are only included when they change.
-        (setf (alist-get parameter (ematrix-room-summary room)) (alist-get parameter summary))))
-
-    ;; Update account data.  According to the spec, only one of each event type is
-    ;; supposed to be present in a room's account data, so we store them as an alist keyed
-    ;; on their type.  (NOTE: We don't currently make them into event structs, but maybe
-    ;; we should in the future.)
-    (cl-loop for event across account-data-events
-             for type = (alist-get 'type event)
-             do (setf (alist-get type (ematrix-room-account-data room) nil nil #'equal) event))
-    ;; But we also need to track just the new events so we can process those in a room
-    ;; buffer (and for some reason, we do make them into structs here, but I don't
-    ;; remember why).  FIXME: Unify this.
-    (cl-callf2 append (mapcar #'ematrix--make-event account-data-events)
-               (alist-get 'new-account-data-events (ematrix-room-local room)))
-
-    ;; Save state and timeline events.
-    (cl-macrolet ((push-events (type accessor)
-                    ;; Push new events of TYPE to room's slot of ACCESSOR, and return the latest timestamp pushed.
-                    `(let ((ts 0))
-                       ;; NOTE: We replace each event in the vector with the
-                       ;; struct, which is used when calling hooks later.
-                       (cl-loop for event across-ref (alist-get 'events ,type)
-                                do (setf event (ematrix--make-event event))
-                                do (push event (,accessor room))
-                                (when (ematrix--sync-messages-p session)
-                                  (ematrix-progress-update))
-                                (when (> (ematrix-event-origin-server-ts event) ts)
-                                  (setf ts (ematrix-event-origin-server-ts event))))
-                       ;; One would think that one should use `maximizing' here, but, completely
-                       ;; inexplicably, it sometimes returns nil, even when every single value it's comparing
-                       ;; is a number.  It's absolutely bizarre, but I have to do the equivalent manually.
-                       ts)))
-      ;; FIXME: This is a bit convoluted and hacky now.  Refactor it.
-      (setf latest-timestamp
-            (max (push-events state ematrix-room-state)
-                 (push-events timeline ematrix-room-timeline)))
-      ;; NOTE: We also append the new events to the new-events list in the room's local
-      ;; slot, which is used by `ematrix--update-room-buffers' to insert only new events.
-      ;; FIXME: Does this also need to be done for invite-state events?
-      (cl-callf2 append (cl-coerce (alist-get 'events timeline) 'list)
-                 (alist-get 'new-events (ematrix-room-local room)))
-      ;; Update room's latest-timestamp slot.
-      (when (> latest-timestamp (or (ematrix-room-latest-ts room) 0))
-        (setf (ematrix-room-latest-ts room) latest-timestamp))
-      (unless (ematrix-session-has-synced-p session)
-        ;; Only set this token on initial sync, otherwise it would
-        ;; overwrite earlier tokens from loading earlier messages.
-        (setf (ematrix-room-prev-batch room) (alist-get 'prev_batch timeline))))
-    ;; Run event hook for state and timeline events.
-    (cl-loop for event across (alist-get 'events state)
-             do (run-hook-with-args 'ematrix-event-hook event room session)
-             (when (ematrix--sync-messages-p session)
-               (ematrix-progress-update)))
-    (cl-loop for event across (alist-get 'events timeline)
-             do (run-hook-with-args 'ematrix-event-hook event room session)
-             (when (ematrix--sync-messages-p session)
-               (ematrix-progress-update)))
-    ;; Ephemeral events (do this after state and timeline hooks, so those events will be
-    ;; in the hash tables).
-    (cl-loop for event across (alist-get 'events ephemeral)
-             for event-struct = (ematrix--make-event event)
-             do (push event-struct (ematrix-room-ephemeral room))
-             (ematrix--process-event event-struct room session))
-    (when (ematrix-session-has-synced-p session)
-      ;; NOTE: We don't fill gaps in "limited" requests on initial
-      ;; sync, only in subsequent syncs, e.g. after the system has
-      ;; slept and awakened.
-      ;; NOTE: When not limited, the read value is `:json-false', so
-      ;; we must explicitly compare to t.
-      (when (eq t (alist-get 'limited timeline))
-	;; Timeline was limited: start filling gap.  We start the
-	;; gap-filling, retrieving up to the session's current
-	;; next-batch token (this function is not called when retrieving
-	;; older messages, so the session's next-batch token is only
-	;; evaluated once, when this chain begins, and then that token
-	;; is passed to repeated calls to `ematrix-room-retro-to-token'
-	;; until the gap is filled).
-	(ematrix-room-retro-to-token room session (alist-get 'prev_batch timeline)
-				   (ematrix-session-next-batch session))))))
+    (ematrix--push-invite-state room session invite-state-events)
+    (ematrix--update-room-summary room summary)
+    (ematrix--push-room-account-data room account-data-events)
+    (unless (ematrix-session-has-synced-p session)
+      ;; Only set this token on initial sync, otherwise it would
+      ;; overwrite earlier tokens from loading earlier messages.
+      (setf (ematrix-room-prev-batch room) (alist-get 'prev_batch timeline)))
+    (ematrix--push-state-and-timeline room session
+                                      (alist-get 'events state) (alist-get 'events timeline))
+    (ematrix--push-ephemeral room session (alist-get 'events ephemeral))
+    (ematrix--maybe-fill-gap room session
+                             (alist-get 'limited timeline) (alist-get 'prev_batch timeline))))
 
 (defun ematrix--push-left-room-events (session left-room)
   "Push events for LEFT-ROOM into that room in SESSION."
