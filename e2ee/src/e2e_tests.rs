@@ -561,6 +561,23 @@ async fn encrypted_media_round_trip() {
         assert_eq!(resp.headers()["content-type"], "image/png");
         assert_eq!(resp.bytes().await.unwrap().to_vec(), image);
     }
+
+    // The homeserver cannot thumbnail ciphertext: a thumbnail of it is the
+    // decrypted original, on either path.
+    for path in [
+        format!("/_matrix/client/v1/media/thumbnail/{SERVER_NAME}/{media_id}?width=64&height=64"),
+        format!("/_matrix/media/r0/thumbnail/{SERVER_NAME}/{media_id}?width=64&height=64"),
+    ] {
+        let resp = h
+            .http
+            .get(format!("{}{path}", h.url))
+            .bearer_auth(&bob)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "{path}");
+        assert_eq!(resp.bytes().await.unwrap().to_vec(), image, "{path}");
+    }
 }
 
 #[tokio::test]

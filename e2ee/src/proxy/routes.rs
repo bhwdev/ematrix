@@ -36,6 +36,14 @@ pub enum Route {
         /// false for legacy /_matrix/media/*/download (no Bearer).
         authenticated: bool,
     },
+    /// GET of a thumbnail (authenticated or legacy path): the homeserver
+    /// cannot make one of encrypted media, so for those the proxy serves the
+    /// decrypted original.
+    MediaThumbnail {
+        server: String,
+        media_id: String,
+        authenticated: bool,
+    },
     Admin(String),
     /// Not a send or an upload the proxy handles (another method, version
     /// prefix or shape than ematrix uses), but one a homeserver may take for
@@ -142,6 +150,27 @@ fn classify_exactly(method: &Method, path: &str) -> Route {
             media_id: dec(media_id),
             authenticated: true,
         },
+        [
+            "_matrix",
+            "client",
+            _v,
+            "media",
+            "thumbnail",
+            server,
+            media_id,
+            ..,
+        ] if method == Method::GET => Route::MediaThumbnail {
+            server: dec(server),
+            media_id: dec(media_id),
+            authenticated: true,
+        },
+        ["_matrix", "media", _v, "thumbnail", server, media_id, ..] if method == Method::GET => {
+            Route::MediaThumbnail {
+                server: dec(server),
+                media_id: dec(media_id),
+                authenticated: false,
+            }
+        }
         ["_matrix", "media", _v, "download", server, media_id, ..] if method == Method::GET => {
             Route::MediaDownload {
                 server: dec(server),
@@ -364,14 +393,32 @@ mod tests {
                 authenticated: false,
             }
         );
-        // Thumbnails and incomplete download paths are not intercepted.
-        for path in [
-            "/_matrix/media/r0/thumbnail/example.org/abcd",
-            "/_matrix/client/v1/media/thumbnail/example.org/abcd",
-            "/_matrix/client/v1/media/download/example.org",
+        // Thumbnails are, to stand in for those of encrypted media.
+        for (path, authenticated) in [
+            ("/_matrix/media/r0/thumbnail/example.org/abcd", false),
+            (
+                "/_matrix/client/v1/media/thumbnail/example.org/abcd?width=64",
+                true,
+            ),
         ] {
-            assert_eq!(classify(&Method::GET, path), Route::Passthrough, "{path}");
+            assert_eq!(
+                classify(&Method::GET, path.split('?').next().unwrap()),
+                Route::MediaThumbnail {
+                    server: "example.org".into(),
+                    media_id: "abcd".into(),
+                    authenticated,
+                },
+                "{path}"
+            );
         }
+        // Incomplete download paths are not intercepted.
+        assert_eq!(
+            classify(
+                &Method::GET,
+                "/_matrix/client/v1/media/download/example.org"
+            ),
+            Route::Passthrough
+        );
 
         assert_eq!(
             classify(&Method::GET, "/_ematrix/status"),
@@ -387,7 +434,7 @@ mod tests {
         );
         // Only the exact prefix is the admin API.
         assert_eq!(
-            classify(&Method::GET, "/_ementx/status"),
+            classify(&Method::GET, "/_ematrixx/status"),
             Route::Passthrough
         );
     }

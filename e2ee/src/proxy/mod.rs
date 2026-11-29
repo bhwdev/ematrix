@@ -366,6 +366,31 @@ async fn handle(
                 None => passthrough(&state, req).await,
             }
         }
+        Route::MediaThumbnail {
+            server,
+            media_id,
+            authenticated,
+        } => {
+            let ctx = if authenticated {
+                optional_session(&state, token).await?
+            } else {
+                let base = &state.upstream().base;
+                state
+                    .sessions
+                    .list()
+                    .await
+                    .into_iter()
+                    .find(|ctx| &ctx.upstream.base == base)
+            };
+            let mxc = format!("mxc://{server}/{media_id}");
+            match ctx {
+                // Encrypted media: the original, decrypted, stands in.
+                Some(ctx) if ctx.media.get(&mxc).is_some() => {
+                    crate::crypto::media::handle_download(&state, ctx, server, media_id).await
+                }
+                _ => passthrough(&state, req).await,
+            }
+        }
         // Everything else passes through unchanged.
         _ => passthrough(&state, req).await,
     }
