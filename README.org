@@ -35,7 +35,7 @@ Ematrix uses its own names (~ematrix-~ commands and options, =ematrix= package),
 - [[#usage][Usage]]
   - [[#bindings][Bindings]]
   - [[#tips][Tips]]
-  - [[#encrypted-room-support-through-pantalaimon][Encrypted room support through Pantalaimon]]
+  - [[#end-to-end-encryption][End-to-end encryption]]
 - [[#changelog][Changelog]]
 - [[#development][Development]]
 :END:
@@ -98,7 +98,7 @@ Ematrix is intended to be installed with Emacs's package system, which will ensu
 :CONTENTS:
 - [[#bindings][Bindings]]
 - [[#tips][Tips]]
-- [[#encrypted-room-support-through-pantalaimon][Encrypted room support through Pantalaimon]]
+- [[#end-to-end-encryption][End-to-end encryption]]
 :END:
 
 1. Call command ~ematrix-connect~ to connect.  Multiple sessions are supported: call the command again with a ~C-u~ universal prefix to connect to another account.
@@ -263,13 +263,11 @@ Emacs may not display certain symbols and emojis well by default.  Based on [[ht
   (set-fontset-font t 'unicode "Noto Emoji" nil 'append)
 #+END_SRC
 
-** Encrypted room support through Pantalaimon
+** End-to-end encryption
 
-Ematrix doesn't support encrypted rooms natively, but it can be used transparently with the E2EE-aware reverse proxy daemon [[https://github.com/matrix-org/pantalaimon/][Pantalaimon]].  After configuring it according to its documentation, call ~ematrix-connect~ with the appropriate hostname and port, like:
+Ematrix sends every request through a local proxy, =ematrix-e2ee=, built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]]: it decrypts what ematrix receives and encrypts what it sends, in encrypted rooms and their attachments.  ~ematrix-connect~ starts it, after getting it the first time (a prebuilt binary, checked against the release's checksums, or one built with cargo from this package's =e2ee/= directory), and stops it when the last session disconnects.
 
-#+BEGIN_SRC elisp
-  (ematrix-connect :uri-prefix "http://localhost:8009")
-#+END_SRC
+After connecting, join your encrypted identity (cross-signing, key backup) with ~M-x ematrix-e2ee-bootstrap~, which asks for your recovery key, and optionally verify the device with ~M-x ematrix-e2ee-verify~.  ~M-x ematrix-e2ee-check~ tells what, if anything, is wrong.  See [[file:e2ee/README.org][e2ee/README.org]] for details.
 
 * Changelog
 :PROPERTIES:
@@ -282,6 +280,7 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 
 *Compatibility*
 + Requires Emacs 29.1.
++ End-to-end encryption through the bundled =ematrix-e2ee= proxy (forked from [[https://github.com/bhwdev/ement-e2ee][ement-e2ee]] 0.20.0), through which every request goes; one proxy serves accounts on any number of homeservers.  Pantalaimon is no longer needed (or supported).
 + Byte-compiles without warnings on Emacs 31 (obsolete ~if-let~ / ~when-let~ replaced).
 
 *Additions*

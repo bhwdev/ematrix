@@ -429,10 +429,12 @@ its checksum matches the release's SHA256SUMS."
       (match-string 1))))
 
 (defun ematrix-e2ee--checkout ()
-  "Return this package's source tree, if it has the Rust code of this version.
-Packages installed from Git (package-vc, straight, elpaca) have it."
+  "Return the proxy's source tree in this package, if it is of this version.
+That is the e2ee/ directory of a package installed from Git
+(package-vc, straight, elpaca)."
   (when-let* ((library (locate-library "ematrix-e2ee.el"))
-              (directory (file-name-directory (file-truename library)))
+              (directory (expand-file-name
+                          "e2ee/" (file-name-directory (file-truename library))))
               (manifest (expand-file-name "Cargo.toml" directory)))
     (and (file-readable-p manifest)
          (equal (ematrix-e2ee--manifest-version manifest) ematrix-e2ee-binary-version)
@@ -447,7 +449,9 @@ Packages installed from Git (package-vc, straight, elpaca) have it."
                         ,@(if checkout
                               (list "--path" checkout)
                             (list "--git" ematrix-e2ee--repository
-                                  "--tag" (concat "v" ematrix-e2ee-binary-version))))
+                                  "--tag" (concat "v" ematrix-e2ee-binary-version)
+                                  ;; The repository's package of that name.
+                                  "ematrix-e2ee")))
                " ")))
 
 (defun ematrix-e2ee--build (cargo)

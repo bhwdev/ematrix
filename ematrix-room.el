@@ -2799,8 +2799,9 @@ data slot."
                                                         (ematrix-room-invite-state ematrix-room))
                                      thereis (cl-find "m.room.encryption" state
                                                       :test #'equal :key #'ematrix-event-type))
-                            (propertize "This appears to be an encrypted room, which is not natively supported by Ematrix.  (See information about using Pantalaimon in Ematrix documentation.)"
-                                        'face 'font-lock-warning-face)
+                            ;; Decrypted by the E2EE proxy (see `ematrix-e2ee').
+                            (propertize "Messages in this room are end-to-end encrypted."
+                                        'face 'shadow)
                           ""))
                 (footer (pcase (ematrix-room-status ematrix-room)
                           ;; Set header and footer for an invited room.

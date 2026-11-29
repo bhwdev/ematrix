@@ -355,12 +355,13 @@ whose text is SUMS if given."
     (cl-letf (((symbol-function 'ematrix-e2ee--checkout) #'ignore))
       (should (equal (split-string-shell-command (ematrix-e2ee--build-command "/bin/cargo"))
                      '("/bin/cargo" "install" "--locked" "--root" "/managed/0.18.0"
-                       "--git" "https://github.com/bhwdev/ematrix" "--tag" "v0.18.0"))))))
+                       "--git" "https://github.com/bhwdev/ematrix" "--tag" "v0.18.0"
+                       "ematrix-e2ee"))))))
 
 (ert-deftest ematrix-e2ee-test-checkout-must-match-the-version ()
   ;; This repository is a checkout; whether it counts depends on its
-  ;; Cargo.toml, which carries the same version as the package.
-  (let ((manifest (expand-file-name "../Cargo.toml" ematrix-e2ee-test--directory)))
+  ;; e2ee/Cargo.toml, which carries the same version as the package.
+  (let ((manifest (expand-file-name "../e2ee/Cargo.toml" ematrix-e2ee-test--directory)))
     (skip-unless (file-exists-p manifest))
     (should (equal (ematrix-e2ee--manifest-version manifest) ematrix-e2ee-binary-version))
     (should (ematrix-e2ee--checkout))
