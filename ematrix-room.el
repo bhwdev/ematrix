@@ -515,6 +515,18 @@ this one automatically."
   "Trust mark of messages from a user whose identity changed after verification."
   :group 'ematrix-room-faces)
 
+(defcustom ematrix-room-read-receipts 'public
+  "Whether others see how far you have read rooms.
+`public': read receipts (\"m.read\") others can see.  `private':
+private ones (\"m.read.private\"), which only your own devices see
+(they still clear notifications)."
+  :type '(choice (const :tag "Public" public)
+                 (const :tag "Private" private)))
+
+(defun ematrix-room--read-receipt-type ()
+  "Return the read receipt type to send, per `ematrix-room-read-receipts'."
+  (if (eq ematrix-room-read-receipts 'private) "m.read.private" "m.read"))
+
 (defcustom ematrix-room-trust-marks nil
   "Whether to mark encrypted messages with their sender's verification.
 ✓: sent from a verified device; ⚠: from a device not verified (or
@@ -4041,13 +4053,13 @@ Interactively, mark both types as read up to event at point."
   (if (not fully-read-event)
       ;; Sending only a read receipt, which uses a different endpoint
       ;; than when setting the fully-read marker or both.
-      (ematrix-room-send-receipt room session read-event)
+      (ematrix-room-send-receipt room session read-event :type (ematrix-room--read-receipt-type))
     ;; Setting the fully-read marker, and maybe the "m.read" one too.
     (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
                  (endpoint (format "rooms/%s/read_markers" (url-hexify-string room-id)))
                  (data (ematrix-alist "m.fully_read" (ematrix-event-id fully-read-event))))
       (when read-event
-        (push (cons "m.read" (ematrix-event-id read-event)) data))
+        (push (cons (ematrix-room--read-receipt-type) (ematrix-event-id read-event)) data))
       ;; NOTE: See similar code in `ematrix-room-update-read-receipt'.
       (let ((request-process (ematrix-api session endpoint :method 'post :data (json-encode data)
                                :then (lambda (_data)
@@ -4083,9 +4095,10 @@ Interactively, mark both types as read up to event at point."
                                  (url-hexify-string event-id))))
     (ematrix-api session endpoint :method 'post :data "{}"
       :then (pcase type
-              ("m.read" (lambda (_data)
-                          (ematrix-room-move-read-markers room
-                            :read-event event)))
+              ((or "m.read" "m.read.private")
+               (lambda (_data)
+                 (ematrix-room-move-read-markers room
+                   :read-event event)))
               ;; No other type is yet specified.
               (_ #'ignore)))))
 

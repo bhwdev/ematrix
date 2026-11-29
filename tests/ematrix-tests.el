@@ -357,6 +357,26 @@
       (should (equal '("$a" "$b") (pinned-after "$b")))
       (should (equal '() (pinned-after "$a"))))))
 
+(ert-deftest ematrix-room-private-read-receipts ()
+  (let ((room (make-ematrix-room :id "!r:x.org"))
+        (event (make-ematrix-event :id "$e")))
+    (let ((ematrix-room-read-receipts 'private))
+      (pcase-let ((`((,endpoint . ,_))
+                   (ematrix-tests--api-calls
+                    (lambda () (ematrix-room-mark-read room (make-ematrix-session) :read-event event)))))
+        (should (equal "rooms/%21r%3Ax.org/receipt/m.read.private/%24e" endpoint)))
+      (pcase-let ((`((,_ . ,args))
+                   (ematrix-tests--api-calls
+                    (lambda () (ematrix-room-mark-read room (make-ematrix-session)
+                                                       :read-event event :fully-read-event event)))))
+        (should (equal "$e" (alist-get 'm.read.private
+                                       (json-parse-string (plist-get args :data) :object-type 'alist))))))
+    (let ((ematrix-room-read-receipts 'public))
+      (pcase-let ((`((,endpoint . ,_))
+                   (ematrix-tests--api-calls
+                    (lambda () (ematrix-room-mark-read room (make-ematrix-session) :read-event event)))))
+        (should (equal "rooms/%21r%3Ax.org/receipt/m.read/%24e" endpoint))))))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here
