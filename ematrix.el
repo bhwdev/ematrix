@@ -58,6 +58,7 @@
 
 ;; This package.
 (require 'ematrix-lib)
+(require 'ematrix-e2ee)
 (require 'ematrix-room)
 (require 'ematrix-notifications)
 (require 'ematrix-notify)
@@ -69,6 +70,12 @@
 
 (defvar ematrix-syncs nil
   "Alist of outstanding sync processes for each session.")
+
+(defvar ematrix--sync-retry-delays (make-hash-table :test #'eq :weakness 'key)
+  "Seconds to wait before retrying a session's failed sync, by session.")
+
+(defconst ematrix--sync-retry-max-delay 60
+  "Most seconds to wait before retrying a failed sync.")
 
 (defvar ematrix--saved-sessions nil
   "Alist of sessions that can be reconnected, keyed by MXID.
@@ -243,7 +250,8 @@ the port, e.g.
                     (user-error "Invalid user ID format: use @USERNAME:SERVER"))
                   (let* ((username (match-string 1 user-id))
                          (server-name (match-string 2 user-id))
-                         (uri-prefix (or uri-prefix (ematrix--hostname-uri server-name)))
+                         (uri-prefix (ematrix--https-uri
+                                      (or uri-prefix (ematrix--hostname-uri server-name))))
                          (user (make-ematrix-user :id user-id :username username))
                          (server (make-ematrix-server :name server-name :uri-prefix uri-prefix))
                          (transaction-id (ematrix--initial-transaction-id))
@@ -341,6 +349,7 @@ Ematrix: SSO login accepted; session token received.  Connecting to Matrix serve
             (unless (hash-table-p (ematrix-session-events session))
               ;; Emptied (disconnected) sessions have no events table.
               (setf (ematrix-session-events session) (make-hash-table :test #'equal)))
+            (ematrix-e2ee-prepare-session session)
             (setf (alist-get user-id ematrix--saved-sessions nil 'remove #'equal) nil)
             ;; HACK: If session is already in ematrix-sessions, this replaces it.  I think that's okay...
             (setf (alist-get user-id ematrix-sessions nil nil #'equal) session)
@@ -350,6 +359,7 @@ Ematrix: SSO login accepted; session token received.  Connecting to Matrix serve
         (unless user-id
           (setf user-id (read-string "User ID: " nil 'ematrix-connect-user-id-history)))
         (setf session (new-session))
+        (ematrix-e2ee-prepare-session session)
         (when (ematrix-api session "login" :then #'flows-callback)
           (message "Ematrix: Checking server's login flows..."))))))
 
@@ -385,6 +395,7 @@ in them won't work."
     ;; to store a per-session users table, but this is probably good enough.
     (clrhash ematrix-users))
   (run-hooks 'ematrix-disconnect-hook)
+  (ematrix-e2ee--on-disconnect)
   (message "Ematrix: Disconnected <%s>."
            (string-join (cl-loop for session in sessions
                                  collect (ematrix-user-id (ematrix-session-user session)))
@@ -467,6 +478,13 @@ To be called from `ematrix-disconnect-hook'."
   ;; For now, this seems like the best way.
   (or (not (ematrix-session-has-synced-p session))
       (not ematrix-auto-sync)))
+
+(defun ematrix--https-uri (uri)
+  "Return URI with \"https://\" prepended if it has no scheme.
+Server discovery may settle for a bare hostname."
+  (if (string-match-p (rx bos "http" (? "s") "://") uri)
+      uri
+    (concat "https://" uri)))
 
 (defun ematrix--hostname-uri (hostname)
   "Return the \".well-known\" URI for server HOSTNAME.
@@ -552,16 +570,17 @@ a filter ID).  When unspecified, the value of
                                               (reason))
                                     (cond ((when response
                                              (pcase (plz-response-status response)
-                                               ((or 429 502) (setf reason "failed")))))
+                                               ((or 429 502 503 504) (setf reason "failed")))))
                                           ((pcase curl-error
-                                             (`(28 . ,_) (setf reason "timed out")))))
+                                             (`(28 . ,_) (setf reason "timed out"))
+                                             ;; Couldn't connect, empty reply, connection
+                                             ;; reset: e.g. the E2EE proxy is restarting.
+                                             (`(,(or 7 52 56) . ,_)
+                                              (setf reason "could not reach the E2EE proxy")))))
                                     (if reason
                                         (if (not ematrix-auto-sync)
                                             (run-hook-with-args 'ematrix-interrupted-sync-hook session)
-                                          (message "Ematrix: Sync %s (%s).  Syncing again..."
-                                                   reason (ematrix-user-id (ematrix-session-user session)))
-                                          ;; Set QUIET to allow the just-printed message to remain visible.
-                                          (ematrix--sync session :timeout timeout :quiet t))
+                                          (ematrix--retry-sync session timeout reason))
                                       ;; Unrecognized errors:
                                       (pcase curl-error
                                         (`(,code . ,message)
@@ -584,6 +603,27 @@ a filter ID).  When unspecified, the value of
       (when (and (not quiet) (ematrix--sync-messages-p session))
         (ematrix-message "Sync request sent.  Waiting for response...")))))
 
+(defun ematrix--retry-sync (session timeout reason)
+  "Sync SESSION again, after its sync failed for REASON, with TIMEOUT.
+The first retry is immediate; later ones wait twice as long each
+time, up to `ematrix--sync-retry-max-delay' seconds, until a sync
+succeeds."
+  (let ((delay (gethash session ematrix--sync-retry-delays 0)))
+    (puthash session (min ematrix--sync-retry-max-delay (max 1 (* 2 delay)))
+             ematrix--sync-retry-delays)
+    (message "Ematrix: Sync %s (%s).  Syncing again%s..."
+             reason (ematrix-user-id (ematrix-session-user session))
+             (if (zerop delay) "" (format " in %s seconds" delay)))
+    (if (zerop delay)
+        ;; Set QUIET to allow the just-printed message to remain visible.
+        (ematrix--sync session :timeout timeout :quiet t)
+      (run-at-time delay nil
+                   (lambda ()
+                     ;; Unless disconnected or syncing again meanwhile.
+                     (when (and (rassq session ematrix-sessions)
+                                (not (map-elt ematrix-syncs session)))
+                       (ematrix--sync session :timeout timeout :quiet t)))))))
+
 (defun ematrix--sync-callback (session data)
   "Process sync DATA for SESSION.
 Runs `ematrix-sync-callback-hook' with SESSION."
@@ -591,6 +631,7 @@ Runs `ematrix-sync-callback-hook' with SESSION."
   ;; Remove the sync first.  We already have the data from it, and the
   ;; process has exited, so it's safe to run another one.
   (setf (map-elt ematrix-syncs session) nil)
+  (remhash session ematrix--sync-retry-delays)
   (pcase-let* (((map rooms ('next_batch next-batch) ('account_data (map ('events account-data-events))))
                 data)
                ((map ('join joined-rooms) ('invite invited-rooms) ('leave left-rooms)) rooms)
@@ -637,6 +678,7 @@ Runs `ematrix-sync-callback-hook' with SESSION."
       (message (concat "Ematrix: Sync done."
                        (unless (ematrix-session-has-synced-p session)
                          (run-hook-with-args 'ematrix-after-initial-sync-hook session)
+                         (ematrix-e2ee--bootstrap-hint session)
                          ;; Show tip after initial sync.
                          (setf (ematrix-session-has-synced-p session) t)
                          "  Use commands `ematrix-list-rooms' or `ematrix-view-room' to view a room."))))))

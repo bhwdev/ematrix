@@ -1279,7 +1279,59 @@ DATA is an unsent message event's data alist."
 (defun ematrix--event-replaces-p (a b)
   "Return non-nil if event A replaces event B.
 That is, if event A replaces B in their
-\"m.relates_to\"/\"m.relations\" and \"m.replace\" metadata."
+\"m.relates_to\"/\"m.relations\" and \"m.replace\" metadata, and
+the replacement is valid (see `ematrix--valid-replacement-p')."
+  (and (ematrix--relation-replaces-p a b)
+       (ematrix--valid-replacement-p a b)))
+
+;; Any member of a room can send an edit (`m.replace') naming any message.  The spec
+;; lists what makes a replacement valid and says to ignore the others
+;; <https://spec.matrix.org/latest/client-server-api/#validity-of-replacement-events>.
+;; In encrypted rooms there is one more rule: an encrypted message is replaced by an
+;; encrypted edit only (the spec says it should be), lest the homeserver rewrite what it
+;; cannot read.  Whether an event came encrypted, the E2EE proxy's marker in its
+;; `unsigned' data says (`ematrix--came-encrypted-p'); the proxy removes the marker from
+;; events it did not decrypt or make.  An invalid edit is shown as a message of its own.
+
+(defconst ematrix--e2ee-marker 'io.github.bhwdev.ematrix.e2ee
+  "Key of the E2EE proxy's marker in the `unsigned' data of events.")
+
+(defun ematrix--came-encrypted-p (event)
+  "Return non-nil if EVENT reached the client encrypted.
+That is, if the E2EE proxy decrypted it, stands in for it with a
+placeholder, or made it from one when its key arrived."
+  (let ((marker (alist-get ematrix--e2ee-marker (ematrix-event-unsigned event))))
+    (or (eq t (alist-get 'decrypted marker))
+        (eq t (alist-get 'utd marker))
+        (stringp (alist-get 'repairs marker)))))
+
+(defun ematrix--event-relation (event)
+  "Return EVENT's `m.relates_to' as (REL-TYPE . EVENT-ID)."
+  (let ((relation (alist-get 'm.relates_to (ematrix-event-content event))))
+    (cons (alist-get 'rel_type relation) (alist-get 'event_id relation))))
+
+(defun ematrix--valid-replacement-p (a b)
+  "Return non-nil if event A may replace event B.
+That is, if they have the same sender and type, neither is a
+state event, A has `m.new_content', B is not an edit that A
+edits in turn, and A came encrypted if B did.  A stand-in that
+the client makes itself, without sender or type, passes."
+  (or (null (ematrix-event-sender a)) (null (ematrix-event-sender b))
+      (null (ematrix-event-type a)) (null (ematrix-event-type b))
+      (and (equal (ematrix-user-id (ematrix-event-sender a))
+                  (ematrix-user-id (ematrix-event-sender b)))
+           (equal (ematrix-event-type a) (ematrix-event-type b))
+           (null (ematrix-event-state-key a))
+           (null (ematrix-event-state-key b))
+           (alist-get 'm.new_content (ematrix-event-content a))
+           (not (and (equal (car (ematrix--event-relation b)) "m.replace")
+                     (equal (cdr (ematrix--event-relation a)) (ematrix-event-id b))))
+           (or (ematrix--came-encrypted-p a)
+               (not (ematrix--came-encrypted-p b))))))
+
+(defun ematrix--relation-replaces-p (a b)
+  "Return non-nil if event A replaces event B according to their relations.
+That is, A's \"m.relates_to\" or B's \"m.relations\" say so."
   (pcase-let* (((cl-struct ematrix-event (id a-id) (origin-server-ts a-ts)
                            (content (map ('m.relates_to
                                           (map ('rel_type a-rel-type)
@@ -1365,16 +1417,16 @@ Suitable for use in completion, etc."
     members-alist))
 
 (defun ematrix--mxc-to-url (uri session)
-  "Return HTTPS URL for MXC URI accessed through SESSION."
-  (pcase-let* (((cl-struct ematrix-session server) session)
-               ((cl-struct ematrix-server uri-prefix) server)
-               (server-name) (media-id))
+  "Return URL for MXC URI accessed through SESSION.
+The URL is the E2EE proxy's (see `ematrix--base-url'), which
+decrypts encrypted media."
+  (pcase-let* ((server-name) (media-id))
     (string-match (rx "mxc://" (group (1+ (not (any "/"))))
                       "/" (group (1+ anything))) uri)
     (setf server-name (match-string 1 uri)
           media-id (match-string 2 uri))
     (format "%s/_matrix/media/r0/download/%s/%s"
-            uri-prefix server-name media-id)))
+            (ematrix--base-url session) server-name media-id)))
 
 (defun ematrix--mxc-to-endpoint (uri)
   "Return API endpoint for MXC URI.

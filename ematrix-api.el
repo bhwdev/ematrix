@@ -59,6 +59,24 @@
 
 ;;;; Functions
 
+(defvar ematrix-e2ee--url nil
+  "Base URL of the running E2EE proxy, or nil when it is not running.
+Every request to a homeserver goes through the proxy (see
+`ematrix-e2ee'), which sets this.")
+
+(define-error 'ematrix-proxy-not-running "Ematrix: The E2EE proxy is not running")
+
+(defun ematrix--base-url (session)
+  "Return the base URL of requests to SESSION's homeserver.
+Requests go through the E2EE proxy, at `ematrix-e2ee--url', which
+learns the homeserver from the path: \"/_ematrix/hs/\" and the
+homeserver's base URL, base64url-encoded."
+  (unless ematrix-e2ee--url
+    (signal 'ematrix-proxy-not-running nil))
+  (concat ematrix-e2ee--url "/_ematrix/hs/"
+          (base64url-encode-string
+           (ematrix-server-uri-prefix (ematrix-session-server session)) t)))
+
 (cl-defun ematrix-api (session endpoint
                              &key then data params queue
                              (content-type "application/json")
@@ -74,7 +92,8 @@
                              (version "r0"))
   "Make API request on SESSION to ENDPOINT.
 The request automatically uses SESSION's server, URI prefix, and
-access token.
+access token, and goes through the E2EE proxy (see
+`ematrix--base-url').
 
 These keyword arguments are passed to `plz', which see: THEN,
 DATA (passed as BODY), QUEUE (passed to `plz-queue', which see),
@@ -89,14 +108,10 @@ Note that most Matrix requests expect JSON-encoded data, so
 usually the DATA argument should be passed through
 `json-encode'."
   (declare (indent defun))
-  (pcase-let* (((cl-struct ematrix-session server token) session)
-               ((cl-struct ematrix-server uri-prefix) server)
-               ((cl-struct url type host portspec) (url-generic-parse-url uri-prefix))
+  (pcase-let* (((cl-struct ematrix-session token) session)
                (path (format "/_matrix/%s/%s/%s" endpoint-category version endpoint))
                (query (url-build-query-string params))
-               (filename (concat path "?" query))
-               (url (url-recreate-url
-                     (url-parse-make-urlobj type nil nil host portspec filename nil data t)))
+               (url (concat (ematrix--base-url session) path "?" query))
                (headers (ematrix-alist "Content-Type" content-type))
                (plz-args))
     (when token
