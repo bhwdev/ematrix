@@ -2403,21 +2403,34 @@ itself an edit of another event, the original event is edited."
                          (list ematrix-room-editing-event ematrix-room ematrix-session body)))))))
   (let* ((endpoint (format "rooms/%s/send/%s/%s" (url-hexify-string (ematrix-room-id room))
                            "m.room.message" (ematrix--update-transaction-id session)))
-         (new-content (ematrix-alist "body" body
-                                   "msgtype" "m.text"))
+         (new-content (ematrix-aprog1 (ematrix-alist "body" body
+                                                     "msgtype" "m.text")
+                        (when-let* ((html (ematrix--plain-body-mentions-html body room)))
+                          (push (cons "format" "org.matrix.custom.html") it)
+                          (push (cons "formatted_body" html) it))))
          (_ (when ematrix-room-send-message-filter
               (setf new-content (funcall ematrix-room-send-message-filter new-content room))))
+         (new-content (ematrix--add-mentions new-content))
          (original-event (ematrix--original-event-for event session))
+         (original-mentions (map-elt (map-elt (ematrix-event-content original-event)
+                                              'm.mentions)
+                                     'user_ids))
          (content (ematrix-alist "msgtype" "m.text"
-                               "body" body
-                               "m.new_content" new-content
-                               "m.relates_to" (ematrix-alist
-                                               "rel_type" "m.replace"
-                                               "event_id" (ematrix-event-id original-event)))))
-    ;; Prepend the asterisk after the filter may have modified the content.  Note that the
-    ;; "m.new_content" body does not get the leading asterisk, only the "content" body,
-    ;; which is intended as a fallback.
-    (setf body (concat "* " body))
+                                 ;; The asterisk marks the fallback body as an edit;
+                                 ;; "m.new_content"'s body has none.
+                                 "body" (concat "* " (alist-get "body" new-content nil nil #'equal))
+                                 "m.new_content" new-content
+                                 ;; Only users the edit newly mentions are notified.
+                                 "m.mentions"
+                                 (ematrix-alist
+                                  "user_ids"
+                                  (vconcat (cl-remove-if
+                                            (lambda (id) (seq-contains-p original-mentions id))
+                                            (map-elt (alist-get "m.mentions" new-content nil nil #'equal)
+                                                     "user_ids"))))
+                                 "m.relates_to" (ematrix-alist
+                                                 "rel_type" "m.replace"
+                                                 "event_id" (ematrix-event-id original-event)))))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially #'ematrix-room-send-event-callback :room room :session session
                              :content content :data))))

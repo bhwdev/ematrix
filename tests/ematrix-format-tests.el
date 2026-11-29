@@ -31,6 +31,7 @@
   (make-ematrix-session
    :user (make-ematrix-user :id "@me:example.org")
    :server (make-ematrix-server :name "example.org" :uri-prefix "https://example.org")
+   :transaction-id 1
    :events (make-hash-table :test #'equal)))
 
 (defun ematrix-format-tests--body (content)
@@ -140,6 +141,58 @@
                                                        :content '((body . "q")))
                                    room session)))
       (should (equal [] (map-elt (alist-get "m.mentions" own nil nil #'equal) "user_ids"))))))
+
+;;;; Intentional mentions
+
+(defun ematrix-format-tests--room-with-foo ()
+  "Return a room whose members include @foo:matrix.org."
+  (make-ematrix-room
+   :id "!r:example.org"
+   :members (map-into `(("@foo:matrix.org" . ,(make-ematrix-user :id "@foo:matrix.org"
+                                                               :displayname "foo")))
+                      '(hash-table :test equal))))
+
+(defun ematrix-format-tests--sent (fn)
+  "Call FN with `ematrix-api' stubbed; return the JSON it would send, parsed."
+  (let (data)
+    (cl-letf (((symbol-function 'ematrix-api)
+               (lambda (_session _endpoint &rest args) (setf data (plist-get args :data)))))
+      (funcall fn))
+    (json-parse-string data :object-type 'alist :array-type 'list)))
+
+(ert-deftest ematrix-format-messages-carry-their-mentions ()
+  (let ((session (ematrix-format-tests--session))
+        (room (ematrix-format-tests--room-with-foo)))
+    (let ((sent (ematrix-format-tests--sent
+                 (lambda () (ematrix-send-message room session :body "@foo: <hi> & bye")))))
+      (should (equal '("@foo:matrix.org") (map-nested-elt sent '(m.mentions user_ids))))
+      (should (equal "<a href=\"https://matrix.to/#/@foo:matrix.org\">foo</a>: &lt;hi&gt; &amp; bye"
+                     (alist-get 'formatted_body sent))))
+    ;; No mention: no HTML, and an empty "m.mentions".
+    (let ((sent (ematrix-format-tests--sent
+                 (lambda () (ematrix-send-message room session :body "hello")))))
+      (should (equal '((user_ids)) (alist-get 'm.mentions sent)))
+      (should-not (alist-get 'formatted_body sent)))
+    (let ((sent (ematrix-format-tests--sent
+                 (lambda () (ematrix-send-message room session :body "@room, news")))))
+      (should (eq t (map-nested-elt sent '(m.mentions room)))))))
+
+(ert-deftest ematrix-format-edits-mention-only-new-users ()
+  (let* ((session (ematrix-format-tests--session))
+         (room (ematrix-format-tests--room-with-foo))
+         (original (make-ematrix-event
+                    :id "$o" :type "m.room.message" :sender (ematrix-session-user session)
+                    :content '((body . "hi") (m.mentions (user_ids . ["@foo:matrix.org"])))))
+         (sent (ematrix-format-tests--sent
+                (lambda ()
+                  (cl-letf (((symbol-function 'ematrix--original-event-for)
+                             (lambda (event _session) event)))
+                    (ematrix-room-edit-message original room session "@foo: hi again"))))))
+    (should (equal "* @foo: hi again" (alist-get 'body sent)))
+    (should (equal "@foo: hi again" (map-nested-elt sent '(m.new_content body))))
+    (should (equal '("@foo:matrix.org") (map-nested-elt sent '(m.new_content m.mentions user_ids))))
+    ;; @foo was mentioned already: the edit notifies nobody.
+    (should (equal '((user_ids)) (alist-get 'm.mentions sent)))))
 
 (provide 'ematrix-format-tests)
 

@@ -1193,8 +1193,9 @@ e.g. `ematrix-room-send-org-filter')."
   (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)
                                  (ematrix--update-transaction-id session)))
-               (formatted-body (when formatted-body
-                                 (ematrix--format-body-mentions formatted-body room)))
+               (formatted-body (if formatted-body
+                                   (ematrix--format-body-mentions formatted-body room)
+                                 (ematrix--plain-body-mentions-html body room)))
                (content (ematrix-aprog1
                             (ematrix-alist "msgtype" "m.text"
                                          "body" body)
@@ -1207,6 +1208,7 @@ e.g. `ematrix-room-send-org-filter')."
     (when replying-to-event
       (setf replying-to-event (ematrix--original-event-for replying-to-event session)
             content (ematrix--add-reply content replying-to-event room session)))
+    (setf content (ematrix--add-mentions content))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially then :room room :session session
                              ;; Data is added when calling back.
@@ -1233,6 +1235,51 @@ itself will be used instead as the function argument."
                        'button-data data
                        'keymap button-map
                        'action callback)))))
+
+(defun ematrix--plain-body-mentions-html (body room)
+  "Return plain-text BODY as HTML with mentions in ROOM linked.
+Return nil if BODY mentions nobody (no HTML is needed then)."
+  (let* ((escaped (ematrix--xml-escape-string body))
+         (linked (ematrix--format-body-mentions escaped room)))
+    (unless (equal linked escaped)
+      (replace-regexp-in-string "\n" "<br />" linked))))
+
+(defun ematrix--content-mentions (content)
+  "Return the intentional mentions (MSC3952) of message CONTENT.
+That is, an alist for its \"m.mentions\": the users its
+formatted body links to, and whether its body mentions @room."
+  (let* ((formatted (alist-get "formatted_body" content nil nil #'equal))
+         (body (alist-get "body" content nil nil #'equal))
+         (user-ids (when formatted
+                     (let ((start 0) ids)
+                       (while (string-match (rx "https://matrix.to/#/"
+                                                (group (or "@" "%40") (+ (not (any "\"'<> ?/")))))
+                                            formatted start)
+                         (push (url-unhex-string (match-string 1 formatted)) ids)
+                         (setf start (match-end 0)))
+                       (nreverse ids))))
+         (room-p (and body (string-match-p (rx (or bos (not (any alnum "_")))
+                                               "@room"
+                                               (or eos (not (any alnum "_"))))
+                                           body))))
+    (append (ematrix-alist "user_ids" (vconcat (delete-dups user-ids)))
+            (when room-p (ematrix-alist "room" t)))))
+
+(defun ematrix--add-mentions (content)
+  "Return message CONTENT with its intentional mentions (MSC3952).
+The users and @room it mentions are added to its \"m.mentions\",
+which is added even if empty: that tells receiving clients that
+it mentions nobody, so they need not guess from its body."
+  (let* ((found (ematrix--content-mentions content))
+         (existing (alist-get "m.mentions" content nil nil #'equal))
+         (user-ids (vconcat (delete-dups (append (map-elt existing "user_ids")
+                                                 (map-elt found "user_ids")
+                                                 nil)))))
+    (setf (alist-get "m.mentions" content nil nil #'equal)
+          (append (ematrix-alist "user_ids" user-ids)
+                  (when (or (map-elt existing "room") (map-elt found "room"))
+                    (ematrix-alist "room" t))))
+    content))
 
 (defcustom ematrix-send-reply-fallbacks nil
   "Whether replies repeat the message replied to, for older clients.
