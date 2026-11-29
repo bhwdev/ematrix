@@ -1410,7 +1410,6 @@ shr.el used the `variable-pitch' face directly.")
 
 (defun ement-room--event-body-face (event room session)
   "Return face definition for EVENT in ROOM on SESSION."
-  (ignore room)  ;; Unused for now, but keeping for consistency.
   ;; This used to be a macro in --format-message, which is probably better for
   ;; performance, but using a function is clearer, and avoids premature optimization.
   (pcase-let* (((cl-struct ement-event sender
@@ -1427,7 +1426,7 @@ shr.el used the `variable-pitch' face directly.")
                             (_ 'ement-room-message-text)))
                (context-face (cond (self-message-p
                                     'ement-room-self-message)
-                                   ((or (ement-room--event-mentions-user-p event user)
+                                   ((or (ement-room--event-mentions-user-p event user room)
                                         (ement--event-mentions-room-p event))
                                     'ement-room-mention)))
                (prism-color (unless self-message-p
@@ -1448,7 +1447,11 @@ shr.el used the `variable-pitch' face directly.")
                                          (not (equal (or format (alist-get 'format new-content))
                                                      "org.matrix.custom.html")))
                                 ement-room-variable-pitch-face))
-               (body-face (list :inherit (delq nil (list redacted-face context-face type-face shr-text-face)))))
+               ;; Faces earlier in the list take precedence, so the variable-pitch face
+               ;; comes first; otherwise `ement-room-message-text', which inherits
+               ;; `default', overrides its family and height, so that plain-text
+               ;; messages look different from HTML ones, which shr fontifies.
+               (body-face (list :inherit (delq nil (list shr-text-face redacted-face context-face type-face)))))
     (if prism-color
         (plist-put body-face :foreground prism-color)
       body-face)))

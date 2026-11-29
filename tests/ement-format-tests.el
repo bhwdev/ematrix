@@ -67,6 +67,20 @@
                     (info (size . 2048) (mimetype . "application/pdf"))
                     (url . "mxc://example.org/abc"))))))
 
+(ert-deftest ement-format-body-face-variable-pitch-first ()
+  "The variable-pitch face takes precedence, and prism colors still apply (PR #307)."
+  (let* ((ement-room-use-variable-pitch t)
+         (ement-room-prism 'both)
+         (session (ement-format-tests--session))
+         (sender (make-ement-user :id "@bob:example.org" :message-color "#123456"))
+         (event (make-ement-event :id "$event" :type "m.room.message" :sender sender
+                                  :origin-server-ts 1000
+                                  :content '((msgtype . "m.text") (body . "hello"))))
+         (face (ement-room--event-body-face event (make-ement-room :id "!r:example.org") session)))
+    (should (eq ement-room-variable-pitch-face (car (plist-get face :inherit))))
+    (should (memq 'ement-room-message-text (plist-get face :inherit)))
+    (should (equal "#123456" (plist-get face :foreground)))))
+
 (provide 'ement-format-tests)
 
 ;;; ement-format-tests.el ends here
