@@ -428,8 +428,20 @@ pub async fn reupload_plaintext_if_needed(
     ctx: &Arc<AccountContext>,
     content: &mut Value,
 ) -> anyhow::Result<()> {
-    let Some(mxc) = content
-        .get("url")
+    reupload_field_plaintext(state, ctx, content, "url").await
+}
+
+/// If FIELD of OBJECT names media the proxy encrypted, upload it again in
+/// the clear and name that instead: for media that goes where it is not
+/// encrypted (an unencrypted room, an avatar).
+pub async fn reupload_field_plaintext(
+    state: &AppState,
+    ctx: &Arc<AccountContext>,
+    object: &mut Value,
+    field: &str,
+) -> anyhow::Result<()> {
+    let Some(mxc) = object
+        .get(field)
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned)
     else {
@@ -487,8 +499,8 @@ pub async fn reupload_plaintext_if_needed(
         .and_then(|v| v.as_str())
         .context("upload response missing content_uri")?;
 
-    tracing::info!(old = %mxc, new = %new_mxc, "re-uploaded media as plaintext for unencrypted room");
-    content["url"] = new_mxc.into();
+    tracing::info!(old = %mxc, new = %new_mxc, field, "re-uploaded media as plaintext");
+    object[field] = new_mxc.into();
     Ok(())
 }
 

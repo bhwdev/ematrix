@@ -28,6 +28,40 @@ pub fn raw_response(
         .map_err(|e| ProxyError::Internal(e.into()))
 }
 
+/// A PUT whose body names media in FIELD that must be readable by anyone
+/// (see `Route::PlaintextMedia`): re-upload it in the clear if the proxy
+/// encrypted it, then forward the PUT.
+pub async fn handle_plaintext_media_put(
+    state: &AppState,
+    ctx: Arc<AccountContext>,
+    req: Request,
+    field: &str,
+) -> Result<Response, ProxyError> {
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_owned())
+        .unwrap_or_else(|| "/".to_owned());
+    let bytes = axum::body::to_bytes(req.into_body(), 1024 * 1024)
+        .await
+        .map_err(|e| ProxyError::BadRequest(format!("ematrix-e2ee: unreadable body: {e}")))?;
+    let mut body: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ProxyError::BadRequest(format!("ematrix-e2ee: body is not JSON: {e}")))?;
+    crate::crypto::media::reupload_field_plaintext(state, &ctx, &mut body, field).await?;
+    let upstream_resp = state
+        .upstream()
+        .http
+        .put(state.upstream().url(&path_and_query))
+        .bearer_auth(&ctx.token)
+        .json(&body)
+        .send()
+        .await?;
+    let status = upstream_resp.status();
+    let content_type = upstream_resp.headers().get(header::CONTENT_TYPE).cloned();
+    let bytes = upstream_resp.bytes().await?;
+    raw_response(status.as_u16(), content_type, bytes.to_vec())
+}
+
 /// GET /versions: the homeserver's answer, with the flag that says the proxy
 /// handles sliding sync (which a client should use only if the homeserver
 /// supports it too).

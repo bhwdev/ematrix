@@ -223,6 +223,8 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "r d") #'ematrix-describe-room)
     (define-key map (kbd "r m") #'ematrix-list-members)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
+    (define-key map (kbd "r E") #'ematrix-room-set-name)
+    (define-key map (kbd "r A") #'ematrix-room-set-avatar)
     (define-key map (kbd "r f") #'ematrix-room-set-message-format)
     (define-key map (kbd "r n") #'ematrix-room-set-notification-state)
     (define-key map (kbd "r N") #'ematrix-room-override-name)
@@ -1761,6 +1763,47 @@ option."
                               ;; Return non-nil for nodes that should stay.
                               (not (ematrix-user-p node-data)))))
   (ewoc-refresh ematrix-ewoc))
+
+(defun ematrix-room-set-name (session room name)
+  "Set ROOM's NAME (its m.room.name state) on SESSION.
+Unlike `ematrix-room-override-name', which names it for you
+alone, this names it for everyone.  Interactively, with prefix,
+prompt for room and session, otherwise use current room."
+  (interactive
+   (ematrix-with-room-and-session
+     (list ematrix-session ematrix-room
+           (read-string (format "New name (%s): " (ematrix-room-display-name ematrix-room))
+                        nil nil nil 'inherit-input-method))))
+  (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
+               (endpoint (format "rooms/%s/state/m.room.name" (url-hexify-string room-id))))
+    (ematrix-api session endpoint :method 'put :version "v3"
+      :data (json-encode (ematrix-alist "name" name))
+      :then (lambda (_data)
+              (message "Room name set: %s" name)))))
+
+(defun ematrix-room-set-avatar (session room filename)
+  "Set ROOM's avatar on SESSION to the image in FILENAME.
+Interactively, with prefix, prompt for room and session,
+otherwise use current room."
+  (interactive
+   (ematrix-with-room-and-session
+     (list ematrix-session ematrix-room
+           (read-file-name "Avatar file: " nil nil t))))
+  (ematrix-upload session
+    :data `(file ,filename)
+    :filename (file-name-nondirectory filename)
+    :content-type (or (mailcap-extension-to-mime (file-name-extension filename))
+                      "application/octet-stream")
+    ;; The proxy uploads it again in the clear for the room's state, which
+    ;; is not encrypted.
+    :then (lambda (data)
+            (pcase-let* (((map ('content_uri uri)) data)
+                         ((cl-struct ematrix-room (id room-id) display-name) room))
+              (ematrix-api session (format "rooms/%s/state/m.room.avatar/"
+                                           (url-hexify-string room-id))
+                :method 'put :version "v3" :data (json-encode (ematrix-alist "url" uri))
+                :then (lambda (_)
+                        (message "Avatar of %s set to %s" display-name filename)))))))
 
 (defun ematrix-room-set-topic (session room topic)
   "Set ROOM's TOPIC on SESSION.
@@ -6470,6 +6513,8 @@ For use in `completion-at-point-functions'."
               ("r d" "Describe room" ematrix-describe-room)
               ("r m" "List members" ematrix-list-members)
               ("r t" "Set topic" ematrix-room-set-topic)
+              ("r E" "Set name" ematrix-room-set-name)
+              ("r A" "Set avatar" ematrix-room-set-avatar)
               ("r f" "Set message format" ematrix-room-set-message-format)
               ("r N" "Override name" ematrix-room-override-name
                :description (lambda ()

@@ -3507,3 +3507,54 @@ async fn decrypted_mentions_raise_the_highlight_count() {
         1
     );
 }
+
+// --- Media that must be readable by anyone -------------------------------------
+
+#[tokio::test]
+async fn avatars_are_set_to_plaintext_media() {
+    let (h, room, alice, _bob) = alice_and_bob(true).await;
+    let picture = b"\x89PNG not really, but a face".to_vec();
+    let resp = h
+        .http
+        .post(format!("{}/_matrix/media/r0/upload?filename=me.png", h.url))
+        .bearer_auth(&alice)
+        .header("content-type", "image/png")
+        .body(picture.clone())
+        .send()
+        .await
+        .unwrap();
+    let encrypted_mxc = resp.json::<Value>().await.unwrap()["content_uri"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(h.hs.media(&encrypted_mxc).bytes, picture);
+
+    for (path, field) in [
+        (
+            format!("/_matrix/client/v3/profile/{}/avatar_url", enc(ALICE)),
+            "avatar_url",
+        ),
+        (
+            format!(
+                "/_matrix/client/v3/rooms/{}/state/m.room.avatar/",
+                enc(&room)
+            ),
+            "url",
+        ),
+    ] {
+        h.request(
+            Method::PUT,
+            &path,
+            Some(&alice),
+            Some(&json!({ field: encrypted_mxc })),
+        )
+        .await;
+        let sent = h.hs.requests_to(path.trim_end_matches('/'));
+        let named = sent.last().unwrap().json()[field]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(named, encrypted_mxc, "{path}");
+        assert_eq!(h.hs.media(&named).bytes, picture, "{path}");
+    }
+}

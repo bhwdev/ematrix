@@ -502,6 +502,30 @@ globally."
                        (ematrix-user-id (ematrix-session-user session))
                        (ematrix--format-room room))))))
 
+(declare-function mailcap-extension-to-mime "mailcap")
+(defun ematrix-set-avatar (filename session)
+  "Set FILENAME as the profile avatar on SESSION."
+  (interactive
+   (let ((session (ematrix-complete-session))
+         (filename (read-file-name "Avatar file: " nil nil t)))
+     (list filename session)))
+  (ematrix-upload session
+    :data `(file ,filename)
+    ;; Not the whole path, which would tell the server about local files.
+    :filename (file-name-nondirectory filename)
+    :content-type (progn (require 'mailcap)
+                         (or (mailcap-extension-to-mime (file-name-extension filename))
+                             "application/octet-stream"))
+    :then (lambda (data)
+            (pcase-let* (((map ('content_uri uri)) data)
+                         ((cl-struct ematrix-session user) session)
+                         ((cl-struct ematrix-user (id user-id)) user))
+              (ematrix-api session (format "profile/%s/avatar_url" (url-hexify-string user-id))
+                :method 'put :version "v3" :data (json-encode (ematrix-alist "avatar_url" uri))
+                :then (lambda (_)
+                        (message "Ematrix: Avatar set to %s for <%s>" filename
+                                 (ematrix-user-id (ematrix-session-user session)))))))))
+
 ;;;;;; Describe room
 
 (defvar ematrix-describe-room-mode-map

@@ -327,6 +327,10 @@ async fn handle(
             req.uri().path()
         ))),
         Route::Versions => intercept::handle_versions(&state, req).await,
+        Route::PlaintextMedia { field } => {
+            let ctx = required_session(&state, token).await?;
+            intercept::handle_plaintext_media_put(&state, ctx, req, field).await
+        }
         route @ (Route::Messages { .. }
         | Route::Context { .. }
         | Route::RoomEvent { .. }
