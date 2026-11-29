@@ -794,7 +794,7 @@ SESSIONS is an alist of sessions keyed by user ID, by default
          (alist-get selected-id sessions nil nil #'equal)))))
 
 (declare-function ewoc-locate "ewoc")
-(defun ematrix-complete-user-id ()
+(cl-defun ematrix-complete-user-id (&key (prompt "User: "))
   "Return a user-id selected with completion.
 Selects from seen users on all sessions.  If point is on an
 event, suggests the event's sender as initial input.  Allows
@@ -815,7 +815,7 @@ unseen user IDs to be input as well."
                             (when-let* ((node (ewoc-locate ematrix-ewoc)))
                               (when (ematrix-event-p (ewoc-data node))
                                 (format-user (ematrix-event-sender (ewoc-data node)))))))
-	   (selected-user (completing-read "User: " (mapcar #'car display-to-id)
+	   (selected-user (completing-read prompt (mapcar #'car display-to-id)
                                            nil nil user-at-point)))
       (or (alist-get selected-user display-to-id nil nil #'equal)
 	  selected-user))))
@@ -1017,6 +1017,33 @@ ROOM defaults to the value of `ematrix-room'."
     (propertize (ematrix--user-displayname-in room user)
                 'face face
                 'help-echo (ematrix-user-id user))))
+
+(cl-defun ematrix--format-user-id (user &key with-id-p (room ematrix-room))
+  "Return string describing USER.
+If ROOM, return the user's displayname in that room, when set;
+otherwise, the user's global displayname.  If WITH-ID-P, quote
+the displayname and include the user's MXID, like an email
+address.  USER may also be a user-ID string, in which case it is
+simply formatted as \"<USER>\"."
+  (cl-typecase user
+    (ematrix-user
+     (let ((displayname (if room
+                            ;; FIXME: If a membership state event has not yet been
+                            ;; received, this sets the display name in the room to
+                            ;; the user ID, and that prevents the display name from
+                            ;; being used if the state event arrives later.
+                            (ematrix--user-displayname-in room user)
+                          (or (ematrix-user-displayname user)
+                              (ematrix-user-username user)))))
+       (if with-id-p
+           (if (equal displayname (ematrix-user-id user))
+               ;; User has no displayname: just return the ID.
+               (format "<%s>" displayname)
+             (format "%S <%s>" displayname (ematrix-user-id user)))
+         displayname)))
+    ;; TODO: Can we eliminate this case and always call with a user object?
+    (string (format "<%s>" user))
+    (otherwise (error "Invalid type of USER: %s" (type-of user)))))
 
 (cl-defun ematrix--format-body-mentions
     (body room &key (template "<a href=\"https://matrix.to/#/%s\">%s</a>"))

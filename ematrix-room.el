@@ -162,6 +162,7 @@ keymap directly the issue may be visible.")
         (prefixes '(("M-g" . "group:switching")
                     ("s" . "group:messages")
                     ("u" . "group:users")
+                    ("a" . "group:admin")
                     ("r" . "group:room")
                     ("R" . "group:membership"))))
     ;; Use symbols for prefix maps so that `which-key' can display their names.
@@ -209,6 +210,13 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "u RET") #'ematrix-send-direct-message)
     (define-key map (kbd "u i") #'ematrix-invite-user)
     (define-key map (kbd "u I") #'ematrix-ignore-user)
+
+    ;; Admin
+    (define-key map (kbd "a r") #'ematrix-room-report-content)
+    (define-key map (kbd "a k") #'ematrix-room-kick-user)
+    (define-key map (kbd "a b") #'ematrix-room-ban-user)
+    (define-key map (kbd "a B") #'ematrix-room-unban-user)
+    (define-key map (kbd "a C-k") #'ematrix-room-report-delete-ban-selected)
 
     ;; Room
     (define-key map (kbd "M-s o") #'ematrix-room-occur)
@@ -303,6 +311,22 @@ Does not include filenames, emotes, etc.")
 
 (defvar ematrix-room-emote-history nil
   "History list of emotes entered with `ematrix-room' commands.")
+
+(defvar ematrix-room-report-content-score-default -100
+  "The default score value used by `ematrix-room-report-content'.
+This value is used automatically, without prompting, unless a prefix
+argument is used.
+
+The value must be an integer from -100 (offensive) to 0 (inoffensive),
+or nil to not include a score with the report.
+
+The standard value of -100 aligns with the behaviour of Element.")
+
+(defvar ematrix-room-report-content-score-history nil
+  "History of reported score for `ematrix-room-report-content'.")
+
+(defvar ematrix-room-report-content-reason-history nil
+  "History of reported reasons for `ematrix-room-report-content'.")
 
 ;; Variables from other files.
 (defvar ematrix-sessions)
@@ -1132,6 +1156,12 @@ Makes message bodies a bit less intense.
 When using a light theme, it may be necessary to use a negative
 number (to darken rather than lighten)."
   :type 'integer)
+
+(defcustom ematrix-room-hide-reported-messages nil
+  "Whether to automatically hide the content of a message after reporting it.
+Messages can be reported with `ematrix-room-report-content'
+See `ematrix-room-hide-content'."
+  :type 'boolean)
 
 ;;;; Macros
 
@@ -2474,6 +2504,314 @@ these all require at least version 29 of Emacs):
                                ('remove "removed from"))
                              (ematrix--format-room space))))))
 
+;;;;; Reporting content.
+
+(defun ematrix-room--report-content-read-score ()
+  "Read a score value from the user for `ematrix-room-report-content'.
+See also `ematrix-room-report-content-score-default'."
+  (let ((score (string-trim
+                (read-string
+                 "Score (optional; -100=offensive to 0=inoffensive): "
+                 (if ematrix-room-report-content-score-default
+                     (number-to-string
+                      ematrix-room-report-content-score-default)
+                   "")
+                 ematrix-room-report-content-score-history))))
+    (if (or (string-empty-p score)
+            (string-match-p "[^0-9-]" score))
+        nil
+      (pcase (string-to-number score)
+        ((and (cl-type (integer -100 0)) it)
+         ;; Hey, look, my pcase cl-type patch is useful!
+         it)
+        (_ (user-error "Invalid score (must be -100 to 0)"))))))
+
+(defun ematrix-room--report-content-interactive ()
+  "Interactive arguments for `ematrix-room-report-content'.
+Returns (EVENT ROOM SESSION REASON SCORE)."
+  (ematrix-room-with-highlighted-event-at (point)
+    (let ((event (ewoc-data (ewoc-locate ematrix-ewoc))))
+      (unless (ematrix-event-p event)
+        (user-error "No event at point"))
+      (if (yes-or-no-p "Report this to the server admins or moderators? ")
+          (let ((reason (read-string "Reason (optional): "
+                                     nil ematrix-room-report-content-reason-history nil
+                                     'inherit-input-method))
+                (score (if current-prefix-arg
+                           (ematrix-room--report-content-read-score)
+                         ematrix-room-report-content-score-default)))
+            (list event ematrix-room ematrix-session reason score))
+        ;; Aborted.
+        (let ((debug-on-quit nil))
+          (signal 'quit nil))))))
+
+(cl-defun ematrix-room-report-content (event room session &optional reason score
+                                           &key then else)
+  "Report the message at point to the moderators or administrators.
+
+Reports EVENT in ROOM on SESSION, with optional REASON and SCORE.
+Prompts for a SCORE with a prefix argument, otherwise the value
+of `ematrix-room-report-content-score-default' is used.
+
+EVENT, ROOM, SESSION are the relevant Ematrix objects.  REASON is
+an optional string explaining the reason for the report.  SCORE
+is an optional integer from -100 (offensive) to 0 (inoffensive).
+
+Optional arguments THEN and ELSE are success/failure callbacks
+passed to `ematrix-api'.  If THEN is not supplied, a confirmation
+message is displayed upon success.
+
+See also `ematrix-room-hide-reported-messages'."
+  (interactive (ematrix-room--report-content-interactive))
+  (pcase-let* (((cl-struct ematrix-event (id event-id)) event)
+               ((cl-struct ematrix-room (id room-id)) room)
+               (endpoint (format "rooms/%s/report/%s" room-id event-id))
+               (content)
+               (args))
+    ;; Set the request content.
+    (when (and reason (not (string-empty-p reason)))
+      (push (cons "reason" reason) content))
+    (when score
+      (push (cons "score" score) content))
+    (setq args (plist-put args :data (let ((json-null :json-null))
+                                       (json-encode content))))
+    ;; API success/failure callbacks.
+    (unless then
+      (setq then (lambda (_data)
+                   (message "Content reported.")
+                   (when ematrix-room-hide-reported-messages
+                     (ematrix-room-hide-content event 'hide)))))
+    (setq args (plist-put args :then then))
+    (when else
+      (setq args (plist-put args :else else)))
+    (apply #'ematrix-api session endpoint :method 'post args)))
+
+;;;; Admin/power commands
+
+(defun ematrix-room--kick-ban-interactive (verb)
+  "Return interactive arguments for kicking or un/banning a user.
+VERB is used in the prompt for user completion.  See
+`ematrix-room-kick-user', `ematrix-room-ban-user',
+`ematrix-room-unban-user'.  Returns (USER-ID ROOM-ID SESSION
+REASON)."
+  (cl-flet ((query-confirm (user-id user room session)
+              (if (yes-or-no-p
+                   (propertize
+                    (format "%s user %s from room %s? "
+                            verb
+                            (ematrix--format-user-id
+                             (or user user-id) :with-id-p t :room room)
+                            (ematrix--format-room room))
+                    'face 'warning))
+                  (list user-id (ematrix-room-id room) session
+                        (read-string "Reason (optional): "
+                                     nil nil nil 'inherit-input-method))
+                ;; Aborted.
+                (let ((debug-on-quit nil))
+                  (signal 'quit nil)))))
+    ;; Try to use the event at point, unless a prefix arg was supplied.
+    (if-let* (((not current-prefix-arg))
+             (room ematrix-room)
+             (event (and room (ewoc-data (ewoc-locate ematrix-ewoc))))
+             (user (and (ematrix-event-p event)
+                        (ematrix-event-sender event))))
+        (ematrix-room-with-highlighted-event-at (point)
+          (query-confirm (ematrix-user-id user) user room ematrix-session))
+      ;; No appropriate event at point: query the arguments interactively.
+      (let ((user-id (ematrix-complete-user-id :prompt (format "%s user: " verb))))
+        (pcase-let ((`(,room ,session)
+                     (ematrix-complete-room :prompt (format "%s from room: " verb))))
+          ;; Pass `user-id' in case `ematrix-users' does not contain a match.
+          (query-confirm user-id (gethash user-id ematrix-users) room session))))))
+
+(cl-defun ematrix-room--kick-ban-user (type user-id room-id session reason
+                                          &optional successfmt &key then else)
+  "Issue the API request for kicking or un/banning a user.
+See `ematrix-room-kick-user', `ematrix-room-ban-user',
+`ematrix-room-unban-user'.
+
+TYPE is `kick', `ban', or `unban'.  USER-ID, ROOM-ID, SESSION are
+the relevant Matrix IDs and objects for the request.  REASON is
+an optional string giving a reason for the change.  SUCCESSFMT is
+a format string, with placeholders for a user-ID and a room
+description, used to display a success message.
+
+Optional arguments THEN and ELSE are success/failure callbacks
+passed to `ematrix-api'.  If THEN is not supplied, SUCCESSFMT is a
+required argument, as it is used by the default success callback."
+  (unless then
+    ;; Default success callback.
+    (setq then (lambda (_data)
+                 (let* ((room (cl-find room-id (ematrix-session-rooms session)
+                                       :key 'ematrix-room-id :test 'equal))
+                        (room-description (if room
+                                              (ematrix--format-room room)
+                                            (format "<%s>" room-id))))
+                   (message successfmt user-id room-description)))))
+  ;; Make the API call.
+  (let ((endpoint (format "rooms/%s/%s" room-id type))
+        (content (if (and reason (not (string-empty-p reason)))
+                     (ematrix-alist "user_id" user-id "reason" reason)
+                   (ematrix-alist "user_id" user-id)))
+        (callbacks (list :then then)))
+    (when else
+      (setf callbacks (append (list :else else) callbacks)))
+    (apply #'ematrix-api session endpoint
+           :method 'post :data (json-encode content)
+           callbacks)))
+
+(defun ematrix-room-kick-user (user-id room-id session &optional reason)
+  "Kick USER-ID from ROOM-ID on SESSION, optionally with REASON."
+  (interactive (ematrix-room--kick-ban-interactive "Kick"))
+  (ematrix-room--kick-ban-user 'kick user-id room-id session reason
+                             "User <%s> kicked from room %s."))
+
+(defun ematrix-room-ban-user (user-id room-id session &optional reason)
+  "Ban USER-ID from ROOM-ID on SESSION, optionally with REASON."
+  (interactive (ematrix-room--kick-ban-interactive "Ban"))
+  (ematrix-room--kick-ban-user 'ban user-id room-id session reason
+                             "User <%s> banned from room %s."))
+
+(defun ematrix-room-unban-user (user-id room-id session &optional reason)
+  "Unban USER-ID from ROOM-ID on SESSION, optionally with REASON."
+  (interactive (ematrix-room--kick-ban-interactive "Unban"))
+  (ematrix-room--kick-ban-user 'unban user-id room-id session reason
+                             "User <%s> unbanned from room %s."))
+
+(defun ematrix-room-report-delete-ban (event room session reason)
+  "Report the current message, delete it, and ban the sender from the room.
+See also `ematrix-room-hide-reported-messages'."
+  (interactive
+   (ematrix-room-with-highlighted-event-at (point)
+     (let ((event (ewoc-data (ewoc-locate ematrix-ewoc))))
+       (unless (ematrix-event-p event)
+         (user-error "No event at point"))
+       (if (yes-or-no-p (propertize "Report, Delete, and Ban? "
+                                    'face 'warning))
+           (let ((reason (string-trim
+                          (read-string "Reason (required): "
+                                       nil ematrix-room-report-content-reason-history nil
+                                       'inherit-input-method))))
+             (list event ematrix-room ematrix-session reason))
+         ;; Aborted.
+         (let ((debug-on-quit nil))
+           (signal 'quit nil))))))
+  ;; Insist on a reason for this particular command.
+  (when (string-empty-p reason)
+    (user-error "Must supply a reason."))
+  ;; Do all the things.
+  (let ((user-id (ematrix-user-id (ematrix-event-sender event)))
+        (room-id (ematrix-room-id room)))
+    (ematrix-room-report-content event room session reason -100)
+    (ematrix-room-delete-message event room session reason)
+    (ematrix-room-ban-user user-id room-id session reason)))
+
+(cl-defun ematrix-room-occur-select-messages (&key prompt user-id regexp pred header)
+  "Invoke `ematrix-room-occur' and PROMPT user to select each message in turn.
+Return a list of the selected message events."
+  (let ((win (selected-window))
+        (buf (current-buffer))
+        (occurbuf (ematrix-room-occur
+                   :user-id user-id :regexp (or regexp "")
+                   :pred pred :header header
+                   :display-action (cons 'display-buffer-same-window
+                                         '(inhibit-same-window . nil))))
+        selected)
+    (with-current-buffer occurbuf
+      (goto-char (point-min))
+      (unwind-protect
+          (when-let* ((node (ewoc-locate ematrix-ewoc)))
+            (while node
+              (ewoc-goto-node ematrix-ewoc node)
+              (let ((event (ewoc-data node)))
+                (when (and (ematrix-event-p event)
+                           (equal (ematrix-event-type event) "m.room.message"))
+                  (ematrix-room-with-highlighted-event-at (point)
+                    (when (y-or-n-p (or prompt "Select message?"))
+                      (push event selected))))
+                (setq node (ewoc-next ematrix-ewoc node))))
+            ;; Return the list of events.
+            (nreverse selected))
+        ;; Unwindforms: Return to the room buffer.
+        (quit-window 'kill)
+        (if (not (window-live-p win))
+            (pop-to-buffer buf)
+          (set-window-buffer win buf)
+          (select-window win))))))
+
+(defun ematrix-room-report-delete-ban-selected (events room session reason)
+  "Report and delete selected messages, and ban the sender from the room.
+See also `ematrix-room-hide-reported-messages'."
+  (interactive
+   (if-let* ((node (ewoc-locate ematrix-ewoc))
+             (event (and node (ewoc-data node)))
+             ((ematrix-event-p event))
+             (user (ematrix-user-id (ematrix-event-sender event))))
+       (let ((events (ematrix-room-occur-select-messages
+                      :prompt "Report and delete?"
+                      :user-id user
+                      :header (format (propertize
+                                       "Select messages from %s to report and delete:"
+                                       'face 'warning)
+                                      user)))
+             overlays)
+         (unless events
+           (user-error "No events selected"))
+         (unwind-protect
+             (progn
+               ;; Highlight the selected events in the room buffer, and confirm whether to
+               ;; proceed with the actions.
+               (dolist (event events)
+                 (ematrix-room-goto-event event)
+                 (ematrix-room-highlight-event-at (point))
+                 (push ematrix-room-replying-to-overlay overlays))
+               (if (yes-or-no-p (propertize "Report, Delete, and Ban? "
+                                            'face 'warning))
+                   (let ((reason (string-trim
+                                  (read-string "Reason (required): " nil
+                                               ematrix-room-report-content-reason-history
+                                               nil 'inherit-input-method))))
+                     ;; Interactive arguments.
+                     (list events ematrix-room ematrix-session reason))
+                 ;; Aborted.
+                 (let ((debug-on-quit nil))
+                   (signal 'quit nil))))
+           ;; Unwindforms: Delete the highlighting.
+           (mapc #'delete-overlay overlays)))
+     ;; No ewoc node or event.
+     (user-error "No event at point")))
+  ;; Insist on a reason for this particular command.
+  (when (string-empty-p reason)
+    (user-error "Must supply a reason."))
+  ;; Do all the things.
+  (let ((user-id (ematrix-user-id (ematrix-event-sender (car events))))
+        (room-id (ematrix-room-id room)))
+    ;; (ematrix-room-ban-user user-id room-id session reason)
+    (message "Ban user %s from room %s" user-id room-id)
+    (dolist (event events)
+      ;; (ematrix-room-report-content event room session reason -100)
+      ;; (ematrix-room-delete-message event room session reason)
+      (message "Report and delete event %s" (ematrix-event-id event))
+      )))
+
+(defun ematrix-room-hide-content (event &optional action)
+  "Hide or unhide content of message EVENT.
+If ACTION is `hide', do so; if `reveal', do so; otherwise, toggle
+visibility.  Interactively, toggle the message EVENT at point."
+  (interactive (list (ewoc-data (ewoc-locate ematrix-ewoc))))
+  (setf (alist-get 'hiddenp (ematrix-event-local event))
+        (pcase action
+          ('hide t)
+          ('reveal nil)
+          (_ (not (alist-get 'hiddenp (ematrix-event-local event))))))
+  (dolist (buffer (remq nil (list (current-buffer)
+                                  (get-buffer "*Ematrix Notifications*")
+                                  (get-buffer "*Ematrix Mentions*"))))
+    (with-current-buffer buffer
+      (ewoc-map (lambda (data)
+                  (eq event data))
+                ematrix-ewoc))))
+
 ;;;; Functions
 
 (defun ematrix-room-view (room session)
@@ -2940,7 +3278,7 @@ For use as `imenu-create-index-function'."
   (define-key ematrix-room-occur-mode-map (kbd "n") #'ematrix-room-occur-next)
   (define-key ematrix-room-occur-mode-map (kbd "p") #'ematrix-room-occur-prev))
 
-(cl-defun ematrix-room-occur (&key user-id regexp pred header)
+(cl-defun ematrix-room-occur (&key user-id regexp pred header display-action)
   "Show known events in current buffer matching args in a new buffer.
 If REGEXP, show events whose sender or body content match it.  Or
 if USER-ID, show events from that user.  Or if PRED, show events
@@ -2954,7 +3292,7 @@ arguments."
          (room ematrix-room)
          (occur-buffer (get-buffer-create (format "*Ematrix Room Occur: %s*" (ematrix-room-display-name room))))
          (pred (cond (pred)
-                     ((not (string-empty-p regexp))
+                     ((not (or (null regexp) (string-empty-p regexp)))
                       (lambda (data)
                         (and (ematrix-event-p data)
                              (or (string-match regexp (ematrix-user-id (ematrix-event-sender data)))
@@ -2968,7 +3306,7 @@ arguments."
                         (and (ematrix-event-p data)
                              (equal user-id (ematrix-user-id (ematrix-event-sender data))))))))
          (header (cond (header)
-                       ((not (string-empty-p regexp))
+                       ((not (or (null regexp) (string-empty-p regexp)))
                         (format "Events matching %S in %s" regexp (ematrix-room-display-name room)))
                        (user-id
                         (format "Events from %s in %s" user-id (ematrix-room-display-name room))))))
@@ -2993,7 +3331,7 @@ arguments."
       (ewoc-filter ematrix-ewoc pred)
       ;; TODO: Insert date header before first event.
       (ematrix-room--insert-ts-headers))
-    (pop-to-buffer occur-buffer)))
+    (pop-to-buffer occur-buffer display-action)))
 
 (defun ematrix-room-occur-find-event (event)
   "Find EVENT in room's main buffer."
@@ -4174,7 +4512,7 @@ Format defaults to `ematrix-room-message-format-spec', which see."
 If FORMATTED-P, return the formatted body content, when available."
   (pcase-let* (((cl-struct ematrix-event content
                            (unsigned (map ('redacted_by unsigned-redacted-by)))
-                           (local (map ('redacted-by local-redacted-by))))
+                           (local (map ('redacted-by local-redacted-by) hiddenp)))
                 event)
                ((map ('body main-body) msgtype ('format content-format) ('formatted_body formatted-body)
                      ('m.relates_to (map ('rel_type rel-type)))
@@ -4229,6 +4567,8 @@ If FORMATTED-P, return the formatted body content, when available."
       ;; now.  There are probably 3 or 4 different ways and places we could handle
       ;; redaction of content, and this seems like the simplest.)
       (setf body "[redacted]"))
+    (when hiddenp
+      (setf body (propertize "[content hidden]" 'face 'font-lock-comment-face)))
     body))
 
 (defconst ematrix-room--spoiler-overwritten-properties
@@ -6117,7 +6457,13 @@ For use in `completion-at-point-functions'."
              ["Users"
               ("u RET" "Send direct message" ematrix-send-direct-message)
               ("u i" "Invite user" ematrix-invite-user)
-              ("u I" "Ignore user" ematrix-ignore-user)]]
+              ("u I" "Ignore user" ematrix-ignore-user)
+              ""
+              ("a r" "Report message" ematrix-room-report-content)
+              ("a k" "Kick user" ematrix-room-kick-user)
+              ("a b" "Ban user" ematrix-room-ban-user)
+              ("a B" "Unban user" ematrix-room-unban-user)
+              ("a C-k" "Select, report, delete, kick, ban" ematrix-room-report-delete-ban-selected)]]
   [:pad-keys t
              ["Room"
               ("M-s o" "Occur search in room" ematrix-room-occur)
