@@ -215,6 +215,35 @@
                              (ematrix-room--format-message-body
                               sticker (ematrix-format-tests--session)))))))
 
+;;;; Encryption
+
+(ert-deftest ematrix-format-trust-marks ()
+  (cl-flet ((mark (state)
+              (when-let* ((mark (ematrix-room--trust-mark
+                                 (make-ematrix-event
+                                  :unsigned `((io.github.bhwdev.ematrix.e2ee
+                                               (decrypted . t)
+                                               (encryption_info (verification_state . ,state))))))))
+                (substring-no-properties mark))))
+    (should (equal "✓" (mark "Verified")))
+    (should (equal "⚠" (mark '((Unverified . "UnverifiedIdentity")))))
+    (should (equal "⚠" (mark '((Unverified . ((None . "MissingDevice")))))))
+    (should (equal "✗" (mark '((Unverified . "VerificationViolation"))))))
+  ;; Unencrypted: no mark.
+  (should-not (ematrix-room--trust-mark (make-ematrix-event))))
+
+(ert-deftest ematrix-format-trust-marks-shown-when-on ()
+  (let* ((session (ematrix-format-tests--session))
+         (event (make-ematrix-event
+                 :id "$e" :type "m.room.message" :sender (make-ematrix-user :id "@bob:example.org")
+                 :origin-server-ts 1 :content '((msgtype . "m.text") (body . "hi"))
+                 :unsigned '((io.github.bhwdev.ematrix.e2ee (decrypted . t)
+                                                            (encryption_info (verification_state . "Verified")))))))
+    (let ((ematrix-room-trust-marks nil))
+      (should (equal "hi" (substring-no-properties (ematrix-room--format-message-body event session)))))
+    (let ((ematrix-room-trust-marks t))
+      (should (equal "hi ✓" (substring-no-properties (ematrix-room--format-message-body event session)))))))
+
 (provide 'ematrix-format-tests)
 
 ;;; ematrix-format-tests.el ends here

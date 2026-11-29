@@ -227,6 +227,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
     (define-key map (kbd "=") #'ematrix-room-edit-history)
+    (define-key map (kbd "T") #'ematrix-room-toggle-trust-marks)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
@@ -493,6 +494,34 @@ this one automatically."
   '((t (:inherit highlight)))
   "Face for concealed spoilers."
   :group 'ematrix-room-faces)
+
+(defface ematrix-room-undecryptable
+  '((t (:inherit shadow :slant italic)))
+  "Messages that could not be decrypted (yet)."
+  :group 'ematrix-room-faces)
+
+(defface ematrix-room-trust-verified
+  '((t (:inherit success)))
+  "Trust mark of messages from verified devices."
+  :group 'ematrix-room-faces)
+
+(defface ematrix-room-trust-unverified
+  '((t (:inherit warning)))
+  "Trust mark of messages from devices not verified."
+  :group 'ematrix-room-faces)
+
+(defface ematrix-room-trust-violation
+  '((t (:inherit error)))
+  "Trust mark of messages from a user whose identity changed after verification."
+  :group 'ematrix-room-faces)
+
+(defcustom ematrix-room-trust-marks nil
+  "Whether to mark encrypted messages with their sender's verification.
+✓: sent from a verified device; ⚠: from a device not verified (or
+not known); ✗: from a user whose identity changed since it was
+verified.  The mark is as of when the message was decrypted.
+`ematrix-room-toggle-trust-marks' (\\[ematrix-room-toggle-trust-marks]) toggles it in a room."
+  :type 'boolean)
 
 ;;;;; Options
 
@@ -1497,8 +1526,11 @@ shr.el used the `variable-pitch' face directly.")
                                             (if (ematrix--color-dark-p (color-name-to-rgb (face-background 'default)))
                                                 (color-lighten-name message-color ematrix-room-prism-message-lightening)
                                               (color-darken-name message-color ematrix-room-prism-message-lightening))))))))
-               (redacted-face (when (or local-redacted-by unsigned-redacted-by)
-                                'ematrix-room-redacted))
+               (redacted-face (cond ((or local-redacted-by unsigned-redacted-by)
+                                     'ematrix-room-redacted)
+                                    ((eq t (map-nested-elt (ematrix-event-unsigned event)
+                                                           (list ematrix--e2ee-marker 'utd)))
+                                     'ematrix-room-undecryptable)))
                ;; For visual consistency, apply the variable-pitch `shr-text' face to
                ;; non-HTML messages when `ematrix-room-use-variable-pitch' is non-nil.
                ;; (HTML messages are fontified by shr itself.)
@@ -4637,7 +4669,8 @@ Format defaults to `ematrix-room-message-format-spec', which see."
   ;; Bind this locally so formatters can modify it for this call.
   (let ((ematrix-room--format-message-margin-p)
         (left-margin-width ematrix-room-left-margin-width)
-        (right-margin-width ematrix-room-right-margin-width))
+        (right-margin-width ematrix-room-right-margin-width)
+        (trust-marks ematrix-room-trust-marks))
     ;; Copied from `format-spec'.
     (with-current-buffer
         (or (get-buffer " *ematrix-room--format-message*")
@@ -4650,6 +4683,7 @@ Format defaults to `ematrix-room-message-format-spec', which see."
       (setf ematrix-session session
             ematrix-room room)
       ;; HACK: Setting these buffer-locally in a temp buffer is ugly.
+      (setq-local ematrix-room-trust-marks trust-marks)
       (setq-local ematrix-room-left-margin-width left-margin-width)
       (setq-local ematrix-room-right-margin-width right-margin-width)
       (insert format)
@@ -4725,6 +4759,44 @@ Format defaults to `ematrix-room-message-format-spec', which see."
              (propertize " "
                          'display `((margin right-margin) ,string))))))
       (buffer-string))))
+
+(defun ematrix-room--trust-mark (event)
+  "Return the trust mark of encrypted EVENT, or nil if it was not encrypted.
+See `ematrix-room-trust-marks'."
+  (when-let* ((marker (alist-get ematrix--e2ee-marker (ematrix-event-unsigned event)))
+              ((eq t (alist-get 'decrypted marker))))
+    (let ((state (map-nested-elt marker '(encryption_info verification_state))))
+      (pcase state
+        ("Verified"
+         (propertize "✓" 'face 'ematrix-room-trust-verified
+                     'help-echo "Sent from a verified device"))
+        ((or "VerificationViolation" `((Unverified . "VerificationViolation")))
+         (propertize "✗" 'face 'ematrix-room-trust-violation
+                     'help-echo "The sender's identity changed since it was verified"))
+        (_
+         (propertize "⚠" 'face 'ematrix-room-trust-unverified
+                     'help-echo (format "Not sent from a verified device (%s)"
+                                        (pcase state
+                                          (`((Unverified . "UnsignedDevice")) "device not signed by its owner")
+                                          (`((Unverified . "UnverifiedIdentity")) "identity not verified")
+                                          (`((Unverified . ((None . ,problem))))
+                                           (format "device unknown: %s" problem))
+                                          (_ (format "%S" state))))))))))
+
+(defun ematrix-room-toggle-trust-marks (&optional globally)
+  "Toggle trust marks (see `ematrix-room-trust-marks') in this room.
+With prefix argument GLOBALLY, toggle the default for all rooms."
+  (interactive "P")
+  (if globally
+      (progn (setq-default ematrix-room-trust-marks (not (default-value 'ematrix-room-trust-marks)))
+             (dolist (buffer (buffer-list))
+               (with-current-buffer buffer
+                 (when (derived-mode-p 'ematrix-room-mode)
+                   (kill-local-variable 'ematrix-room-trust-marks)
+                   (ewoc-refresh ematrix-ewoc)))))
+    (setq-local ematrix-room-trust-marks (not ematrix-room-trust-marks))
+    (ewoc-refresh ematrix-ewoc))
+  (message "Trust marks %s" (if ematrix-room-trust-marks "on" "off")))
 
 (defun ematrix-room--strip-reply-fallback (body formatted-body)
   "Return (BODY . FORMATTED-BODY) of a reply without its fallback.
@@ -4865,6 +4937,9 @@ If FORMATTED-P, return the formatted body content, when available."
     (when (equal "m.replace" rel-type)
       ;; Message is an edit.
       (setf body (concat body " " (propertize "[edited]" 'face 'font-lock-comment-face))))
+    (when-let* (((bound-and-true-p ematrix-room-trust-marks))
+                (mark (ematrix-room--trust-mark event)))
+      (setf body (concat body " " mark)))
     (when (and (or local-redacted-by unsigned-redacted-by)
                ematrix-room-hide-redacted-message-content)
       ;; Message is redacted and hiding is enabled: override the body to hide the content.
