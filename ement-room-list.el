@@ -284,7 +284,7 @@ from recent to non-recent for rooms updated in the past hour."
                                          (ement-room-display-name parent-room)
                                        id)))
                     (concat ement-room-list-space-prefix space-name))))
-      (when-let ((key (if id
+      (when-let* ((key (if id
                           ;; ID specified.
                           (cond ((or (member id parents)
                                      (equal id (ement-room-id room)))
@@ -420,7 +420,14 @@ from recent to non-recent for rooms updated in the past hour."
 ;;;; Columns
 
 (eval-and-compile
-  (taxy-magit-section-define-column-definer "ement-room-list"))
+  (taxy-magit-section-define-column-definer "ement-room-list")
+  ;; HACK: The column macro made by taxy-magit-section 0.14 expands to `if-let',
+  ;; which is obsolete as of Emacs 31.1; suppress that warning in its expansions.
+  (let ((definer (symbol-function 'ement-room-list-define-column)))
+    (defalias 'ement-room-list-define-column
+      (cons 'macro (lambda (&rest args)
+                     (list 'with-suppressed-warnings '((obsolete if-let))
+                           (apply (cdr definer) args)))))))
 
 (ement-room-list-define-column #("🐱" 0 1 (help-echo "Avatar")) (:align 'right)
   (pcase-let* ((`[,room ,_session] item)
@@ -753,7 +760,7 @@ DISPLAY-BUFFER-ACTION is nil, the buffer is not displayed."
                   column-sizes (cdr format-cons)
                   header-line-format (taxy-magit-section-format-header
                                       column-sizes ement-room-list-column-formatters))
-            (when-let ((window (get-buffer-window (current-buffer) t)))
+            (when-let* ((window (get-buffer-window (current-buffer) t)))
               (setf window-point (window-point window)
                     window-start (window-start window)))
             (when ement-room-list-visibility-cache
@@ -803,9 +810,9 @@ DISPLAY-BUFFER-ACTION is nil, the buffer is not displayed."
                 (goto-char (oref section start))
               (goto-char pos))))
         (when display-buffer-action
-          (when-let ((window (display-buffer buffer-name display-buffer-action)))
+          (when-let* ((window (display-buffer buffer-name display-buffer-action)))
             (select-window window)))
-        (when-let ((window (get-buffer-window buffer-name)))
+        (when-let* ((window (get-buffer-window buffer-name)))
           (when (> window-start 0)
             (set-window-start window window-start))
           (when (> window-point 0)
@@ -944,7 +951,7 @@ isn't even visible).  To be called in `ement-sync-callback-hook'."
   "Update the room list buffer.
 To be called from `ement-room-list--update-timer', which see."
   (setf ement-room-list--update-timer nil)
-  (when-let ((buffer (get-buffer "*Ement Room List*")))
+  (when-let* ((buffer (get-buffer "*Ement Room List*")))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (unless (region-active-p)

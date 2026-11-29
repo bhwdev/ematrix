@@ -90,7 +90,7 @@
               ((map session) ement-directory-etc))
     (pcase type
       ("m.space" nil)
-      (_ (when-let ((room (cl-find id (ement-session-rooms session)
+      (_ (when-let* ((room (cl-find id (ement-session-rooms session)
                                    :key #'ement-room-id :test #'equal))
                     ((ement--room-direct-p room session)))
            (ement-propertize "People"
@@ -117,7 +117,14 @@
   "Hash table caching room avatars for the `ement-directory' room list.")
 
 (eval-and-compile
-  (taxy-magit-section-define-column-definer "ement-directory"))
+  (taxy-magit-section-define-column-definer "ement-directory")
+  ;; HACK: The column macro made by taxy-magit-section 0.14 expands to `if-let',
+  ;; which is obsolete as of Emacs 31.1; suppress that warning in its expansions.
+  (let ((definer (symbol-function 'ement-directory-define-column)))
+    (defalias 'ement-directory-define-column
+      (cons 'macro (lambda (&rest args)
+                     (list 'with-suppressed-warnings '((obsolete if-let))
+                           (apply (cdr definer) args)))))))
 
 ;; TODO: Fetch avatars (with queueing and async updating/insertion?).
 
