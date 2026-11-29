@@ -153,6 +153,11 @@ contrast colour with RGB as background and as foreground."
 
 ;;;;; Commands
 
+(defun ement--alias-prompt (prompt session)
+  "Return PROMPT for a local alias part, with an example for SESSION's server."
+  (format "%s (e.g. \"foo\" for \"#foo:%s\"): "
+          prompt (ement-server-name (ement-session-server session))))
+
 (cl-defun ement-create-room
     (session &key name alias topic invite direct-p creation-content
              (then (lambda (data)
@@ -167,11 +172,12 @@ include with the request (see Matrix spec)."
   ;; TODO: Document other arguments.
   ;; SPEC: 10.1.1.
   (declare (indent defun))
-  (interactive (list (ement-complete-session)
-		     :name (read-string "New room name: ")
-		     :alias (read-string "New room alias (e.g. \"foo\" for \"#foo:matrix.org\"): ")
-		     :topic (read-string "New room topic: ")
-		     :visibility (completing-read "New room visibility: " '(private public))))
+  (interactive (let ((session (ement-complete-session)))
+                 (list session
+                       :name (read-string "New room name: ")
+                       :alias (read-string (ement--alias-prompt "New room alias" session))
+                       :topic (read-string "New room topic: ")
+                       :visibility (completing-read "New room visibility: " '(private public)))))
   (cl-labels ((given-p (var) (and var (not (string-empty-p var)))))
     (pcase-let* ((endpoint "createRoom")
 		 (data (ement-aprog1
@@ -200,11 +206,12 @@ include with the request (see Matrix spec)."
 Then call function THEN with response data.  Optional string
 arguments are NAME, ALIAS, and TOPIC."
   (declare (indent defun))
-  (interactive (list (ement-complete-session)
-		     :name (read-string "New space name: ")
-		     :alias (read-string "New space alias (e.g. \"foo\" for \"#foo:matrix.org\"): ")
-		     :topic (read-string "New space topic: ")
-		     :visibility (completing-read "New space visibility: " '(private public))))
+  (interactive (let ((session (ement-complete-session)))
+                 (list session
+                       :name (read-string "New space name: ")
+                       :alias (read-string (ement--alias-prompt "New space alias" session))
+                       :topic (read-string "New space topic: ")
+                       :visibility (completing-read "New space visibility: " '(private public)))))
   (ement-create-room session :name name :alias alias :topic topic :visibility visibility
     :creation-content (ement-alist "type" "m.space") :then then))
 

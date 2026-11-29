@@ -121,6 +121,14 @@
                         (make-ement-room :unread-notifications (car case)) session)
                        t))))))
 
+(ert-deftest ement--alias-prompt-uses-server-name ()
+  (should (equal "New room alias (e.g. \"foo\" for \"#foo:example.org\"): "
+                 (ement--alias-prompt
+                  "New room alias"
+                  (make-ement-session
+                   :server (make-ement-server :name "example.org"
+                                              :uri-prefix "https://matrix.example.org"))))))
+
 (provide 'ement-tests)
 
 ;;; ement-tests.el ends here
