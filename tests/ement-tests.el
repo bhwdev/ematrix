@@ -129,6 +129,38 @@
                    :server (make-ement-server :name "example.org"
                                               :uri-prefix "https://matrix.example.org"))))))
 
+(ert-deftest ement-room-list-keeps-prev-buffer-point ()
+  "Refreshing the room list keeps window point markers (#175, bug#64911)."
+  (let* ((ement-sessions nil)
+         (inhibit-message t)
+         (list-buffer-name "*Ement Room List test*")
+         (session (make-ement-session
+                   :user (make-ement-user :id "@me:example.org")
+                   :server (make-ement-server :name "example.org"
+                                              :uri-prefix "https://example.org")
+                   :events (make-hash-table :test #'equal))))
+    (setf (ement-session-rooms session)
+          (cl-loop for i from 1 to 30
+                   collect (make-ement-room :id (format "!r%d:example.org" i)
+                                            :display-name (format "Room %d" i)
+                                            :status 'join :latest-ts (* i 1000)))
+          ement-sessions (list (cons "@me:example.org" session)))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (ement-room-list :buffer-name list-buffer-name
+                             :display-buffer-action '(display-buffer-same-window))
+            (goto-char (point-max))
+            (forward-line -3)
+            (let ((pos (point)))
+              (switch-to-buffer (get-buffer-create " *ement-test-other*"))
+              (ement-room-list :buffer-name list-buffer-name :display-buffer-action nil)
+              (should (= pos (marker-position
+                              (caddr (assq (get-buffer list-buffer-name)
+                                           (window-prev-buffers))))))))
+        (kill-buffer list-buffer-name)
+        (kill-buffer " *ement-test-other*")))))
+
 (provide 'ement-tests)
 
 ;;; ement-tests.el ends here
