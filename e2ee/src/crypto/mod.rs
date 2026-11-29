@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod counts;
 pub mod decrypt;
 pub mod device;
 pub mod encrypt;

@@ -232,6 +232,12 @@ impl HsState {
                 self.sliding_sync(user, device, &req.query, &req.json())
             }
             ("GET", ["notifications"]) => self.notifications(user, device),
+            ("GET", ["pushrules", ..]) => json_response(
+                200,
+                json!({ "global": ruma::push::Ruleset::server_default(
+                    <&ruma::UserId>::try_from(user).unwrap()
+                ) }),
+            ),
             ("GET", ["user", _, "account_data", event_type]) => {
                 match self
                     .account_data

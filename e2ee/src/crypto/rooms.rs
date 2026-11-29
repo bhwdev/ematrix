@@ -320,6 +320,7 @@ pub async fn scan_state_events(
         let Some(event_type) = event.get("type").and_then(|v| v.as_str()) else {
             continue;
         };
+        ctx.counts.note_state(&ctx.user_id, room_id, event);
         match event_type {
             "m.room.encryption" => {
                 let Some(content) = event.get("content") else {

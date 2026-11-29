@@ -250,8 +250,20 @@ fn strip_extensions(body: &mut Value) {
     }
 }
 
-/// Track the rooms' state and membership, and decrypt their timelines.
+/// Track the rooms' state and membership, decrypt their timelines, and
+/// correct the unread counts of encrypted rooms.
 async fn process_rooms(ctx: &Arc<AccountContext>, body: &mut Value) {
+    if let Some(events) = body
+        .pointer("/extensions/account_data/global")
+        .and_then(Value::as_array)
+    {
+        crate::crypto::counts::note_account_data(ctx, events);
+    }
+    crate::crypto::counts::fetch_push_rules_if_unknown(ctx);
+    let receipts = body
+        .pointer("/extensions/receipts/rooms")
+        .cloned()
+        .unwrap_or_default();
     let Some(rooms_value) = body.get_mut("rooms").and_then(Value::as_object_mut) else {
         return;
     };
@@ -273,6 +285,19 @@ async fn process_rooms(ctx: &Arc<AccountContext>, body: &mut Value) {
         if let Some(events) = room.get_mut("timeline").and_then(Value::as_array_mut) {
             crate::crypto::decrypt::decrypt_events(ctx, &room_id, events).await;
         }
+        if let Some(count) = room.get("joined_count").and_then(Value::as_u64) {
+            ctx.counts.note_member_count(&room_id, count);
+        }
+        let timeline = room
+            .get("timeline")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let room_receipts: Vec<Value> = receipts
+            .get(room_id.as_str())
+            .map(|event| vec![event["content"].clone()])
+            .unwrap_or_default();
+        crate::crypto::counts::count_room(ctx, &room_id, &timeline, &room_receipts, room).await;
     }
 }
 

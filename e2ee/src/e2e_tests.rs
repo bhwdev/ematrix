@@ -3476,3 +3476,34 @@ async fn versions_say_the_proxy_handles_sliding_sync() {
         true
     );
 }
+
+// --- Unread counts of encrypted rooms -----------------------------------------
+
+#[tokio::test]
+async fn decrypted_mentions_raise_the_highlight_count() {
+    let (h, room, alice, bob) = alice_and_bob(true).await;
+    let since = h.sync(&bob).await["next_batch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ctx = h.state.sessions.by_token(&bob).await.unwrap();
+    wait_until("the push rules are fetched", || ctx.counts.has_push_rules()).await;
+
+    let mention = json!({
+        "msgtype": "m.text", "body": "bob, look",
+        "m.mentions": { "user_ids": [BOB] },
+    });
+    h.send(&alice, &room, "m.room.message", "mention1", &mention)
+        .await;
+    let body = h.sync_since(&bob, &since, 0).await;
+    let entry = &body["rooms"]["join"][&room];
+    // The homeserver saw ciphertext and highlighted nothing; the proxy did.
+    assert_eq!(
+        entry["unread_notifications"]["highlight_count"], 1,
+        "{entry}"
+    );
+    assert_eq!(
+        entry["io.github.bhwdev.ematrix.e2ee.counts"]["found"]["highlight_count"],
+        1
+    );
+}

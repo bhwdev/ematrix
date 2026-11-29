@@ -25,6 +25,13 @@ enum Placeholder {
 /// m.room.encrypted timeline events, and append repairs for placeholders
 /// whose keys have arrived since.
 pub async fn process_sync_body(ctx: &Arc<AccountContext>, body: &mut Value) {
+    if let Some(events) = body
+        .pointer("/account_data/events")
+        .and_then(Value::as_array)
+    {
+        crate::crypto::counts::note_account_data(ctx, events);
+    }
+    crate::crypto::counts::fetch_push_rules_if_unknown(ctx);
     if let Some(rooms_value) = body.get_mut("rooms") {
         for section in ["join", "leave"] {
             let Some(section_rooms) = rooms_value.get_mut(section).and_then(Value::as_object_mut)
@@ -53,6 +60,29 @@ pub async fn process_sync_body(ctx: &Arc<AccountContext>, body: &mut Value) {
                     .and_then(Value::as_array_mut)
                 {
                     decrypt_events(ctx, &room_id, events).await;
+                }
+                if section == "join" {
+                    if let Some(count) = room
+                        .pointer("/summary/m.joined_member_count")
+                        .and_then(Value::as_u64)
+                    {
+                        ctx.counts.note_member_count(&room_id, count);
+                    }
+                    let timeline = room
+                        .pointer("/timeline/events")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let receipts: Vec<Value> = room
+                        .pointer("/ephemeral/events")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|event| event["type"] == "m.receipt")
+                        .map(|event| event["content"].clone())
+                        .collect();
+                    crate::crypto::counts::count_room(ctx, &room_id, &timeline, &receipts, room)
+                        .await;
                 }
             }
         }

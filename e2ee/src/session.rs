@@ -30,6 +30,8 @@ pub struct AccountContext {
     pub backup_lock: Mutex<()>,
     /// Room metadata tracked from proxied traffic.
     pub rooms: crypto::rooms::RoomTracker,
+    /// What decrypted events say of encrypted rooms' unread counts.
+    pub counts: crypto::counts::Counts,
     /// Persistent mxc -> attachment-encryption-key cache.
     pub media: crypto::media::MediaKeyCache,
     /// Bookkeeping for the processing of sync responses.
@@ -247,6 +249,7 @@ impl SessionManager {
             share_lock: Mutex::new(()),
             backup_lock: Mutex::new(()),
             rooms: crypto::rooms::RoomTracker::default(),
+            counts: crypto::counts::Counts::default(),
             media,
             sync: crypto::sync::SyncState::default(),
             repairs: crypto::repair::RepairQueue::default(),
