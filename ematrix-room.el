@@ -94,6 +94,10 @@ to sort events and update other slots."
 
 ;; TODO: Convert some of these buffer-local variables into keys in one buffer-local map variable.
 
+(defvar-local ematrix-thread-root nil
+  "ID of the root event of the thread a buffer shows (or a compose buffer sends to).
+See `ematrix-thread-mode'.")
+
 (defvar ematrix-room-buffer-functions nil
   "Functions called with ROOM and SESSION when a buffer is made for ROOM.
 They run in the new buffer, after its events are inserted.")
@@ -228,6 +232,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
     (define-key map (kbd "=") #'ematrix-room-edit-history)
     (define-key map (kbd "T") #'ematrix-room-toggle-trust-marks)
+    (define-key map (kbd "t") #'ematrix-room-view-thread)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
@@ -2350,6 +2355,7 @@ the content (e.g. see `ematrix-room-send-org-filter')."
        (list ematrix-room ematrix-session :body body))))
   (ematrix-send-message room session :body body :formatted-body formatted-body
     :replying-to-event replying-to-event :filter ematrix-room-send-message-filter
+    :thread (ematrix-room--thread-target room)
     :then #'ematrix-room-send-event-callback)
   ;; NOTE: This assumes that the selected window is the buffer's window.  For now
   ;; this is almost surely the case, but in the future, we might let the function
@@ -4683,7 +4689,8 @@ Format defaults to `ematrix-room-message-format-spec', which see."
   (let ((ematrix-room--format-message-margin-p)
         (left-margin-width ematrix-room-left-margin-width)
         (right-margin-width ematrix-room-right-margin-width)
-        (trust-marks ematrix-room-trust-marks))
+        (trust-marks ematrix-room-trust-marks)
+        (thread-root ematrix-thread-root))
     ;; Copied from `format-spec'.
     (with-current-buffer
         (or (get-buffer " *ematrix-room--format-message*")
@@ -4697,6 +4704,7 @@ Format defaults to `ematrix-room-message-format-spec', which see."
             ematrix-room room)
       ;; HACK: Setting these buffer-locally in a temp buffer is ugly.
       (setq-local ematrix-room-trust-marks trust-marks)
+      (setq-local ematrix-thread-root thread-root)
       (setq-local ematrix-room-left-margin-width left-margin-width)
       (setq-local ematrix-room-right-margin-width right-margin-width)
       (insert format)
@@ -4773,6 +4781,21 @@ Format defaults to `ematrix-room-message-format-spec', which see."
                          'display `((margin right-margin) ,string))))))
       (buffer-string))))
 
+(defun ematrix-room--thread-target (room)
+  "Return (ROOT-ID . LATEST-ID) of the thread a message sent now goes into, or nil.
+That is the thread of the current (thread or compose) buffer, in ROOM."
+  (when ematrix-thread-root
+    (cons ematrix-thread-root
+          (if-let* ((buffer (alist-get ematrix-thread-root (ematrix-thread--buffers room)
+                                       nil nil #'equal)))
+              (with-current-buffer buffer
+                (ematrix-thread--latest-event-id ematrix-thread-root))
+            ematrix-thread-root))))
+
+(defun ematrix-thread-reply-p (event)
+  "Return non-nil if EVENT is a reply in a thread (not its root)."
+  (equal "m.thread" (map-nested-elt (ematrix-event-content event) '(m.relates_to rel_type))))
+
 (defun ematrix-room--trust-mark (event)
   "Return the trust mark of encrypted EVENT, or nil if it was not encrypted.
 See `ematrix-room-trust-marks'."
@@ -4795,6 +4818,11 @@ See `ematrix-room-trust-marks'."
                                           (`((Unverified . ((None . ,problem))))
                                            (format "device unknown: %s" problem))
                                           (_ (format "%S" state))))))))))
+
+(declare-function ematrix-room-view-thread "ematrix-thread")
+(declare-function ematrix-thread-relation "ematrix-thread")
+(declare-function ematrix-thread--latest-event-id "ematrix-thread")
+(declare-function ematrix-thread--buffers "ematrix-thread")
 
 (defun ematrix-room-toggle-trust-marks (&optional globally)
   "Toggle trust marks (see `ematrix-room-trust-marks') in this room.
@@ -4944,9 +4972,23 @@ If FORMATTED-P, return the formatted body content, when available."
                     "[message has no body content]"))))
     (when appendix
       (setf body (concat body " " appendix)))
-    (when-let* ((quote (ematrix-room--reply-quote event session
+    (when-let* (((not (and (ematrix-thread-reply-p event)
+                           ;; In a thread, the reply fallback is only for other clients.
+                           (eq t (map-nested-elt (ematrix-event-content event)
+                                                 '(m.relates_to is_falling_back))))))
+                (quote (ematrix-room--reply-quote event session
                                                   (bound-and-true-p ematrix-room))))
       (setf body (concat quote "\n" body)))
+    (when (and (ematrix-thread-reply-p event) (not ematrix-thread-root))
+      ;; A thread's reply, in the room's buffer.
+      (setf body (concat (propertize "🧵 " 'help-echo "In a thread: t shows it") body)))
+    (when-let* ((count (map-nested-elt (ematrix-event-unsigned event)
+                                       '(m.relations m.thread count)))
+                ((not ematrix-thread-root)))
+      (setf body (concat body " " (propertize (format "🧵 %s %s" count
+                                                      (if (eql count 1) "reply" "replies"))
+                                              'face 'font-lock-comment-face
+                                              'help-echo "A thread: t shows it"))))
     (when (equal "m.replace" rel-type)
       ;; Message is an edit.
       (setf body (concat body " " (propertize "[edited]" 'face 'font-lock-comment-face))))
@@ -5504,6 +5546,7 @@ a copy of the local keymap, and sets `header-line-format'."
   (setq-local ematrix-session session)
   (setq-local ematrix-room-replying-to-event ematrix-room-replying-to-event)
   (setq-local ematrix-room-editing-event ematrix-room-editing-event)
+  (setq-local ematrix-thread-root ematrix-thread-root)
   (setf ematrix-room-compose-buffer t)
   (setq-local completion-at-point-functions
               (append '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point)

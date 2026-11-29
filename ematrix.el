@@ -61,6 +61,7 @@
 (require 'ematrix-e2ee)
 (require 'ematrix-sss)
 (require 'ematrix-account)
+(require 'ematrix-thread)
 (require 'ematrix-room)
 (require 'ematrix-notifications)
 (require 'ematrix-notify)
@@ -739,6 +740,8 @@ called in `ematrix-sync-callback-hook'."
             (when-let* ((new-events (alist-get 'new-account-data-events (ematrix-room-local ematrix-room))))
               ;; Account data events.  Do this last so, e.g. read markers can refer to message events we've seen.
               (ematrix-room--process-events new-events)))))
+      (when-let* ((new-events (alist-get 'new-events (ematrix-room-local room))))
+        (ematrix-thread-update-buffers room (reverse new-events)))
       ;; Clear the queued events for all rooms, not only ones with buffers, because
       ;; these queues are only useful for updating room buffers (when a buffer is
       ;; made for a room, the queues are cleared, and the events in the buffer come

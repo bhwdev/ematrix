@@ -1188,7 +1188,8 @@ suggested room."
     (alist-get selected-name name-to-room-session nil nil #'string=)))
 
 (cl-defun ematrix-send-message (room session
-                                   &key body formatted-body replying-to-event filter then)
+                                   &key body formatted-body replying-to-event filter then
+                                   thread)
   "Send message to ROOM on SESSION with BODY and FORMATTED-BODY.
 THEN may be a function to call after the event is sent
 successfully.  It is called with keyword arguments for ROOM,
@@ -1199,7 +1200,10 @@ in reply to; the message will reference it appropriately.
 
 FILTER may be a function through which to pass the message's
 content object before sending (see,
-e.g. `ematrix-room-send-org-filter')."
+e.g. `ematrix-room-send-org-filter').
+
+THREAD may be (ROOT-ID . LATEST-ID) of a thread to send the
+message into (see `ematrix-thread-relation')."
   (declare (indent defun))
   (cl-assert (not (string-empty-p body)))
   (cl-assert (or (not formatted-body) (not (string-empty-p formatted-body))))
@@ -1221,6 +1225,11 @@ e.g. `ematrix-room-send-org-filter')."
     (when replying-to-event
       (setf replying-to-event (ematrix--original-event-for replying-to-event session)
             content (ematrix--add-reply content replying-to-event room session)))
+    (when thread
+      (setf (alist-get "m.relates_to" content nil nil #'equal)
+            (ematrix-thread-relation (car thread) (cdr thread)
+                                     (when replying-to-event
+                                       (ematrix-event-id replying-to-event)))))
     (setf content (ematrix--add-mentions content))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially then :room room :session session
@@ -1248,6 +1257,8 @@ itself will be used instead as the function argument."
                        'button-data data
                        'keymap button-map
                        'action callback)))))
+
+(declare-function ematrix-thread-relation "ematrix-thread")
 
 (defun ematrix--plain-body-mentions-html (body room)
   "Return plain-text BODY as HTML with mentions in ROOM linked.
