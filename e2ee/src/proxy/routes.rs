@@ -8,10 +8,16 @@ use percent_encoding::percent_decode_str;
 pub enum Route {
     Login,
     Sync,
-    /// Sliding sync: MSC4186 (simplified) in its unstable and stable forms,
-    /// and the original MSC3575. Its to-device extension carries room keys,
-    /// which would be lost to the proxy if passed through.
+    /// Sliding sync: MSC4186 (simplified), unstable form, which the proxy
+    /// handles (see `crate::crypto::sss`).
     SlidingSync,
+    /// Other sliding sync endpoints (MSC4186's stable `v4`, the original
+    /// MSC3575), which the proxy does not handle yet. Their to-device
+    /// extension carries room keys, which would be lost to the proxy if
+    /// passed through.
+    UnsupportedSlidingSync,
+    /// GET /versions: the proxy adds what it supports.
+    Versions,
     Send {
         room_id: String,
         event_type: String,
@@ -107,10 +113,18 @@ fn classify_exactly(method: &Method, path: &str) -> Route {
             "_matrix",
             "client",
             "unstable",
+            "org.matrix.simplified_msc3575",
+            "sync",
+        ] if method == Method::POST => Route::SlidingSync,
+        [
+            "_matrix",
+            "client",
+            "unstable",
             "org.matrix.simplified_msc3575" | "org.matrix.msc3575",
             "sync",
         ]
-        | ["_matrix", "client", "v4" | "v5", "sync"] => Route::SlidingSync,
+        | ["_matrix", "client", "v4" | "v5", "sync"] => Route::UnsupportedSlidingSync,
+        ["_matrix", "client", "versions"] if method == Method::GET => Route::Versions,
         [
             "_matrix",
             "client",
@@ -231,10 +245,30 @@ mod tests {
             classify(&Method::GET, "/_matrix/client/r0/login"),
             Route::Passthrough
         );
+        // /versions gets the proxy's flags added.
         assert_eq!(
             classify(&Method::GET, "/_matrix/client/versions"),
-            Route::Passthrough
+            Route::Versions
         );
+        // Sliding sync: the unstable MSC4186 endpoint is handled, others are
+        // refused rather than passed through.
+        assert_eq!(
+            classify(
+                &Method::POST,
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
+            ),
+            Route::SlidingSync
+        );
+        for path in [
+            "/_matrix/client/v4/sync",
+            "/_matrix/client/unstable/org.matrix.msc3575/sync",
+        ] {
+            assert_eq!(
+                classify(&Method::POST, path),
+                Route::UnsupportedSlidingSync,
+                "{path}"
+            );
+        }
     }
 
     #[test]

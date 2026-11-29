@@ -92,6 +92,9 @@ pub struct HsState {
     to_device: HashMap<(String, String), Vec<(u64, Value)>>,
     /// Set by `sync` when a long-pollable request found nothing new.
     idle: bool,
+    /// Sliding sync connections: (user, device, conn_id) -> the position
+    /// last handed out.
+    sliding_connections: HashMap<(String, String, String), u64>,
     /// Served at /.well-known/matrix/client when set.
     pub well_known: Option<Value>,
     /// Answer /keys/query with an error (a homeserver in trouble).
@@ -225,6 +228,9 @@ impl HsState {
                 self.send_to_device(user, device, event_type, &req.json())
             }
             ("GET", ["sync"]) => self.sync(user, device, &req.query),
+            ("POST", ["org.matrix.simplified_msc3575", "sync"]) => {
+                self.sliding_sync(user, device, &req.query, &req.json())
+            }
             ("GET", ["notifications"]) => self.notifications(user, device),
             ("GET", ["user", _, "account_data", event_type]) => {
                 match self
@@ -668,6 +674,137 @@ impl HsState {
             response.remove("device_unused_fallback_key_types");
         }
         json_response(200, response)
+    }
+
+    /// Simplified sliding sync (MSC4186, unstable form), much simplified:
+    /// one cursor per connection, every room the user is in (lists' ranges
+    /// and subscriptions are not looked at), the to-device and e2ee
+    /// extensions.
+    fn sliding_sync(&mut self, user: &str, device: &str, query: &str, request: &Value) -> Response {
+        let conn_id = request["conn_id"].as_str().unwrap_or("").to_owned();
+        let key = (user.to_owned(), device.to_owned(), conn_id);
+        let cursor = match query_param(query, "pos") {
+            None => 0,
+            Some(pos) => match (pos.parse::<u64>(), self.sliding_connections.get(&key)) {
+                (Ok(pos), Some(_)) => pos,
+                _ => {
+                    return json_response(
+                        400,
+                        json!({ "errcode": "M_UNKNOWN_POS", "error": "Unknown position" }),
+                    );
+                }
+            },
+        };
+        let wants_encryption_state = ["lists", "room_subscriptions"].iter().any(|key| {
+            request[key].as_object().is_some_and(|entries| {
+                entries.values().any(|entry| {
+                    entry["required_state"].as_array().is_some_and(|required| {
+                        required.contains(&json!(["m.room.encryption", ""]))
+                    })
+                })
+            })
+        });
+
+        let mut rooms = serde_json::Map::new();
+        for (room_id, room) in &self.rooms {
+            if !room.members.iter().any(|m| m == user) {
+                continue;
+            }
+            let timeline: Vec<Value> = room
+                .timeline
+                .iter()
+                .filter(|e| e.seq > cursor)
+                .map(|e| client_event(e, device, false))
+                .collect();
+            let mut required_state = Vec::new();
+            if cursor == 0
+                && wants_encryption_state
+                && let Some(content) = &room.encryption
+            {
+                required_state.push(json!({
+                    "type": "m.room.encryption",
+                    "state_key": "",
+                    "content": content,
+                    "sender": room.members[0],
+                    "event_id": format!("$encryption-{room_id}"),
+                    "origin_server_ts": 1,
+                }));
+            }
+            if cursor > 0 && timeline.is_empty() {
+                continue;
+            }
+            rooms.insert(
+                room_id.clone(),
+                json!({
+                    "initial": cursor == 0,
+                    "membership": "join",
+                    "timeline": timeline,
+                    "required_state": required_state,
+                    "limited": false,
+                    "prev_batch": "p0",
+                    "num_live": 0,
+                }),
+            );
+        }
+
+        let mut extensions = json!({});
+        if request.pointer("/extensions/to_device/enabled") == Some(&json!(true)) {
+            let since: u64 = request
+                .pointer("/extensions/to_device/since")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let pending = self
+                .to_device
+                .entry((user.to_owned(), device.to_owned()))
+                .or_default();
+            pending.retain(|(position, _)| *position > since);
+            let events: Vec<Value> = pending.iter().map(|(_, event)| event.clone()).collect();
+            extensions["to_device"] =
+                json!({ "next_batch": self.seq.to_string(), "events": events });
+        }
+        if request.pointer("/extensions/e2ee/enabled") == Some(&json!(true)) {
+            let mut e2ee = json!({
+                "device_one_time_keys_count": self.otk_counts(user, device),
+                "device_unused_fallback_key_types": self
+                    .fallback_keys
+                    .get(&(user.to_owned(), device.to_owned()))
+                    .map_or(vec![], |_| vec!["signed_curve25519"]),
+            });
+            // Device list changes are only reported relative to a position.
+            if cursor > 0 {
+                let mut changed: Vec<&String> = self
+                    .device_changes
+                    .iter()
+                    .filter(|(seq, _)| *seq > cursor)
+                    .map(|(_, user)| user)
+                    .collect();
+                changed.sort();
+                changed.dedup();
+                e2ee["device_lists"] = json!({ "changed": changed, "left": [] });
+            }
+            extensions["e2ee"] = e2ee;
+        }
+
+        self.sliding_connections.insert(key, self.seq);
+        let lists: serde_json::Map<String, Value> = request["lists"]
+            .as_object()
+            .map(|lists| {
+                lists
+                    .keys()
+                    .map(|name| (name.clone(), json!({ "count": rooms.len() })))
+                    .collect()
+            })
+            .unwrap_or_default();
+        json_response(
+            200,
+            json!({
+                "pos": self.seq.to_string(),
+                "lists": lists,
+                "rooms": rooms,
+                "extensions": extensions,
+            }),
+        )
     }
 
     /// Notify on every event someone else sent into one of the user's rooms.
@@ -1206,6 +1343,18 @@ impl Harness {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// A sliding sync request through the proxy.
+    pub async fn sliding_sync(&self, token: &str, pos: Option<&str>, body: &Value) -> (u16, Value) {
+        let path = match pos {
+            Some(pos) => format!(
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync?pos={pos}&timeout=0"
+            ),
+            None => "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync".to_owned(),
+        };
+        self.request_as(Method::POST, &path, Some(token), Some(body))
+            .await
     }
 
     pub async fn get(&self, token: &str, path: &str) -> (u16, Value) {

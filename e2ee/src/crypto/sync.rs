@@ -213,7 +213,7 @@ async fn repair_only_response(
     )
 }
 
-fn query_param(query: &str, name: &str) -> Option<String> {
+pub(crate) fn query_param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
         (key == name).then(|| {
@@ -226,7 +226,7 @@ fn query_param(query: &str, name: &str) -> Option<String> {
 
 /// Feed the crypto-relevant sections of a /sync response into the
 /// OlmMachine. Returns how many to-device events it had not seen before.
-async fn receive_sync_changes(
+pub(crate) async fn receive_sync_changes(
     ctx: &AccountContext,
     body: &serde_json::Value,
 ) -> Result<usize, ProxyError> {
@@ -349,7 +349,7 @@ async fn process_sync_changes(
 }
 
 /// Is this the homeserver telling us the access token is dead?
-fn is_unknown_token(status: reqwest::StatusCode, body: &[u8]) -> bool {
+pub(crate) fn is_unknown_token(status: reqwest::StatusCode, body: &[u8]) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED
         && serde_json::from_slice::<serde_json::Value>(body)
             .ok()

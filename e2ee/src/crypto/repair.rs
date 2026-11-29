@@ -168,15 +168,37 @@ impl RepairQueue {
     }
 }
 
+/// The shape of the sync response repairs go into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// /v3/sync: `rooms.join.ROOM.timeline.events`.
+    V3,
+    /// Sliding sync: `rooms.ROOM.timeline`.
+    Sliding,
+}
+
+/// Key of the flag the proxy puts on a sliding sync room entry it made up
+/// to carry repairs, with nothing from the homeserver in it.
+pub const SYNTHETIC_ROOM: &str = "io.github.bhwdev.ematrix.e2ee.synthetic";
+
 /// Decrypt the placeholders whose keys have arrived and append the
 /// replacing edits to the client's /sync response.
 pub async fn inject(ctx: &Arc<AccountContext>, body: &mut Value) -> usize {
+    inject_shaped(ctx, body, Shape::V3).await
+}
+
+/// `inject`, for a sliding sync response.
+pub async fn inject_sliding(ctx: &Arc<AccountContext>, body: &mut Value) -> usize {
+    inject_shaped(ctx, body, Shape::Sliding).await
+}
+
+async fn inject_shaped(ctx: &Arc<AccountContext>, body: &mut Value, shape: Shape) -> usize {
     let ready = ctx.repairs.take_ready();
     if ready.is_empty() {
         return 0;
     }
     // Events this very response delivers (now decrypted) need no repair.
-    let delivered = delivered_event_ids(body);
+    let delivered = delivered_event_ids(body, shape);
 
     let mut repaired = 0;
     for repair in ready {
@@ -193,7 +215,15 @@ pub async fn inject(ctx: &Arc<AccountContext>, body: &mut Value) -> usize {
             continue;
         };
         let last_unread = ctx.rooms.last_unread_notifications(&repair.room_id);
-        if push_into_sync(body, &repair.room_id, edit, last_unread) {
+        let pushed = match shape {
+            Shape::V3 => push_into_sync(body, &repair.room_id, edit, last_unread),
+            // Absent fields of a sliding sync room entry mean "unchanged":
+            // no counts to repeat.
+            Shape::Sliding => {
+                last_unread.is_some() && push_into_sliding_sync(body, &repair.room_id, edit)
+            }
+        };
+        if pushed {
             repaired += 1;
             tracing::info!(room_id = %repair.room_id, event_id = %repair.event_id, "repaired placeholder with late key");
         }
@@ -204,12 +234,16 @@ pub async fn inject(ctx: &Arc<AccountContext>, body: &mut Value) -> usize {
 /// The events this response delivers decrypted. One it delivers as a
 /// placeholder again (ematrix synced from scratch, say) still needs its
 /// repair.
-fn delivered_event_ids(body: &Value) -> HashSet<String> {
-    body.pointer("/rooms/join")
+fn delivered_event_ids(body: &Value, shape: Shape) -> HashSet<String> {
+    let (rooms, timeline) = match shape {
+        Shape::V3 => ("/rooms/join", "/timeline/events"),
+        Shape::Sliding => ("/rooms", "/timeline"),
+    };
+    body.pointer(rooms)
         .and_then(Value::as_object)
         .into_iter()
         .flat_map(|rooms| rooms.values())
-        .filter_map(|room| room.pointer("/timeline/events")?.as_array())
+        .filter_map(|room| room.pointer(timeline)?.as_array())
         .flatten()
         .filter(|event| {
             event.pointer("/unsigned/io.github.bhwdev.ematrix.e2ee/utd") != Some(&Value::Bool(true))
@@ -277,6 +311,32 @@ fn push_into_sync(
         events.push(event);
     }
     true
+}
+
+/// Append an event to a room's timeline in a sliding sync body, making a
+/// room entry (flagged `SYNTHETIC_ROOM`) if the response has none.
+fn push_into_sliding_sync(body: &mut Value, room_id: &RoomId, event: Value) -> bool {
+    let Some(body) = body.as_object_mut() else {
+        return false;
+    };
+    let rooms = body.entry("rooms").or_insert_with(|| json!({}));
+    let Some(rooms) = rooms.as_object_mut() else {
+        return false;
+    };
+    let room = rooms
+        .entry(room_id.as_str())
+        .or_insert_with(|| json!({ SYNTHETIC_ROOM: true }));
+    let Some(room) = room.as_object_mut() else {
+        return false;
+    };
+    let timeline = room.entry("timeline").or_insert_with(|| json!([]));
+    match timeline.as_array_mut() {
+        Some(events) => {
+            events.push(event);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Build the event that makes the client replace a placeholder with the
@@ -351,6 +411,33 @@ pub fn synthetic_edit(plain: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repairs_go_into_sliding_sync_rooms() {
+        let room = ruma::room_id!("!r:x");
+        // Into the room's timeline, when the response has the room ...
+        let mut body =
+            json!({ "pos": "1", "rooms": { "!r:x": { "timeline": [{ "event_id": "$a" }] } } });
+        assert!(push_into_sliding_sync(
+            &mut body,
+            room,
+            json!({ "event_id": "$edit" })
+        ));
+        assert_eq!(body["rooms"]["!r:x"]["timeline"][1]["event_id"], "$edit");
+        assert!(body["rooms"]["!r:x"].get(SYNTHETIC_ROOM).is_none());
+        // ... else in an entry of its own, flagged.
+        let mut body = json!({ "pos": "1" });
+        assert!(push_into_sliding_sync(
+            &mut body,
+            room,
+            json!({ "event_id": "$edit" })
+        ));
+        assert_eq!(body["rooms"]["!r:x"]["timeline"][0]["event_id"], "$edit");
+        assert_eq!(body["rooms"]["!r:x"][SYNTHETIC_ROOM], true);
+        // Delivered events are recognized in this shape too.
+        let ids = delivered_event_ids(&body, Shape::Sliding);
+        assert!(ids.contains("$edit"));
+    }
 
     fn room() -> OwnedRoomId {
         "!room:example.org".parse().unwrap()
@@ -565,7 +652,7 @@ mod tests {
             { "event_id": "$plain", "unsigned": { "io.github.bhwdev.ematrix.e2ee": { "decrypted": true } } },
             { "event_id": "$utd", "unsigned": { "io.github.bhwdev.ematrix.e2ee": { "utd": true } } },
         ] } } } } });
-        let ids = delivered_event_ids(&body);
+        let ids = delivered_event_ids(&body, Shape::V3);
         assert!(ids.contains("$plain"));
         assert!(!ids.contains("$utd"));
     }
@@ -637,9 +724,9 @@ mod tests {
                 "!c:hs": {},
             } },
         });
-        let ids = delivered_event_ids(&body);
+        let ids = delivered_event_ids(&body, Shape::V3);
         assert_eq!(ids.len(), 3);
         assert!(ids.contains("$3"));
-        assert!(delivered_event_ids(&json!({ "next_batch": "s1" })).is_empty());
+        assert!(delivered_event_ids(&json!({ "next_batch": "s1" }), Shape::V3).is_empty());
     }
 }

@@ -6,6 +6,7 @@ pub mod machine;
 pub mod media;
 pub mod repair;
 pub mod rooms;
+pub mod sss;
 pub mod ssss;
 pub mod sync;
 pub mod verify;

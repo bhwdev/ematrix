@@ -3315,7 +3315,7 @@ async fn sliding_sync_is_not_passed_through() {
     let h = Harness::start().await;
     let alice = h.connect(ALICE, "ALICEDEVICE").await;
     for path in [
-        "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+        "/_matrix/client/unstable/org.matrix.msc3575/sync",
         "/_matrix/client/v4/sync",
     ] {
         let (status, body) = h
@@ -3367,4 +3367,112 @@ async fn invited_members_get_no_room_key_where_history_is_for_joined_members() {
     let recipients = room_key_recipients(&h);
     assert!(recipients.contains(&BOB.to_owned()), "{recipients:?}");
     assert!(!recipients.contains(&carol), "{recipients:?}");
+}
+
+// --- Sliding sync -------------------------------------------------------------
+
+fn sliding_request() -> Value {
+    json!({
+        "conn_id": "ematrix",
+        "lists": { "all": { "ranges": [[0, 99]], "timeline_limit": 10,
+                            "required_state": [["m.room.name", ""]] } },
+        "extensions": { "to_device": { "enabled": true, "since": "the client's" } },
+    })
+}
+
+#[tokio::test]
+async fn sliding_sync_decrypts_with_keys_from_its_own_extensions() {
+    let (h, room, alice, bob) = alice_and_bob(true).await;
+    let (status, first) = h.sliding_sync(&bob, None, &sliding_request()).await;
+    assert_eq!(status, 200, "{first}");
+    let pos = first["pos"].as_str().unwrap().to_owned();
+
+    h.send_text(&alice, &room, "hello over sliding sync").await;
+    let (status, body) = h.sliding_sync(&bob, Some(&pos), &sliding_request()).await;
+    assert_eq!(status, 200, "{body}");
+    let timeline = body["rooms"][&room]["timeline"].as_array().unwrap();
+    assert_decrypted_text(&timeline[0], "hello over sliding sync");
+
+    // The client sees neither extension: the proxy owns them.
+    assert!(body["extensions"].get("to_device").is_none(), "{body}");
+    assert!(body["extensions"].get("e2ee").is_none(), "{body}");
+
+    // What went upstream asked for them, from the proxy's position, and for
+    // the room state the proxy needs, after the client's own.
+    let requests = h.hs.requests_to("simplified_msc3575");
+    let upstream = requests.last().unwrap().json();
+    assert_eq!(upstream["extensions"]["e2ee"]["enabled"], true);
+    assert_eq!(upstream["extensions"]["to_device"]["enabled"], true);
+    assert_ne!(upstream["extensions"]["to_device"]["since"], "the client's");
+    let required = upstream["lists"]["all"]["required_state"]
+        .as_array()
+        .unwrap();
+    assert_eq!(required[0], json!(["m.room.name", ""]));
+    assert!(required.contains(&json!(["m.room.encryption", ""])));
+}
+
+#[tokio::test]
+async fn sliding_sync_to_device_position_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let hs = FakeHomeserver::start().await;
+    let room = hs.create_room(&[ALICE, BOB], true);
+    let bob = {
+        let h = Harness::builder()
+            .homeserver(&hs)
+            .store_dir(dir.path())
+            .start()
+            .await;
+        let alice = h.connect(ALICE, "ALICEDEVICE").await;
+        let bob = h.connect(BOB, "BOBDEVICE").await;
+        let (_, first) = h.sliding_sync(&bob, None, &sliding_request()).await;
+        h.send_text(&alice, &room, "before the restart").await;
+        let pos = first["pos"].as_str().unwrap().to_owned();
+        let (_, body) = h.sliding_sync(&bob, Some(&pos), &sliding_request()).await;
+        assert_decrypted_text(&body["rooms"][&room]["timeline"][0], "before the restart");
+        bob
+    };
+    let since = hs
+        .requests_to("simplified_msc3575")
+        .last()
+        .unwrap()
+        .json()["extensions"]["to_device"]["since"]
+        .clone();
+    let h = Harness::builder()
+        .homeserver(&hs)
+        .store_dir(dir.path())
+        .start()
+        .await;
+    let (status, _) = h.sliding_sync(&bob, None, &sliding_request()).await;
+    assert_eq!(status, 200);
+    // The new proxy acknowledged at least as far as the old one had got.
+    let after = hs.requests_to("simplified_msc3575").last().unwrap().json();
+    let since: u64 = since.as_str().map_or(0, |s| s.parse().unwrap());
+    let resumed: u64 = after["extensions"]["to_device"]["since"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(resumed >= since && resumed > 0, "{resumed} < {since}");
+}
+
+#[tokio::test]
+async fn sliding_sync_errors_reach_the_client() {
+    let (h, _room, _alice, bob) = alice_and_bob(true).await;
+    let (status, body) = h.sliding_sync(&bob, Some("999"), &sliding_request()).await;
+    assert_eq!(status, 400);
+    assert_eq!(body["errcode"], "M_UNKNOWN_POS");
+}
+
+#[tokio::test]
+async fn versions_say_the_proxy_handles_sliding_sync() {
+    let h = Harness::start().await;
+    let (status, body) = h
+        .request_as(Method::GET, "/_matrix/client/versions", None, None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["versions"][0], "v1.11");
+    assert_eq!(
+        body["unstable_features"]["io.github.bhwdev.ematrix.e2ee.sss"],
+        true
+    );
 }

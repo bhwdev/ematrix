@@ -116,7 +116,11 @@ pub async fn process_notifications_body(ctx: &Arc<AccountContext>, body: &mut Va
     }
 }
 
-async fn decrypt_events(ctx: &Arc<AccountContext>, room_id: &RoomId, events: &mut [Value]) {
+pub(crate) async fn decrypt_events(
+    ctx: &Arc<AccountContext>,
+    room_id: &RoomId,
+    events: &mut [Value],
+) {
     for event in events {
         decrypt_event(ctx, room_id, event, Placeholder::Repairable).await;
     }

@@ -28,6 +28,41 @@ pub fn raw_response(
         .map_err(|e| ProxyError::Internal(e.into()))
 }
 
+/// GET /versions: the homeserver's answer, with the flag that says the proxy
+/// handles sliding sync (which a client should use only if the homeserver
+/// supports it too).
+pub async fn handle_versions(state: &AppState, req: Request) -> Result<Response, ProxyError> {
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_owned())
+        .unwrap_or_else(|| "/".to_owned());
+    let upstream_resp = state
+        .upstream()
+        .http
+        .get(state.upstream().url(&path_and_query))
+        .send()
+        .await?;
+    let status = upstream_resp.status();
+    let content_type = upstream_resp.headers().get(header::CONTENT_TYPE).cloned();
+    let bytes = upstream_resp.bytes().await?;
+    if !status.is_success() {
+        return raw_response(status.as_u16(), content_type, bytes.to_vec());
+    }
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&bytes).context("/versions response is not valid JSON")?;
+    if let Some(body) = body.as_object_mut() {
+        let features = body
+            .entry("unstable_features")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(features) = features.as_object_mut() {
+            features.insert(crate::crypto::sss::CAPABILITY.to_owned(), true.into());
+        }
+    }
+    let bytes = serde_json::to_vec(&body).context("failed to serialize /versions")?;
+    raw_response(200, content_type, bytes)
+}
+
 /// Forward a GET request upstream with the session's token and parse the JSON
 /// response. Returns Err(raw response) for non-success statuses so callers can
 /// relay upstream errors verbatim.

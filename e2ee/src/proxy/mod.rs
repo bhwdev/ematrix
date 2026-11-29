@@ -316,11 +316,17 @@ async fn handle(
             let ctx = required_session(&state, token).await?;
             crate::crypto::sync::handle_sync(&state, ctx, req).await
         }
-        Route::SlidingSync => Err(ProxyError::Unrecognized(format!(
-            "ematrix-e2ee does not support sliding sync yet ({}): passed through, its to-device \
-             events, room keys among them, would be lost to the proxy; use /v3/sync",
+        Route::SlidingSync => {
+            let ctx = required_session(&state, token).await?;
+            crate::crypto::sss::handle_sliding_sync(&state, ctx, req).await
+        }
+        Route::UnsupportedSlidingSync => Err(ProxyError::Unrecognized(format!(
+            "ematrix-e2ee does not support this sliding sync endpoint ({} {}): passed through, \
+             its to-device events, room keys among them, would be lost to the proxy",
+            req.method(),
             req.uri().path()
         ))),
+        Route::Versions => intercept::handle_versions(&state, req).await,
         route @ (Route::Messages { .. }
         | Route::Context { .. }
         | Route::RoomEvent { .. }
