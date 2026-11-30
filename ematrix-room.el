@@ -235,6 +235,8 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "t") #'ematrix-room-view-thread)
     (define-key map (kbd "S") #'ematrix-room-retry-send)
     (define-key map (kbd "o") #'ematrix-room-open-media)
+    (define-key map (kbd "E") #'ematrix-room-edit-last-message)
+    (define-key map (kbd "f") #'ematrix-room-forward-message)
     (define-key map (kbd "K") #'ematrix-room-discard-unsent)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
@@ -1897,6 +1899,13 @@ otherwise use current room."
       :then (lambda (_data)
               (message "Topic set (%s): %s" display-name topic)))))
 
+(defun ematrix-room--image-dimensions (file)
+  "Return (WIDTH . HEIGHT) of image FILE in pixels, or nil if not known."
+  (ignore-errors
+    (let ((size (image-size (create-image file) t)))
+      (when (and (> (car size) 0) (> (cdr size) 0))
+        (cons (truncate (car size)) (truncate (cdr size)))))))
+
 (cl-defun ematrix-room-send-file (file body room session &key (msgtype "m.file") (then #'ignore))
   "Send FILE to ROOM on SESSION, using message BODY and MSGTYPE.
 Interactively, with prefix, prompt for room and session,
@@ -1920,24 +1929,37 @@ will be called once the image is uploaded."
     (pcase-let* ((filename (file-name-nondirectory file))
                  (extension (or (file-name-extension file) ""))
                  (mime-type (mailcap-extension-to-mime extension))
-                 (data `(file ,file))
-                 (size (file-attribute-size (file-attributes file))))
+                 ;; A remote (Tramp) file is uploaded from a local copy.
+                 (local-copy (when (file-remote-p file) (file-local-copy file)))
+                 (data `(file ,(or local-copy file)))
+                 (size (file-attribute-size (file-attributes (or local-copy file))))
+                 (dimensions (when (equal msgtype "m.image")
+                               (ematrix-room--image-dimensions (or local-copy file))))
+                 (thread (ematrix-room--thread-target room)))
       (ematrix-upload session :data data :filename filename :content-type mime-type
         :then (lambda (data)
                 (message "Uploaded file %S.  Sending message..." file)
+                (when local-copy
+                  (delete-file local-copy))
                 (when then
                   (funcall then))
                 (pcase-let* (((map ('content_uri content-uri)) data)
                              ((cl-struct ematrix-room (id room-id)) room)
                              (endpoint (format "rooms/%s/send/%s/%s" (url-hexify-string room-id)
                                                "m.room.message" (ematrix--update-transaction-id session)))
-                             ;; TODO: Image height/width (maybe not easy to get in Emacs).
                              (content (ematrix-alist "msgtype" msgtype
                                                    "url" content-uri
                                                    "body" body
                                                    "filename" filename
-                                                   "info" (ematrix-alist "mimetype" mime-type
-                                                                       "size" size))))
+                                                   "info" (append
+                                                           (ematrix-alist "mimetype" mime-type
+                                                                          "size" size)
+                                                           (when dimensions
+                                                             (ematrix-alist "w" (car dimensions)
+                                                                            "h" (cdr dimensions)))))))
+                  (when thread
+                    (setf (alist-get "m.relates_to" content nil nil #'equal)
+                          (ematrix-thread-relation (car thread) (cdr thread))))
                   (ematrix-api session endpoint :method 'put :data (json-encode content)
                     :then (apply-partially #'ematrix-room-send-event-callback
                                            :room room :session session :content content :data))))))))
@@ -2574,6 +2596,60 @@ Interactively, of the message at point."
                               "\n\n"))))
                 (special-mode))
               (pop-to-buffer buffer)))))
+
+(defun ematrix-room-edit-last-message ()
+  "Edit your latest message in the room."
+  (interactive)
+  (let ((own-id (ematrix-user-id (ematrix-session-user ematrix-session))))
+    (if-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
+                      (lambda (data)
+                        (and (ematrix-event-p data)
+                             (equal "m.room.message" (ematrix-event-type data))
+                             (equal own-id (ematrix-user-id (ematrix-event-sender data)))
+                             (not (alist-get 'local-echo (ematrix-event-local data)))
+                             (not (map-elt (ematrix-event-unsigned data) 'redacted_by)))))))
+        (progn (goto-char (ewoc-location node))
+               (call-interactively #'ematrix-room-edit-message))
+      (user-error "You have not sent a message here"))))
+
+(defun ematrix-room-forward-message (event room session)
+  "Forward message EVENT to ROOM on SESSION (chosen with completion).
+Interactively, the message at point.  Its content is sent as it
+is (as edited, if it was), without its relations."
+  (interactive
+   (let ((event (ematrix--original-event-for (ematrix-room--event-at (point)) ematrix-session)))
+     (pcase-let ((`(,room ,session) (ematrix-complete-room :prompt "Forward to room: "
+                                                           :suggest nil)))
+       (list event room session))))
+  (unless (eq session ematrix-session)
+    ;; The E2EE proxy knows an encrypted attachment's key in the account that got it.
+    (when (alist-get 'url (ematrix-event-content event))
+      (user-error "Attachments can only be forwarded within the same account")))
+  (let* ((content (copy-tree (or (map-elt (ematrix-event-content event) 'm.new_content)
+                                 (ematrix-event-content event))))
+         (content (cl-remove-if (lambda (pair) (memq (car pair) '(m.relates_to m.new_content
+                                                                                 m.mentions)))
+                                content)))
+    (ematrix-api session (format "rooms/%s/send/m.room.message/%s"
+                                 (url-hexify-string (ematrix-room-id room))
+                                 (ematrix--update-transaction-id session))
+      :method 'put :version "v3"
+      :data (json-encode (cons '(m.mentions (user_ids . [])) content))
+      :then (lambda (_) (message "Forwarded to %s" (ematrix-room-display-name room))))))
+
+;;;###autoload
+(defun ematrix-send-region-as-code (start end room session)
+  "Send the region from START to END to ROOM on SESSION, as a code block.
+The language is named from the buffer's major mode."
+  (interactive (pcase-let ((`(,room ,session) (ematrix-complete-room :prompt "Send code to room: ")))
+                 (list (region-beginning) (region-end) room session)))
+  (let* ((code (buffer-substring-no-properties start end))
+         (language (string-remove-suffix "-ts" (string-remove-suffix "-mode" (symbol-name major-mode))))
+         (body (format "```%s\n%s\n```" language code))
+         (html (format "<pre><code class=\"language-%s\">%s</code></pre>"
+                       language (ematrix--xml-escape-string code))))
+    (ematrix-send-message room session :body body :formatted-body html
+      :then #'ematrix-room-send-event-callback)))
 
 (defun ematrix-room-copy-url (position)
   "Copy the URL at POSITION (point, interactively) to the kill ring."

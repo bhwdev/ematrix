@@ -439,6 +439,37 @@
             (should (equal 0 (alist-get 'highlight_count (ematrix-room-unread-notifications room)))))
         (kill-buffer buffer-name)))))
 
+(ert-deftest ematrix-room-forward-and-code ()
+  (let* ((session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")
+                                        :transaction-id 1 :events (make-hash-table :test #'equal)))
+         (room (make-ematrix-room :id "!to:example.org" :display-name "To"))
+         (edited (make-ematrix-event
+                  :id "$e" :type "m.room.message" :sender (make-ematrix-user :id "@bob:example.org")
+                  :content '((msgtype . "m.text") (body . "* new")
+                             (m.new_content (msgtype . "m.text") (body . "new"))
+                             (m.relates_to (rel_type . "m.replace") (event_id . "$o"))))))
+    (pcase-let ((`((,endpoint . ,args))
+                 (ematrix-tests--api-calls
+                  (lambda () (let ((ematrix-session session))
+                               (ematrix-room-forward-message edited room session))))))
+      (should (string-prefix-p "rooms/%21to%3Aexample.org/send/m.room.message/" endpoint))
+      (let ((sent (json-parse-string (plist-get args :data) :object-type 'alist)))
+        (should (equal "new" (alist-get 'body sent)))
+        (should-not (alist-get 'm.relates_to sent))))
+    (pcase-let ((`((,_ . ,args))
+                 (ematrix-tests--api-calls
+                  (lambda ()
+                    (with-temp-buffer
+                      (emacs-lisp-mode)
+                      (insert "(< a b)")
+                      (ematrix-send-region-as-code (point-min) (point-max) room session))))))
+      (let ((sent (json-parse-string (plist-get args :data) :object-type 'alist)))
+        (should (equal "```emacs-lisp\n(< a b)\n```" (alist-get 'body sent)))
+        (should (equal "<pre><code class=\"language-emacs-lisp\">(&lt; a b)</code></pre>"
+                       (alist-get 'formatted_body sent)))))
+    ;; Not an image: no dimensions.
+    (should-not (ematrix-room--image-dimensions "/nonexistent.png"))))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here
