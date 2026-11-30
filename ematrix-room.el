@@ -56,6 +56,7 @@
 (require 'ematrix-macros)
 (require 'ematrix-structs)
 (require 'ematrix-link)
+(require 'ematrix-poll)
 
 ;;;; Structs
 
@@ -213,6 +214,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "s e") #'ematrix-room-send-emote)
     (define-key map (kbd "s f") #'ematrix-room-send-file)
     (define-key map (kbd "s i") #'ematrix-room-send-image)
+    (define-key map (kbd "s p") #'ematrix-poll-create)
     (define-key map (kbd "v") #'ematrix-room-view-event)
     (define-key map (kbd "D") #'ematrix-room-download-file)
 
@@ -4027,6 +4029,9 @@ VIA is a list of servers to join it through."
 (ematrix-room-defevent "m.room.create"
   (ematrix-room--insert-event event))
 
+(dolist (type (append ematrix-poll-start-types ematrix-poll-response-types ematrix-poll-end-types))
+  (setf (alist-get type ematrix-room-event-fns nil nil #'string=) #'ematrix-poll-handle-event))
+
 (defun ematrix-room--format-create-event (event room session)
   "Return the creation EVENT of ROOM on SESSION formatted, linking its predecessor."
   (pcase-let* (((cl-struct ematrix-event sender content) event)
@@ -4800,6 +4805,8 @@ Formats according to `ematrix-room-message-format-spec', which see."
              (ematrix-room--format-canonical-alias-event event room session))
             ("m.room.create"
              (ematrix-room--format-create-event event room session))
+            ((pred (lambda (type) (member type ematrix-poll-start-types)))
+             (ematrix-room-wrap-prefix (ematrix-poll-format event room session)))
             ("m.room.tombstone"
              (ematrix-room--format-tombstone-event event room session))
             (_ (ematrix-room-wrap-prefix
@@ -7480,6 +7487,7 @@ For use in `completion-at-point-functions'."
               ("s e" "Send emote" ematrix-room-send-emote)
               ("s f" "Send file" ematrix-room-send-file)
               ("s i" "Send image" ematrix-room-send-image)
+              ("s p" "Send poll" ematrix-poll-create)
               ("D" "Download event media" ematrix-room-download-file)]
              ["Users"
               ("u RET" "Send direct message" ematrix-send-direct-message)
