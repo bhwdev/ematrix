@@ -5322,6 +5322,70 @@ match non-empty names at word boundaries in the plain-text body."
 (defvar-local ematrix-room-compose-buffer nil
   "Non-nil in buffers that are composing a message to a room.")
 
+(defcustom ematrix-room-drafts-file (locate-user-emacs-file "ematrix-drafts.eld")
+  "File keeping unsent messages, by account, room and thread.
+A compose buffer killed without sending, or open when Emacs exits,
+leaves its message there; composing in the same room brings it
+back.  The file is readable by its owner only.  When nil, drafts
+are not kept."
+  :type '(choice (const :tag "Do not keep drafts" nil) file))
+
+(defvar-local ematrix-room--compose-sent nil
+  "Non-nil when the compose buffer's message has been sent.")
+
+(defun ematrix-room--draft-key (room session thread-root)
+  "Return the key of the draft for ROOM on SESSION, in THREAD-ROOT if any."
+  (list (ematrix-user-id (ematrix-session-user session)) (ematrix-room-id room) thread-root))
+
+(defun ematrix-room--read-drafts ()
+  "Return the drafts alist from `ematrix-room-drafts-file'."
+  (when (and ematrix-room-drafts-file (file-readable-p ematrix-room-drafts-file))
+    (with-temp-buffer
+      (insert-file-contents ematrix-room-drafts-file)
+      (ignore-errors (read (current-buffer))))))
+
+(defun ematrix-room--write-drafts (drafts)
+  "Write DRAFTS to `ematrix-room-drafts-file', readable by its owner only."
+  (when ematrix-room-drafts-file
+    (let ((print-length nil) (print-level nil))
+      (with-file-modes #o600
+        (with-temp-file ematrix-room-drafts-file
+          (prin1 drafts (current-buffer))))
+      (set-file-modes ematrix-room-drafts-file #o600))))
+
+(defun ematrix-room--draft (room session thread-root)
+  "Return the draft for ROOM on SESSION in THREAD-ROOT, or nil."
+  (alist-get (ematrix-room--draft-key room session thread-root)
+             (ematrix-room--read-drafts) nil nil #'equal))
+
+(defun ematrix-room--set-draft (room session thread-root text)
+  "Keep TEXT as the draft for ROOM on SESSION in THREAD-ROOT (forget it if empty)."
+  (when ematrix-room-drafts-file
+    (let ((drafts (ematrix-room--read-drafts))
+          (key (ematrix-room--draft-key room session thread-root)))
+      (setf (alist-get key drafts nil 'remove #'equal)
+            (unless (string-empty-p (or text "")) text))
+      (ematrix-room--write-drafts drafts))))
+
+(defun ematrix-room--compose-keep-draft ()
+  "Keep the current compose buffer's unsent message as a draft.
+For `kill-buffer-hook' of compose buffers, and `kill-emacs-hook'."
+  (when (and (bound-and-true-p ematrix-room-compose-buffer)
+             ematrix-room ematrix-session
+             (not ematrix-room--compose-sent)
+             ;; Edits are of messages already sent.
+             (not ematrix-room-editing-event))
+    (ematrix-room--set-draft ematrix-room ematrix-session ematrix-thread-root
+                             (ematrix-room-compose-buffer-string-trimmed))))
+
+(defun ematrix-room--keep-all-drafts ()
+  "Keep the messages of every compose buffer as drafts.  For `kill-emacs-hook'."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (ignore-errors (ematrix-room--compose-keep-draft)))))
+
+(add-hook 'kill-emacs-hook #'ematrix-room--keep-all-drafts)
+
 (cl-defun ematrix-room-compose-message (room session &key body)
   "Compose a message to ROOM on SESSION.
 Interactively, with prefix, prompt for room and session,
@@ -5337,8 +5401,12 @@ message contents."
       (ematrix-room-init-compose-buffer room session)
       (setf ematrix-room-send-message-filter send-message-filter)
       ;; TODO: Make mode configurable.
-      (when body
-        (insert body))
+      (if body
+          (insert body)
+        (unless ematrix-room-editing-event
+          (when-let* ((draft (ematrix-room--draft room session ematrix-thread-root)))
+            (insert draft)
+            (message "Draft restored"))))
 
       ;; FIXME: Inexplicably, this doesn't do anything, so we comment it out for now.
       ;; (add-function :override (local 'org-mode)
@@ -5459,6 +5527,9 @@ To be called from a minibuffer opened from
         (editing-event ematrix-room-editing-event)
         (room ematrix-room)
         (session ematrix-session))
+    (setf ematrix-room--compose-sent t)
+    (unless editing-event
+      (ematrix-room--set-draft room session ematrix-thread-root nil))
     (ematrix-room-compose-buffer-quit-restore-window)
     (ematrix-view-room room session)
     (add-to-history 'ematrix-room-message-history body)
@@ -5548,6 +5619,7 @@ a copy of the local keymap, and sets `header-line-format'."
   (setq-local ematrix-room-editing-event ematrix-room-editing-event)
   (setq-local ematrix-thread-root ematrix-thread-root)
   (setf ematrix-room-compose-buffer t)
+  (add-hook 'kill-buffer-hook #'ematrix-room--compose-keep-draft nil t)
   (setq-local completion-at-point-functions
               (append '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point)
                       completion-at-point-functions))

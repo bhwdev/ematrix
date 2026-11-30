@@ -377,6 +377,36 @@
                     (lambda () (ematrix-room-mark-read room (make-ematrix-session) :read-event event)))))
         (should (equal "rooms/%21r%3Ax.org/receipt/m.read/%24e" endpoint))))))
 
+(ert-deftest ematrix-room-drafts ()
+  (let* ((ematrix-room-drafts-file (make-temp-file "ematrix-drafts"))
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room"))
+         (ematrix-room-compose-buffer-display-action '(display-buffer-same-window)))
+    (unwind-protect
+        (progn
+          (delete-file ematrix-room-drafts-file)
+          ;; An unsent message is kept when its buffer is killed ...
+          (let ((ematrix-room room) (ematrix-session session))
+            (ematrix-room-compose-message room session))
+          (insert "half-written")
+          (kill-buffer)
+          (should (equal "half-written" (ematrix-room--draft room session nil)))
+          (should (= #o600 (file-modes ematrix-room-drafts-file)))
+          ;; ... and comes back when composing in the room again.
+          (let ((ematrix-room room) (ematrix-session session))
+            (ematrix-room-compose-message room session))
+          (should (equal "half-written" (buffer-string)))
+          ;; Sending forgets it.
+          (cl-letf (((symbol-function 'ematrix-view-room) #'ignore))
+            (ematrix-room-compose-send-prepare))
+          (should-not (ematrix-room--draft room session nil))
+          ;; Drafts are per thread too.
+          (ematrix-room--set-draft room session "$root" "in thread")
+          (should-not (ematrix-room--draft room session nil))
+          (should (equal "in thread" (ematrix-room--draft room session "$root"))))
+      (when (file-exists-p ematrix-room-drafts-file)
+        (delete-file ematrix-room-drafts-file)))))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here
