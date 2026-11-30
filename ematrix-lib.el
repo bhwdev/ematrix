@@ -1441,6 +1441,76 @@ links."
              do (setf code-p (not code-p)))
     (and marked-p (apply #'concat (nreverse out)))))
 
+;;;;; Faces as HTML
+
+(defun ematrix--face-attribute (face attribute)
+  "Return the value of ATTRIBUTE in FACE (a `face' property value), or nil."
+  (cond ((or (null face) (eq face 'default)) nil)
+        ((keywordp (car-safe face)) (plist-get face attribute))
+        ((symbolp face)
+         (let ((value (and (facep face) (face-attribute face attribute nil t))))
+           (unless (eq value 'unspecified) value)))
+        ((listp face)
+         (cl-loop for face in face
+                  thereis (ematrix--face-attribute face attribute)))))
+
+(defun ematrix--color-hex (color)
+  "Return COLOR (a name or #rrggbb) as \"#rrggbb\", or nil."
+  (cond ((not (stringp color)) nil)
+        ((string-match-p (rx bos "#" (= 6 hex) eos) color) (downcase color))
+        ((when-let* ((values (ignore-errors (color-values color))))
+           (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (/ v 257)) values))))))
+
+(defun ematrix--face-html (face text)
+  "Return HTML-escaped TEXT in tags showing FACE (spec-allowed ones only)."
+  (let* ((color (ematrix--color-hex (ematrix--face-attribute face :foreground)))
+         (weight (ematrix--face-attribute face :weight))
+         (slant (ematrix--face-attribute face :slant))
+         (html (ematrix--xml-escape-string text)))
+    (when color
+      (setf html (format "<span data-mx-color=\"%s\">%s</span>" color html)))
+    (when (memq weight '(bold semi-bold extra-bold ultra-bold))
+      (setf html (format "<strong>%s</strong>" html)))
+    (when (memq slant '(italic oblique))
+      (setf html (format "<em>%s</em>" html)))
+    html))
+
+(defun ematrix--faces-html (text property)
+  "Return TEXT as HTML showing the faces in its PROPERTY, or nil if it has none.
+Lines with such faces (yanked code, say) are kept as they are, in
+<pre><code> blocks; the other lines are text."
+  (let ((lines (split-string text "\n")) (blocks nil))
+    (cl-flet ((styled-p (line)
+                (cl-loop for i below (length line)
+                         thereis (get-text-property i property line))))
+      (when (cl-some #'styled-p lines)
+        ;; Group consecutive lines into (STYLED-P . LINES) blocks.
+        (dolist (line lines)
+          (let ((styled (styled-p line)))
+            (if (and blocks (eq styled (caar blocks)))
+                (push line (cdar blocks))
+              (push (list styled line) blocks))))
+        (mapconcat
+         (pcase-lambda (`(,styled . ,lines))
+           (let ((lines (reverse lines)))
+             (if styled
+                 (format "<pre><code>%s</code></pre>"
+                         (mapconcat
+                          (lambda (line)
+                            (let ((pos 0) (out nil))
+                              (while (< pos (length line))
+                                (let ((next (next-single-property-change pos property line
+                                                                         (length line))))
+                                  (push (ematrix--face-html (get-text-property pos property line)
+                                                            (substring-no-properties line pos next))
+                                        out)
+                                  (setf pos next)))
+                              (apply #'concat (nreverse out))))
+                          lines "\n"))
+               (mapconcat (lambda (line) (ematrix--xml-escape-string (substring-no-properties line)))
+                          lines "<br />"))))
+         (nreverse blocks) "")))))
+
 ;;;;; Bridges
 
 (defcustom ematrix-plain-bridges '("telegram")

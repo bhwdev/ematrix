@@ -219,6 +219,38 @@
           (kill-buffer buffer)))
       (delete-directory dir t))))
 
+(ert-deftest ematrix-faces-html ()
+  (let ((code (concat (propertize "(defun" 'ematrix-face '(:foreground "#AA0000" :weight bold))
+                      " f () "
+                      (propertize "\"<x>\"" 'ematrix-face '(:foreground "#00aa00" :slant italic))
+                      ")\n  nil")))
+    (should-not (ematrix--faces-html "plain\ntext" 'ematrix-face))
+    (should (equal (concat "Look:<pre><code>"
+                           "<strong><span data-mx-color=\"#aa0000\">(defun</span></strong> f () "
+                           "<em><span data-mx-color=\"#00aa00\">&quot;&lt;x&gt;&quot;</span></em>)"
+                           "</code></pre>  nil<br />end")
+                   ;; The second line has no faces: it is text.
+                   (ematrix--faces-html (concat "Look:\n" code "\nend") 'ematrix-face)))))
+
+(ert-deftest ematrix-yank-keeps-faces ()
+  (let* ((yanked (concat (propertize "red" 'face '(:foreground "#ff0000")) " "
+                         (propertize "background only" 'face '(:background "#ffff00"))))
+         (kept (ematrix-room--yank-keep-faces yanked)))
+    (should (equal '(:foreground "#ff0000") (get-text-property 0 'ematrix-face kept)))
+    (should (equal '(:foreground "#ff0000") (get-text-property 0 'font-lock-face kept)))
+    ;; Faces that show nothing sendable are not kept.
+    (should-not (get-text-property 5 'ematrix-face kept))
+    (let ((ematrix-room-yank-faces nil))
+      (should-not (get-text-property 0 'ematrix-face (ematrix-room--yank-keep-faces yanked))))
+    ;; Yanked into a compose buffer: what is sent.
+    (with-temp-buffer
+      (insert "\n  ")
+      (let ((yank-transform-functions '(ematrix-room--yank-keep-faces)))
+        (insert-for-yank (concat "x " (propertize "red" 'face '(:foreground "#ff0000")))))
+      (insert "\n")
+      (should (equal "<pre><code>x <span data-mx-color=\"#ff0000\">red</span></code></pre>"
+                     (ematrix-room--compose-faces-html))))))
+
 (provide 'ematrix-compose-tests)
 
 ;;; ematrix-compose-tests.el ends here

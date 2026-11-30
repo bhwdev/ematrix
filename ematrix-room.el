@@ -5923,26 +5923,65 @@ To be called from a minibuffer opened from
                       (skip-chars-backward " \t\r\n")
                       (point))))))
 
+(defcustom ematrix-room-yank-faces t
+  "Whether text yanked into compose buffers is sent with its faces.
+Its colors, bold and italic are sent as HTML, and its lines kept as
+they are (as code), as when yanking fontified code."
+  :type 'boolean
+  :group 'ematrix-room)
+
+(defun ematrix-room--yank-keep-faces (string)
+  "Return STRING with its faces kept for sending, per `ematrix-room-yank-faces'.
+They are moved to the `ematrix-face' property (which
+`ematrix--faces-html' reads), and shown with `font-lock-face' (which
+font-lock leaves alone).  For `yank-transform-functions'."
+  (if (not ematrix-room-yank-faces)
+      string
+    (let ((string (copy-sequence string)) (pos 0))
+      (while (< pos (length string))
+        (let ((next (next-single-property-change pos 'face string (length string)))
+              (face (get-text-property pos 'face string)))
+          (when (and face (or (ematrix--face-attribute face :foreground)
+                              (ematrix--face-attribute face :weight)
+                              (ematrix--face-attribute face :slant)))
+            (add-text-properties pos next (list 'ematrix-face face 'font-lock-face face) string))
+          (setf pos next)))
+      string)))
+
+(defun ematrix-room--compose-faces-html ()
+  "Return the current compose buffer's yanked faces as HTML, or nil."
+  (when ematrix-room-yank-faces
+    (save-excursion
+      (goto-char (point-min))
+      (skip-chars-forward " \t\r\n")
+      (let ((start (point)))
+        (goto-char (point-max))
+        (skip-chars-backward " \t\r\n")
+        (ematrix--faces-html (buffer-substring start (point)) 'ematrix-face)))))
+
 (defun ematrix-room-compose-send-prepare ()
   "Bindings for `ematrix-room-compose-send' and `ematrix-room-compose-send-direct'."
   (cl-assert ematrix-room-compose-buffer)
   (cl-assert ematrix-room) (cl-assert ematrix-session)
   ;; Capture the necessary values from the compose buffer before killing it and
   ;; switching back to the room buffer.  Return the values as a list.
-  (let ((body (ematrix-room-compose-buffer-string-trimmed))
-        (input-method current-input-method)
-        (send-message-filter ematrix-room-send-message-filter)
-        (replying-to-event ematrix-room-replying-to-event)
-        (editing-event ematrix-room-editing-event)
-        (room ematrix-room)
-        (session ematrix-session))
+  (let* ((body (ematrix-room-compose-buffer-string-trimmed))
+         (input-method current-input-method)
+         (formatted-body (ematrix-room--compose-faces-html))
+         ;; Yanked faces are the formatting then.
+         (send-message-filter (unless formatted-body ematrix-room-send-message-filter))
+         (replying-to-event ematrix-room-replying-to-event)
+         (editing-event ematrix-room-editing-event)
+         (room ematrix-room)
+         (session ematrix-session))
     (setf ematrix-room--compose-sent t)
     (unless editing-event
       (ematrix-room--set-draft room session ematrix-thread-root nil))
     (ematrix-room-compose-buffer-quit-restore-window)
     (ematrix-view-room room session)
     (add-to-history 'ematrix-room-message-history body)
-    (list body input-method send-message-filter replying-to-event editing-event room session)))
+    (list body input-method send-message-filter replying-to-event editing-event room session
+          formatted-body)))
 
 (defun ematrix-room-compose-send ()
   "Prompt to send the current compose buffer's contents.
@@ -5950,9 +5989,10 @@ To be called from an `ematrix-room-compose' buffer.
 See also `ematrix-room-compose-send-direct'."
   (interactive)
   (cl-destructuring-bind (body input-method send-message-filter
-                               replying-to-event editing-event room session)
+                               replying-to-event editing-event room session formatted-body)
       (ematrix-room-compose-send-prepare)
     (let* ((prompt (format "Send message (%s): " (ematrix-room-display-name room)))
+           (original body)
            (current-input-method input-method) ; Bind around read-string call.
            (ematrix-room-send-message-filter send-message-filter)
            (body (if (or editing-event replying-to-event)
@@ -5970,6 +6010,8 @@ See also `ematrix-room-compose-send-direct'."
                                    room session body)
         (ematrix-room-send-message room session
                                  :body body
+                                 ;; Unless the body was changed in the minibuffer.
+                                 :formatted-body (when (equal body original) formatted-body)
                                  :replying-to-event (and replying-to-event
                                                          (ematrix--original-event-for
                                                           replying-to-event session)))))))
@@ -5980,7 +6022,7 @@ To be called from an `ematrix-room-compose' buffer.
 See also `ematrix-room-compose-send'."
   (interactive)
   (cl-destructuring-bind (body _input-method send-message-filter
-                               replying-to-event editing-event room session)
+                               replying-to-event editing-event room session formatted-body)
       (ematrix-room-compose-send-prepare)
     (let ((ematrix-room-send-message-filter send-message-filter))
       (if editing-event
@@ -5988,6 +6030,7 @@ See also `ematrix-room-compose-send'."
                                    room session body)
         (ematrix-room-send-message room session
                                  :body body
+                                 :formatted-body formatted-body
                                  :replying-to-event (and replying-to-event
                                                          (ematrix--original-event-for
                                                           replying-to-event session)))))))
@@ -6077,7 +6120,9 @@ a copy of the local keymap, and sets `header-line-format'."
               dabbrev-friend-buffer-function #'ematrix-room-mode-p)
   (setq-local yank-excluded-properties
               (append '(line-prefix wrap-prefix)
-                      (default-value 'yank-excluded-properties)))
+                      ;; Yanked faces are shown with `font-lock-face'.
+                      (remq 'font-lock-face (default-value 'yank-excluded-properties))))
+  (add-hook 'yank-transform-functions #'ematrix-room--yank-keep-faces nil t)
   (add-hook 'isearch-mode-hook 'ematrix-room-compose-history-isearch-setup nil t)
   ;; FIXME: Compose with local map?
   (use-local-map (if (current-local-map)
