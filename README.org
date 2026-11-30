@@ -177,23 +177,43 @@ Note that if global minor mode ~ematrix-room-self-insert-mode~ is enabled (by de
 + Send emote: ~s e~
 + Send file: ~s f~
 + Send image: ~s i~
++ Send poll: ~s p~
++ Edit your last message: ~E~
++ Forward message: ~f~
++ Pin/unpin message: ~^~
++ Show edit history: ~=~
++ View thread: ~t~
++ Retry/discard an unsent message: ~S~ / ~K~
++ Reveal what a redacted message said: ~X~
++ Copy URL at point / link to message: ~w~ / ~W~
++ Open media with another program: ~o~
 + View event source: ~v~
-+ Complete members and rooms at point: ~C-M-i~ (standard ~completion-at-point~ command).  (Type an ~@~ prefix for a member mention, a ~#~ prefix for a room alias, or a ~!~ prefix for a room ID.)
++ Complete members and rooms at point: ~C-M-i~ (standard ~completion-at-point~ command).  (Type an ~@~ prefix for a member mention, a ~#~ prefix for a room alias, or a ~!~ prefix for a room ID.)  Typing ~@~ at the start of a word offers mentions by itself.
++ In compose buffers: preview ~C-c C-p~, attach a file ~C-c C-a~, attach files picked in dired ~C-c C-d~.
 
 *Images*
 
 + Toggle scale of image (between fit-to-window and thumbnail): ~mouse-1~
-+ Show image in new buffer at full size: ~double-mouse-1~
++ View image (~n~ / ~p~ the room's next/previous images, ~+~ / ~-~ / ~0~ zoom): ~RET~ / ~double-mouse-1~
 
 *Users*
 
 + Send direct message: ~u RET~
 + Invite user: ~u i~
 + Ignore user: ~u I~
++ View sender's avatar (with prefix, the room's): ~u a~
++ Kick / ban / unban: ~a k~ / ~a b~ / ~a B~
++ Report content: ~a r~
 
 *Room*
 
 + Occur search in room: ~M-s o~
++ Search all rooms: ~M-s s~
++ Room page (overview: settings, pinned messages, receipts, moderation): ~r o~
++ Diagnose (for bug reports): ~r D~
++ Toggle images / formatting / avatar (with prefix, in all rooms): ~r i~ / ~r h~ / ~r a~
++ Toggle trust marks: ~T~
++ Set name / avatar: ~r E~ / ~r A~
 + List members: ~r m~
 + Set topic: ~r t~
 + Set message format: ~r f~
@@ -221,6 +241,12 @@ Note that if global minor mode ~ematrix-room-self-insert-mode~ is enabled (by de
 
 + Kill room's buffer: ~k~
 + Toggle room's membership in a space: ~s~
++ Mark read: ~r~
++ Next room mentioning you: ~@~
++ Join / leave / new room: ~J~ / ~K~ / ~N~
++ Filter by account / direct chats / name / unread, or show all: ~/ a~ / ~/ d~ / ~/ n~ / ~/ u~ / ~/ /~
++ Narrow room rail: ~w~
++ Options and commands: ~?~
 
 *** Directory buffers
 
@@ -267,7 +293,7 @@ Emacs may not display certain symbols and emojis well by default.  Based on [[ht
 
 Ematrix sends every request through a local proxy, =ematrix-e2ee=, built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]]: it decrypts what ematrix receives and encrypts what it sends, in encrypted rooms and their attachments.  ~ematrix-connect~ starts it, after getting it the first time (a prebuilt binary, checked against the release's checksums, or one built with cargo from this package's =e2ee/= directory), and stops it when the last session disconnects.
 
-After connecting, join your encrypted identity (cross-signing, key backup) with ~M-x ematrix-e2ee-bootstrap~, which asks for your recovery key, and optionally verify the device with ~M-x ematrix-e2ee-verify~.  ~M-x ematrix-e2ee-check~ tells what, if anything, is wrong.  See [[file:e2ee/README.org][e2ee/README.org]] for details.
+After connecting, join your encrypted identity (cross-signing, key backup) with ~M-x ematrix-recovery-restore~ (or ~ematrix-e2ee-bootstrap~), which asks for your recovery key, or verify the device from another of yours with ~M-x ematrix-verify~.  An account without an encrypted identity yet is offered to set one up (~M-x ematrix-recovery-enable~: cross-signing, a key backup, and a recovery key to keep); ~M-x ematrix-recovery-disable~ turns the key backup off.  ~M-x ematrix-e2ee-check~ tells what, if anything, is wrong.  See [[file:e2ee/README.org][e2ee/README.org]] for details.
 
 * Changelog
 :PROPERTIES:
@@ -289,6 +315,15 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 + End-to-end encryption is always on: encrypted rooms, attachments (and their thumbnails), cross-signing (~ematrix-e2ee-bootstrap~), emoji verification (~ematrix-e2ee-verify~), key backup; room keys are shared with invited members too, unless the room's history is for joined members only.
 + Spoilers: received spoilers are hidden until revealed, and Org compose buffers can send them with ~[[ematrix-spoiler:REASON][text]]~ links.  ([[https://github.com/alphapapa/ement.el/pull/357][ement.el#357]], by coopi.)
 + Option ~ematrix-room-list-auto-update-delay~: room list updates are debounced, and deferred while the list is not displayed.
++ Features found in [[https://github.com/aard-fi/elneo][elneo]] (plan.md, Phase 5):
+  - Sending :: local echo (⏱/✗, retry ~S~, discard ~K~); drafts kept per room and thread, across restarts; replies quote what they reply to and send no reply fallbacks (MSC2781); intentional mentions (MSC3952), with ~@~ completion and ~@room~; light markup (~ematrix-room-send-light-markup-filter~); a preview of the message as it will be sent; plain text in rooms bridged to networks in ~ematrix-plain-bridges~; yanked text sent with its faces (~ematrix-room-yank-faces~); edit the last message, forward, send region as code; polls (MSC3381); attachment tags (~[image: PATH]~) and a dired picker; captions (MSC2530); shrinking images (~ematrix-room-shrink-images~); sending files from dired, file buffers and image-dired; encrypted new rooms and direct chats; pinning.
+  - Display :: threads (~t~); trust marks on encrypted messages; images in HTML bodies and custom emotes; image reactions; stickers; locations; video thumbnails; voice messages; edit history; revealing redacted messages, with an optional history (~ematrix-redaction-history~); others' read receipts on your messages (~ematrix-room-read-marks~); per-room display toggles; an image viewer and an avatar viewer; a disk media cache (~ematrix-media-cache-directory~); screenshot mode (~ematrix-anon-mode~).
+  - Rooms :: a room's page (~ematrix-room-overview~) with actions its power levels allow, pinned messages and receipts; room upgrades linked both ways, and no sending to replaced rooms; moderation commands; room names and avatars; joining through servers (~via~); space pages with further pages.
+  - Room list :: latest messages; filters; a narrow rail; options menu; click policy; mark read; next mention; join/leave.
+  - Accounts :: an account page (profile, devices, deleting devices with the password, logging out); ~ematrix-forget-account~; ~ematrix-health~ (the proxy and each account's syncing); ~ematrix-mode-line-mode~ (unread, mentions, accounts that cannot sync); emoji verification in a buffer (~ematrix-verify~); recovery (~ematrix-recovery-enable~, ~-restore~, ~-disable~), offered at an account's first sync when it has no cross-signing, and a "Verify" row in the room list for unverified devices.
+  - Notifications :: none for rooms in view; room notification settings respected (mentions-only rooms notify for mentions); ~alert.el~ backend; closed when read on another device; private read receipts (~ematrix-room-read-receipts~); read receipts that follow point (~ematrix-room-read-style~).
+  - Links :: ~matrix:~ URIs and matrix.to links open in Ematrix (rooms, messages, users' direct chats), and Org ~matrix:~ links (~org-store-link~ in a room).
+  - Other :: search all rooms (~ematrix-search~, after ement.el#356); ~ematrix-room-diagnose~.
 
 *Changes*
 + Edits only replace a message if valid per the spec (same sender and type, etc.), and in encrypted rooms only encrypted edits replace encrypted messages.
@@ -314,6 +349,11 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 + Plain-text messages use the same variable-pitch face as HTML ones with ~ematrix-room-use-variable-pitch~.  (After [[https://github.com/alphapapa/ement.el/pull/307][ement.el#307]], by Phil Sainty.)
 + Alias prompts of ~ematrix-create-room~ and ~ematrix-create-space~ show the session's server.  (After [[https://github.com/alphapapa/ement.el/pull/64][ement.el#64]], by rayes0.)
 + Saving sessions to an encrypted =.gpg= file does not prompt for recipients each time.  ([[https://github.com/alphapapa/ement.el/pull/151][ement.el#151]], by David Wilson.)
++ Redactions in room versions 11 and later are applied.
++ After a restart, the E2EE proxy resumes backing up room keys; new room keys are backed up right after sending, not at the next sync.
++ Logging out deletes the device's keys in the E2EE proxy.
++ A matrix.to link to a joined room other than the current one opens that room.
++ Files from clients that send no file name show their name.
 + Documented the ~%o~ message format spec.  ([[https://github.com/alphapapa/ement.el/pull/308][ement.el#308]], by Phil Sainty.)
 
 * Development
