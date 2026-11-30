@@ -39,7 +39,7 @@
 (declare-function ematrix--sessions-to-save "ematrix")
 (declare-function ematrix-e2ee--admin-request "ematrix-e2ee")
 (declare-function ematrix-e2ee-bootstrap "ematrix-e2ee")
-(declare-function ematrix-e2ee-verify "ematrix-e2ee")
+(declare-function ematrix-verify "ematrix-verify")
 (declare-function ematrix-e2ee-check "ematrix-e2ee")
 (defvar ematrix--saved-sessions)
 (defvar ematrix-save-sessions)
@@ -142,7 +142,7 @@
                                      (lambda () (call-interactively #'ematrix-e2ee-bootstrap)))
             " "
             (ematrix-account--button "Verify this device"
-                                     (lambda () (call-interactively #'ematrix-e2ee-verify)))
+                                     (lambda () (ematrix-verify session)))
             " "
             (ematrix-account--button "Check encryption"
                                      (lambda () (call-interactively #'ematrix-e2ee-check)))
