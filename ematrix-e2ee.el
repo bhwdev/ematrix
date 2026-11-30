@@ -431,7 +431,7 @@ its checksum matches the release's SHA256SUMS."
 (defun ematrix-e2ee--checkout ()
   "Return the proxy's source tree in this package, if it is of this version.
 That is the e2ee/ directory of a package installed from Git
-(package-vc, straight, elpaca)."
+\(package-vc, straight, elpaca)."
   (when-let* ((library (locate-library "ematrix-e2ee.el"))
               (directory (expand-file-name
                           "e2ee/" (file-name-directory (file-truename library))))

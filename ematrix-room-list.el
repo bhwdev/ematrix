@@ -950,7 +950,7 @@ regexp matched against rooms' names), or `unread'.")
 ;;;; Clicking
 
 (defcustom ematrix-room-list-click-action 'open
-  "What clicking (mouse-1) on a room in the room list does.
+  "What clicking on a room in the room list does.
 `open' opens it (like RET); `double': a double click opens it, a
 click moves point; `point': a click moves point (RET opens)."
   :type '(choice (const :tag "Click opens the room" open)

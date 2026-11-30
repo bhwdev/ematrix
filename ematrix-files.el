@@ -17,7 +17,7 @@
 
 ;;; Commentary:
 
-;; Sending files to a room from elsewhere: the marked files of a dired
+;; Sending files to a room from elsewhere: the marked files of a Dired
 ;; buffer (`ematrix-dired-send-files'), the file of the current buffer
 ;; (`ematrix-send-buffer-file'), the image at point in image-dired
 ;; (`ematrix-image-dired-send').  They go to the room whose buffer was
@@ -48,7 +48,7 @@ then the one chosen."
 
 ;;;###autoload
 (defun ematrix-dired-send-files (files room session)
-  "Send FILES (the marked files, in dired) to ROOM on SESSION.
+  "Send FILES (the marked files, in Dired) to ROOM on SESSION.
 ROOM is the room whose buffer was shown last, or with prefix, the
 one asked for."
   (interactive (cons (dired-get-marked-files nil nil nil nil t)
@@ -69,7 +69,7 @@ one asked for."
 
 ;;;###autoload
 (defun ematrix-image-dired-send (file room session)
-  "Send FILE (the image at point, in image-dired) to ROOM on SESSION.
+  "Send FILE (the image at point, in `image-dired') to ROOM on SESSION.
 ROOM is the room whose buffer was shown last, or with prefix, the
 one asked for."
   (interactive (cons (or (image-dired-original-file-name) (user-error "No image at point"))
@@ -79,7 +79,7 @@ one asked for."
 ;;;; Picking attachments in dired
 
 (defvar-local ematrix-dired-attach--target nil
-  "The buffer whose message the files marked in this dired buffer are attached to.")
+  "The buffer whose message the files marked in this Dired buffer are attached to.")
 
 (defvar ematrix-dired-attach-mode-map
   (let ((map (make-sparse-keymap)))
@@ -88,13 +88,13 @@ one asked for."
   "Keymap for `ematrix-dired-attach-mode'.")
 
 (define-minor-mode ematrix-dired-attach-mode
-  "Attach the files marked in this dired buffer to a message being written.
+  "Attach the files marked in this Dired buffer to a message being written.
 \\<ematrix-dired-attach-mode-map>\\[ematrix-dired-attach-marked]: attach them, and go back to the message."
   :lighter " Attach")
 
 ;;;###autoload
 (defun ematrix-room-attach-dired (directory)
-  "Pick files in DIRECTORY with dired, to attach to the message being written.
+  "Pick files in DIRECTORY with Dired, to attach to the message being written.
 Mark them, then press \\<ematrix-dired-attach-mode-map>\\[ematrix-dired-attach-marked] \
 to insert their attachment tags."
   (interactive (list (read-directory-name "Pick files in: " nil nil t)))
@@ -107,7 +107,7 @@ to insert their attachment tags."
 to attach them"))))
 
 (defun ematrix-dired-attach-marked (files)
-  "Attach FILES (the marked ones) to the message this dired buffer picks for."
+  "Attach FILES (the marked ones) to the message this Dired buffer picks for."
   (interactive (list (dired-get-marked-files nil nil nil nil t)))
   (let ((target ematrix-dired-attach--target))
     (unless (buffer-live-p target)

@@ -2388,7 +2388,7 @@ seconds, etc."
   (expand-file-name "ematrix/media" (or (getenv "XDG_CACHE_HOME") "~/.cache"))
   "Directory media are kept in once fetched, or nil to keep none.
 They are kept as they are shown: decrypted, for encrypted rooms'
-(the directory, and the files, only the user can read)."
+\(the directory, and the files, only the user can read)."
   :type '(choice (const :tag "Keep none" nil) directory)
   :group 'ematrix)
 
@@ -2449,7 +2449,7 @@ They are kept as they are shown: decrypted, for encrypted rooms'
 
 ;;;###autoload
 (defun ematrix-media-cache-dired ()
-  "Show the media kept (`ematrix-media-cache-directory') in dired."
+  "Show the media kept (`ematrix-media-cache-directory') in Dired."
   (interactive)
   (unless (and ematrix-media-cache-directory (file-directory-p ematrix-media-cache-directory))
     (user-error "No media kept"))

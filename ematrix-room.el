@@ -557,7 +557,7 @@ this one automatically."
   "Whether others see how far you have read rooms.
 `public': read receipts (\"m.read\") others can see.  `private':
 private ones (\"m.read.private\"), which only your own devices see
-(they still clear notifications)."
+\(they still clear notifications)."
   :type '(choice (const :tag "Public" public)
                  (const :tag "Private" private)))
 
