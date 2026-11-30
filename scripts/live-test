@@ -39,10 +39,12 @@ rc_invites:
 """
 open(path, "w").write(s)
 PY
-guix shell synapse -- python3 -m synapse.app.homeserver --config-path hs/homeserver.yaml \
+# In a process group of its own, so that stopping it stops Synapse too, not
+# only the guix shell around it (which left Synapse holding the port).
+setsid guix shell synapse -- python3 -m synapse.app.homeserver --config-path hs/homeserver.yaml \
   >hs/stdout.log 2>&1 &
 synapse=$!
-trap 'kill $synapse 2>/dev/null || true' EXIT INT TERM
+trap 'kill -- -$synapse 2>/dev/null || kill $synapse 2>/dev/null || true' EXIT INT TERM
 for i in $(seq 1 120); do
   if curl -fsS "http://127.0.0.1:$port/_matrix/client/versions" >/dev/null 2>&1; then break; fi
   sleep 0.5

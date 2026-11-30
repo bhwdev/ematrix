@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'ematrix)
+(require 'ematrix-recovery)
 
 (defun ematrix-live--wait (what seconds predicate)
   "Wait up to SECONDS for PREDICATE to return non-nil; return it, or fail with WHAT."
@@ -116,6 +117,40 @@
                                'put '((msgtype . "m.text") (body . "hello, Alice")))
         (ematrix-live--wait "Alice received Bob's message, decrypted" 60
                             (lambda () (ematrix-live--received alice room-id "hello, Alice")))
+        ;; Recovery on a real homeserver: cross-signing (Synapse asks for
+        ;; the password, or not, for a first upload), a key backup, secret
+        ;; storage.
+        (let ((answer (ematrix-recovery--request 'post "recovery/enable" "@alice:localhost")))
+          (when (eql 401 (car answer))
+            (message "LIVE: the homeserver asks for the password")
+            (setf answer (ematrix-recovery--request
+                          'post "recovery/enable" "@alice:localhost"
+                          `((auth (type . "m.login.password")
+                                  (identifier (type . "m.id.user") (user . "@alice:localhost"))
+                                  (password . "alicepw")
+                                  (session . ,(alist-get 'session (cdr answer))))))))
+          (unless (eql 200 (car answer))
+            (error "Recovery not set up: %S" answer))
+          (message "LIVE: recovery set up (backup %s)" (alist-get 'backup_version (cdr answer))))
+        (let ((state (ematrix-recovery-state "@alice:localhost")))
+          (unless (and (alist-get 'identity state) (alist-get 'private_keys state)
+                       (alist-get 'secret_storage state) (alist-get 'backup_key state))
+            (error "Recovery state: %S" state))
+          (message "LIVE: recovery state is complete"))
+        ;; Alice's room key goes to the backup.
+        (ematrix-live--request alice (format "rooms/%s/send/m.room.message/live3"
+                                             (url-hexify-string room-id))
+                               'put '((msgtype . "m.text") (body . "backed up")))
+        (ematrix-live--wait "Alice's room keys are backed up" 30
+                            (lambda ()
+                              (let ((count nil))
+                                (ematrix-api alice "room_keys/version" :version "v3"
+                                  :then (lambda (data) (setf count (alist-get 'count data))))
+                                (sleep-for 0.5)
+                                (and count (> count 0)))))
+        (pcase (ematrix-recovery--request 'post "recovery/disable" "@alice:localhost")
+          (`(200 . ,_) (message "LIVE: recovery turned off"))
+          (answer (error "Recovery not turned off: %S" answer)))
         (ematrix-disconnect (list alice bob))
         (message "LIVE: PASSED")
         (kill-emacs 0))

@@ -276,7 +276,7 @@ async fn debug(
     query: &std::collections::HashMap<String, String>,
     body: &serde_json::Value,
 ) -> Result<Response, ProxyError> {
-    let user_id = query.get("user_id").map(|user| decode(user));
+    let user_id = query.get("user_id").cloned();
     let session = || resolve_session(state, user_id.as_deref());
     let answer = |result: anyhow::Result<serde_json::Value>| match result {
         Ok(value) => Json(value).into_response(),
@@ -297,7 +297,7 @@ async fn debug(
                 Err(response) => return Ok(*response),
             };
             let user = match query.get("user") {
-                Some(user) => match diagnose::parse_user(&decode(user)) {
+                Some(user) => match diagnose::parse_user(user) {
                     Ok(user) => user,
                     Err(e) => return bad_request(e.to_string()),
                 },
@@ -359,13 +359,16 @@ async fn debug(
     }
 }
 
+/// The query's parameters, percent-decoded (as clients encode them: a
+/// user ID's '@' and ':' among others). '+' stays '+': Matrix IDs may hold
+/// it, and no client here encodes spaces so.
 fn parse_query(query: Option<&str>) -> std::collections::HashMap<String, String> {
     query
         .unwrap_or_default()
         .split('&')
         .filter_map(|kv| {
             let (k, v) = kv.split_once('=')?;
-            Some((k.to_owned(), v.to_owned()))
+            Some((decode(k), decode(v)))
         })
         .collect()
 }
@@ -703,6 +706,15 @@ mod tests {
         assert_eq!(query["user_id"], "@a=b:example.org");
         assert_eq!(query["with_user"], "@c:example.org");
         assert_eq!(query.len(), 2);
+    }
+
+    #[test]
+    fn parse_query_decodes_values() {
+        let query = parse_query(Some(
+            "user_id=%40a%3Aexample.org&with_user=@b+c:example.org",
+        ));
+        assert_eq!(query["user_id"], "@a:example.org");
+        assert_eq!(query["with_user"], "@b+c:example.org");
     }
 
     #[test]
