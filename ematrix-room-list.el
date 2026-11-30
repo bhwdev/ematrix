@@ -33,6 +33,7 @@
 (require 'svg-lib)
 (require 'taxy)
 (require 'taxy-magit-section)
+(require 'transient)
 
 (require 'ematrix-lib)
 
@@ -90,7 +91,15 @@ Used for caching section visibility."
     (define-key map (kbd "RET") #'ematrix-room-list-RET)
     (define-key map (kbd "SPC") #'ematrix-room-list-next-unread)
     (define-key map [tab] #'ematrix-room-list-section-toggle)
-    (define-key map [mouse-1] (ematrix-room-list-define-mouse-command ematrix-room-list-RET))
+    (define-key map [mouse-1] #'ematrix-room-list-mouse-1)
+    (define-key map [double-mouse-1] #'ematrix-room-list-double-mouse-1)
+    (define-key map (kbd "/ a") #'ematrix-room-list-filter-account)
+    (define-key map (kbd "/ d") #'ematrix-room-list-filter-direct)
+    (define-key map (kbd "/ n") #'ematrix-room-list-filter-name)
+    (define-key map (kbd "/ u") #'ematrix-room-list-filter-unread)
+    (define-key map (kbd "/ /") #'ematrix-room-list-filter-clear)
+    (define-key map (kbd "w") #'ematrix-room-list-rail-toggle)
+    (define-key map (kbd "?") #'ematrix-room-list-transient)
     (define-key map [mouse-2] (ematrix-room-list-define-mouse-command ematrix-room-list-kill-buffer))
     (define-key map (kbd "k") #'ematrix-room-list-kill-buffer)
     (define-key map (kbd "r") #'ematrix-room-list-mark-read)
@@ -744,6 +753,7 @@ DISPLAY-BUFFER-ACTION is nil, the buffer is not displayed."
           (let* ((room-session-vectors
                   (cl-loop for (_id . session) in ematrix-sessions
                            append (cl-loop for room in (ematrix-session-rooms session)
+                                           when (ematrix-room-list--keep-p room session)
                                            collect (vector room session))))
                  (taxy (cl-macrolet ((first-item
                                        (pred) `(lambda (taxy)
@@ -863,6 +873,230 @@ left."
                               (side . ,side)
                               (window-parameters
 			       (no-delete-other-windows . t))))))
+
+;;;; Filters
+
+(defvar-local ematrix-room-list-filters nil
+  "The room list's filters: an alist of (KIND . VALUE).
+KIND is `account' (VALUE a user ID), `direct', `name' (VALUE a
+regexp matched against rooms' names), or `unread'.")
+
+(defun ematrix-room-list--keep-p (room session)
+  "Return non-nil if ROOM on SESSION passes the room list's filters."
+  (cl-loop for (kind . value) in ematrix-room-list-filters
+           always (pcase kind
+                    ('account (equal value (ematrix-user-id (ematrix-session-user session))))
+                    ('direct (ematrix--room-direct-p room session))
+                    ('name (string-match-p value (or (ematrix-room-display-name room)
+                                                     (ematrix--room-display-name room)
+                                                     "")))
+                    ('unread (ematrix--room-unread-p room session))
+                    (_ t))))
+
+(defun ematrix-room-list--filters-string ()
+  "Return the room list's filters, for its mode line."
+  (when ematrix-room-list-filters
+    (concat " ["
+            (mapconcat (pcase-lambda (`(,kind . ,value))
+                         (pcase kind
+                           ('account value) ('direct "direct") ('unread "unread")
+                           ('name (format "/%s/" value))))
+                       ematrix-room-list-filters " ")
+            "]")))
+
+(defun ematrix-room-list--set-filter (kind value)
+  "Set the room list's filter of KIND to VALUE (or remove it, if nil); show it again."
+  (unless (derived-mode-p 'ematrix-room-list-mode)
+    (user-error "Not in the room list"))
+  (setf (alist-get kind ematrix-room-list-filters nil 'remove) value)
+  (setq mode-line-process (ematrix-room-list--filters-string))
+  (ematrix-room-list-revert))
+
+(defun ematrix-room-list-filter-account (user-id)
+  "Show only the rooms of the account USER-ID (all, if empty)."
+  (interactive (list (completing-read "Show rooms of account (empty: all): "
+                                      (mapcar #'car ematrix-sessions) nil t)))
+  (ematrix-room-list--set-filter 'account (unless (string-empty-p user-id) user-id)))
+
+(defun ematrix-room-list-filter-direct ()
+  "Toggle showing only direct chats."
+  (interactive)
+  (ematrix-room-list--set-filter 'direct (not (alist-get 'direct ematrix-room-list-filters))))
+
+(defun ematrix-room-list-filter-unread ()
+  "Toggle showing only rooms with unread messages."
+  (interactive)
+  (ematrix-room-list--set-filter 'unread (not (alist-get 'unread ematrix-room-list-filters))))
+
+(defun ematrix-room-list-filter-name (regexp)
+  "Show only rooms whose names match REGEXP (all, if empty)."
+  (interactive (list (read-regexp "Show rooms whose names match (empty: all): ")))
+  (ematrix-room-list--set-filter 'name (unless (string-empty-p regexp) regexp)))
+
+(defun ematrix-room-list-filter-clear ()
+  "Show all rooms again."
+  (interactive)
+  (setq ematrix-room-list-filters nil)
+  (ematrix-room-list--set-filter 'name nil))
+
+;;;; Clicking
+
+(defcustom ematrix-room-list-click-action 'open
+  "What clicking (mouse-1) on a room in the room list does.
+`open' opens it (like RET); `double': a double click opens it, a
+click moves point; `point': a click moves point (RET opens)."
+  :type '(choice (const :tag "Click opens the room" open)
+                 (const :tag "Double-click opens the room" double)
+                 (const :tag "Click only moves point" point)))
+
+(defun ematrix-room-list-mouse-1 (event)
+  "Move point to EVENT; open its room, if `ematrix-room-list-click-action' says to."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (eq ematrix-room-list-click-action 'open)
+    (call-interactively #'ematrix-room-list-RET)))
+
+(defun ematrix-room-list-double-mouse-1 (event)
+  "Open the room at EVENT, if `ematrix-room-list-click-action' says to."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (eq ematrix-room-list-click-action 'double)
+    (call-interactively #'ematrix-room-list-RET)))
+
+;;;; Options
+
+(transient-define-prefix ematrix-room-list-transient ()
+  "Options and commands of the room list."
+  [["Filter"
+    ("/ a" "Account" ematrix-room-list-filter-account)
+    ("/ d" "Direct chats" ematrix-room-list-filter-direct)
+    ("/ n" "Name" ematrix-room-list-filter-name)
+    ("/ u" "Unread" ematrix-room-list-filter-unread)
+    ("/ /" "All rooms" ematrix-room-list-filter-clear)]
+   ["Move"
+    ("SPC" "Next unread" ematrix-room-list-next-unread)
+    ("@" "Next mention" ematrix-room-list-next-highlight)]
+   ["Rooms"
+    ("r" "Mark read" ematrix-room-list-mark-read)
+    ("J" "Join" ematrix-room-list-join)
+    ("K" "Leave" ematrix-room-list-leave)
+    ("N" "New room" ematrix-create-room)
+    ("k" "Kill buffer" ematrix-room-list-kill-buffer)]
+   ["View"
+    ("g" "Refresh" ematrix-room-list-revert)
+    ("w" "Rail (narrow list)" ematrix-room-list-rail-toggle)
+    ("h" "Connections" ematrix-health)]])
+
+(declare-function ematrix-health "ematrix-account")
+
+;;;; Rail
+
+(defcustom ematrix-room-list-rail-width 6
+  "Width (columns) of the room rail (`ematrix-room-list-rail-toggle')."
+  :type 'natnum)
+
+(defconst ematrix-room-list--rail-buffer-name "*Ematrix Rail*")
+
+(defvar ematrix-room-list-rail-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (define-key map (kbd "RET") #'ematrix-room-list-rail-open)
+    (define-key map [mouse-1] #'ematrix-room-list-rail-mouse-open)
+    (define-key map (kbd "n") #'next-line)
+    (define-key map (kbd "p") #'previous-line)
+    (define-key map (kbd "w") #'ematrix-room-list-rail-toggle)
+    (define-key map (kbd "g") #'ematrix-room-list-rail-refresh)
+    map)
+  "Keymap for `ematrix-room-list-rail-mode'.")
+
+(define-derived-mode ematrix-room-list-rail-mode special-mode "Ematrix-Rail"
+  "Major mode for the room rail: one narrow row per room.
+Each shows the room's avatar (or initial) and unread count; RET
+or a click opens the room.  See `ematrix-room-list-rail-toggle'."
+  (setq-local truncate-lines t
+              mode-line-format nil
+              cursor-type 'bar))
+
+(defun ematrix-room-list--rail-rooms ()
+  "Return the joined rooms as (ROOM . SESSION), unread first, then latest first."
+  (cl-sort (cl-loop for (_id . session) in ematrix-sessions
+                    append (cl-loop for room in (ematrix-session-rooms session)
+                                    when (memq (ematrix-room-status room) '(join invite))
+                                    collect (cons room session)))
+           (lambda (a b)
+             (let ((unread-a (ematrix--room-unread-p (car a) (cdr a)))
+                   (unread-b (ematrix--room-unread-p (car b) (cdr b))))
+               (if (eq (not unread-a) (not unread-b))
+                   (> (or (ematrix-room-latest-ts (car a)) 0) (or (ematrix-room-latest-ts (car b)) 0))
+                 unread-a)))))
+
+(defun ematrix-room-list-rail-refresh ()
+  "Show the rooms in the rail again."
+  (interactive)
+  (when-let* ((buffer (get-buffer ematrix-room-list--rail-buffer-name)))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t)
+            (line (line-number-at-pos)))
+        (erase-buffer)
+        (pcase-dolist (`(,room . ,session) (ematrix-room-list--rail-rooms))
+          (let* ((name (or (ematrix-room-display-name room) (ematrix--room-display-name room) "?"))
+                 (unread (or (map-elt (ematrix-room-unread-notifications room) 'notification_count) 0))
+                 (highlight (or (map-elt (ematrix-room-unread-notifications room) 'highlight_count) 0))
+                 (start (point)))
+            (insert (if (and ematrix-room-list-avatars (ematrix-room-avatar room))
+                        (ematrix-room-avatar room)
+                      (propertize (upcase (substring (string-trim-left name "[#!@ ]*") 0 1))
+                                  'face 'bold))
+                    " "
+                    (cond ((> highlight 0) (propertize (format "%d" unread) 'face 'error))
+                          ((> unread 0) (propertize (format "%d" unread) 'face 'warning))
+                          ((eq 'invite (ematrix-room-status room)) (propertize "+" 'face 'success))
+                          (t ""))
+                    "\n")
+            (add-text-properties start (point)
+                                 (list 'ematrix-room-list-rail (cons room session)
+                                       'help-echo (format "%s (%s)" name
+                                                          (ematrix-user-id (ematrix-session-user session)))
+                                       'mouse-face 'highlight))))
+        (goto-char (point-min))
+        (forward-line (1- line))))))
+
+(defun ematrix-room-list-rail-open ()
+  "Open the room of the rail's row at point."
+  (interactive)
+  (pcase-let ((`(,room . ,session) (or (get-text-property (point) 'ematrix-room-list-rail)
+                                       (user-error "No room here"))))
+    (select-window (or (get-mru-window nil nil t) (selected-window)))
+    (ematrix-view-room room session)))
+
+(defun ematrix-room-list-rail-mouse-open (event)
+  "Open the room of the rail's row clicked (EVENT)."
+  (interactive "e")
+  (mouse-set-point event)
+  (ematrix-room-list-rail-open))
+
+(defun ematrix-room-list-rail-toggle ()
+  "Show the room rail, a narrow list of rooms, in a side window; or hide it."
+  (interactive)
+  (if-let* ((window (get-buffer-window ematrix-room-list--rail-buffer-name)))
+      (delete-window window)
+    (with-current-buffer (get-buffer-create ematrix-room-list--rail-buffer-name)
+      (unless (derived-mode-p 'ematrix-room-list-rail-mode)
+        (ematrix-room-list-rail-mode)))
+    (ematrix-room-list-rail-refresh)
+    (display-buffer-in-side-window
+     (get-buffer ematrix-room-list--rail-buffer-name)
+     `((side . left) (slot . -1) (window-width . ,ematrix-room-list-rail-width)
+       (dedicated . t) (window-parameters (no-delete-other-windows . t))))))
+
+(defun ematrix-room-list--rail-update (&rest _)
+  "Refresh the rail, if it is shown.  For `ematrix-sync-callback-hook'."
+  (when (get-buffer-window ematrix-room-list--rail-buffer-name t)
+    (ematrix-room-list-rail-refresh)))
+
+(defvar ematrix-sync-callback-hook)
+
+(add-hook 'ematrix-sync-callback-hook #'ematrix-room-list--rail-update)
 
 (defun ematrix-room-list-revert (&optional _ignore-auto _noconfirm)
   "Revert current Ematrix-Room-List buffer."
