@@ -1177,9 +1177,14 @@ and `session' to the session.  Adds function to
       (setf (ematrix-room-topic room) topic))))
 
 (ematrix-defevent "m.receipt"
-  (ignore session)
   (pcase-let (((cl-struct ematrix-event content) event)
               ((cl-struct ematrix-room (receipts room-receipts)) room))
+    ;; Read on one of the user's devices: its notifications are done with.
+    (when (cl-loop with own = (intern (ematrix-user-id (ematrix-session-user session)))
+                   for (_event-id . receipts) in content
+                   thereis (or (assq own (alist-get 'm.read receipts))
+                               (assq own (alist-get 'm.read.private receipts))))
+      (ematrix-notify-close-room-notifications room))
     (cl-loop for (event-id . receipts) in content
              do (cl-loop for (user-id . receipt) in (alist-get 'm.read receipts)
                          ;; Users may not have been "seen" yet, so although we'd

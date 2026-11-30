@@ -110,6 +110,25 @@ If one of these returns non-nil for an event, the notification is sent."
              ematrix-notify--room-buffer-live-p
              ematrix-notify--room-unread-p))
 
+(defcustom ematrix-notify-skip-when-visible t
+  "Whether to send no desktop notification for a room whose buffer is in view.
+That is, displayed in a window of a frame that has focus."
+  :type 'boolean)
+
+(defcustom ematrix-notify-respect-mute t
+  "Whether desktop notifications follow the rooms' notification settings.
+When non-nil, a room set to notify for nothing sends none, and one
+set to notify for mentions only sends them for messages mentioning
+the user (by their \"m.mentions\", or the room)."
+  :type 'boolean)
+
+(defcustom ematrix-notify-backend 'notifications
+  "How desktop notifications are sent.
+`notifications': with `notifications-notify' (D-Bus).  `alert':
+with the alert package, which must be installed."
+  :type '(choice (const :tag "D-Bus (notifications.el)" notifications)
+                 (const :tag "alert.el" alert)))
+
 (defcustom ematrix-notify-sound nil
   "Sound to play for notifications."
   :type '(choice (file :tag "Sound file")
@@ -186,9 +205,15 @@ Does not do anything if session hasn't finished initial sync."
     (when (and (ematrix-session-has-synced-p session)
                (cl-loop for pred in ematrix-notify-ignore-predicates
                         never (funcall pred event room session)))
-      (when (and ematrix-notify-dbus-p
+      (when (and (or ematrix-notify-dbus-p (eq ematrix-notify-backend 'alert))
+                 (not (and ematrix-notify-skip-when-visible
+                           (ematrix-notify--room-visible-p room)))
+                 (not (and ematrix-notify-respect-mute
+                           (ematrix-notify--muted-p event room session)))
                  (run-hook-with-args-until-success 'ematrix-notify-notification-predicates event room session))
-        (ematrix-notify--notifications-notify event room session))
+        (if (and (eq ematrix-notify-backend 'alert) (require 'alert nil t))
+            (ematrix-notify--alert event room session)
+          (ematrix-notify--notifications-notify event room session)))
       (when (run-hook-with-args-until-success 'ematrix-notify-log-predicates event room session)
         (ematrix-notify--log-to-buffer event room session))
       (when (run-hook-with-args-until-success 'ematrix-notify-mention-predicates event room session)
@@ -230,6 +255,44 @@ If ROOM has no existing buffer, do nothing."
                                                (b-pos))))))))))
       (mark-frame-urgent frame))))
 
+(defun ematrix-notify--room-visible-p (room)
+  "Return non-nil if ROOM's buffer is in a window of a frame with focus."
+  (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
+              ((buffer-live-p buffer)))
+    (cl-some (lambda (window)
+               (eq t (frame-focus-state (window-frame window))))
+             (get-buffer-window-list buffer nil t))))
+
+(defun ematrix-notify--muted-p (event room session)
+  "Return non-nil if ROOM's notification setting on SESSION excludes EVENT."
+  (pcase (ematrix-room-notification-state room session)
+    ('none t)
+    ('mentions-and-keywords
+     (not (or (ematrix-notify--event-mentions-session-user-p event room session)
+              (ematrix-notify--event-mentions-room-p event room session))))))
+
+(declare-function alert "alert")
+
+(defun ematrix-notify--alert (event room _session)
+  "Send an alert (alert.el) for EVENT in ROOM."
+  (pcase-let* (((cl-struct ematrix-event sender content) event)
+               ((map body) content))
+    (when (stringp body)
+      (alert (truncate-string-to-width body 120)
+             :title (format "%s in %s" (ematrix--user-displayname-in room sender)
+                            (or (ematrix-room-display-name room) (ematrix--room-display-name room)))
+             :category 'ematrix
+             :id (intern (ematrix-room-id room))
+             :data (list :room-id (ematrix-room-id room) :event-id (ematrix-event-id event))))))
+
+(declare-function notifications-close-notification "notifications")
+
+(defun ematrix-notify-close-room-notifications (room)
+  "Close the desktop notifications of ROOM (it has been read)."
+  (dolist (id (alist-get 'notification-ids (ematrix-room-local room)))
+    (ignore-errors (notifications-close-notification id)))
+  (setf (alist-get 'notification-ids (ematrix-room-local room) nil 'remove) nil))
+
 (defun ematrix-notify--notifications-notify (event room _session)
   "Call `notifications-notify' for EVENT in ROOM on SESSION."
   (pcase-let* (((cl-struct ematrix-event sender content) event)
@@ -241,8 +304,8 @@ If ROOM has no existing buffer, do nothing."
     ;; TODO: Encode HTML entities.
     (when (stringp body)
       ;; If event has no body, it was probably redacted or something, so don't notify.
-      (truncate-string-to-width body 60)
-      (notifications-notify :title title :body body
+      (setf body (truncate-string-to-width body 60))
+      (push (notifications-notify :title title :body body
                             :app-name "ematrix"
                             :app-icon (when avatar
                                         (ematrix-notify--temp-file
@@ -259,7 +322,8 @@ If ROOM has no existing buffer, do nothing."
                             ;; TODO: Show when action used.
                             ;; :actions '("default" "Show")
                             ;; :on-action #'ematrix-notify-show
-                            ))))
+                            )
+            (alist-get 'notification-ids (ematrix-room-local room))))))
 
 (cl-defun ematrix-notify--temp-file (content &key (timeout 5))
   "Return a filename holding CONTENT, and delete it after TIMEOUT seconds."
