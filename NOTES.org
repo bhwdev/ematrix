@@ -21,3 +21,49 @@ The plan, with its decisions, is in [[file:plan.md][plan.md]].
   sed -f scripts/ement-to-ematrix.sed upstream.patch > ported.patch
   git am -3 ported.patch
 #+end_src
+
+* Testing against real homeservers
+
+~scripts/live-test~ runs ematrix (batch Emacs) through the E2EE proxy
+against a throwaway homeserver on loopback: two accounts, sliding sync,
+an encrypted room both ways, then recovery (cross-signing, key backup,
+secret storage) set up and turned off.
+
+- Synapse (default) comes from Guix.
+- Tuwunel (~EMATRIX_LIVE_SERVER=tuwunel~) has no Guix package; build it
+  from a checkout, with the minimal features (no systemd, io_uring, LDAP
+  and so on), outside the checkout:
+
+  #+begin_src sh
+    cd ~/tuwunel
+    # GCC compiles RocksDB; Clang only lends bindgen its libclang (as the
+    # compiler, it chokes on the newer GCC's libstdc++ headers).
+    guix shell rust rust:cargo gcc-toolchain clang pkg-config nss-certs -- \
+      sh -c 'export SSL_CERT_FILE=$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt \
+                    CARGO_HTTP_CAINFO=$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt \
+                    LIBCLANG_PATH=$GUIX_ENVIRONMENT/lib CC=gcc CXX=g++ \
+                    CARGO_TARGET_DIR=$HOME/.cache/ematrix-tuwunel/target
+             cargo build --locked --no-default-features --bin tuwunel'
+    EMATRIX_LIVE_SERVER=tuwunel scripts/live-test
+  #+end_src
+
+* Complement
+
+The proxy is checked with [[https://github.com/matrix-org/complement][Complement]] (the tests about keys, to-device
+messages, backups, relations) against Synapse behind it (~MODE=proxy~)
+and Synapse alone (~MODE=baseline~): no test should fail behind the
+proxy that passes without it.  The rig (~/.cache/ematrix-complement: a
+Synapse image whose entry point starts the proxy binary, mounted from
+=e2ee/target/debug= with its /gnu/store closure) runs under rootless
+Podman: ~podman system service~ on =/run/user/1000/podman/podman.sock=,
+then ~MODE=proxy suite.sh~ and ~MODE=baseline suite.sh~.
+
+Results (2026-11-30, Complement 8905653, Synapse image of 2026-11-25):
+the same tests pass behind the proxy as without it, but two:
+
+- ~TestDeviceListUpdates~ fails with Synapse alone too.
+- ~TestDeviceListsUpdateOverFederation~ fails behind the proxy only, as
+  it did behind ement-e2ee 0.20.0: Alice's sync lists her own user in
+  ~device_lists.changed~ (the proxy publishes her device's keys, as an
+  encrypting client does; the test's client publishes none), where the
+  test wants exactly Bob.  Not a fault of the proxy.
