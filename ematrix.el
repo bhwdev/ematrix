@@ -63,6 +63,7 @@
 (require 'ematrix-account)
 (require 'ematrix-thread)
 (require 'ematrix-room-overview)
+(require 'ematrix-mode-line)
 (require 'ematrix-verify)
 (require 'ematrix-room)
 (require 'ematrix-notifications)
@@ -641,13 +642,17 @@ See `ematrix--sync' for QUIET, TIMEOUT and FILTER."
           (plist-get health :failures) 0)
     (puthash session health ematrix--sync-health)))
 
+(defvar ematrix-sync-failed-hook nil
+  "Functions called with a session whose sync has failed.")
+
 (defun ematrix--sync-failed (session reason)
   "Note that SESSION's sync failed for REASON, a string."
   (let ((health (gethash session ematrix--sync-health)))
     (setf (plist-get health :failed) (current-time)
           (plist-get health :reason) reason
           (plist-get health :failures) (1+ (or (plist-get health :failures) 0)))
-    (puthash session health ematrix--sync-health)))
+    (puthash session health ematrix--sync-health))
+  (run-hook-with-args 'ematrix-sync-failed-hook session))
 
 (defun ematrix--retry-sync (session timeout reason)
   "Sync SESSION again, after its sync failed for REASON, with TIMEOUT.

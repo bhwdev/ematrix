@@ -126,6 +126,34 @@ for each (`notifications' or `alert'), `closed' the IDs closed."
     (should (equal (sort closed #'<) '(1 2)))
     (should-not (alist-get 'notification-ids (ematrix-room-local room)))))
 
+(ert-deftest ematrix-mode-line-segment ()
+  (let* ((session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")))
+         (ematrix-sessions (list (cons "@me:example.org" session)))
+         (ematrix-syncs nil)
+         (ematrix--sync-health (make-hash-table :test #'eq))
+         (ematrix-mode-line-string nil))
+    (setf (ematrix-session-rooms session)
+          (list (make-ematrix-room :id "!a" :status 'join
+                                   :unread-notifications '((notification_count . 3)
+                                                           (highlight_count . 1)))
+                (make-ematrix-room :id "!b" :status 'join
+                                   :unread-notifications '((notification_count . 2)))
+                (make-ematrix-room :id "!c" :status 'join :unread-notifications nil)
+                ;; Left rooms do not count.
+                (make-ematrix-room :id "!d" :status 'leave
+                                   :unread-notifications '((notification_count . 9)))))
+    (ematrix-mode-line--update)
+    (should (equal "MX[5/2] !1" (substring-no-properties ematrix-mode-line-string)))
+    ;; A sync failing, and none listening: the account is down.
+    (ematrix--sync-failed session "timed out")
+    (ematrix-mode-line--update)
+    (should (equal "MX[5/2] !1 ⚠1" (substring-no-properties ematrix-mode-line-string)))
+    (ematrix--sync-succeeded session)
+    (dolist (room (ematrix-session-rooms session))
+      (setf (ematrix-room-unread-notifications room) nil))
+    (ematrix-mode-line--update)
+    (should-not ematrix-mode-line-string)))
+
 (provide 'ematrix-notify-tests)
 
 ;;; ematrix-notify-tests.el ends here
