@@ -4035,20 +4035,34 @@ To be called from timer stored in
                  (buffer-local-value 'ematrix-room (window-buffer window)))
         (ematrix-room-update-read-receipt window)))))
 
+(defcustom ematrix-room-read-style 'window
+  "What is read in a room buffer, which read receipts are sent for.
+`window': the messages its window shows.  `cursor': those point has
+reached, or all of them when the window shows the end of the
+buffer.  Either way, receipts are sent when Emacs is idle (see
+`ematrix-room-send-read-receipts')."
+  :type '(choice (const :tag "Shown in the window" window)
+                 (const :tag "Reached by point" cursor))
+  :group 'ematrix-room)
+
 (defun ematrix-room-update-read-receipt (window)
   "Update read receipt for room displayed in WINDOW.
-Also, mark room's buffer as unmodified."
+Also, mark room's buffer as unmodified.  What is read depends on
+`ematrix-room-read-style'."
   (with-selected-window window
-    (let ((read-receipt-node (ematrix-room--ewoc-last-matching ematrix-ewoc
-                               (lambda (node-data)
-                                 (eq 'ematrix-room-read-receipt-marker node-data))))
-          (window-end-node (or (ewoc-locate ematrix-ewoc (window-end nil t))
-                               (ewoc-nth ematrix-ewoc -1))))
+    (let* ((at-end-p (>= (window-end) (point-max)))
+           (cursor-p (and (eq ematrix-room-read-style 'cursor) (not at-end-p)))
+           (limit (if cursor-p (point) (window-end nil t)))
+           (read-receipt-node (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                (lambda (node-data)
+                                  (eq 'ematrix-room-read-receipt-marker node-data))))
+           (window-end-node (or (ewoc-locate ematrix-ewoc limit)
+                                (ewoc-nth ematrix-ewoc -1))))
       (when (or
-             ;; The window's end has been scrolled to or past the position of the
-             ;; receipt marker.
+             ;; The window's end (or point) has been moved to or past the position of
+             ;; the receipt marker.
              (and read-receipt-node
-                  (>= (window-end nil t) (ewoc-location read-receipt-node)))
+                  (>= limit (ewoc-location read-receipt-node)))
              ;; The read receipt is outside of retrieved events.
              (not read-receipt-node))
         (let* ((event-node (when window-end-node
@@ -4058,12 +4072,14 @@ Also, mark room's buffer as unmodified."
                                (ematrix-event window-end-node)
                                (t (ematrix-room--ewoc-next-matching ematrix-ewoc window-end-node
                                     #'ematrix-event-p #'ewoc-prev)))))
-               (node-after-event (ewoc-next ematrix-ewoc event-node))
+               (node-after-event (when event-node (ewoc-next ematrix-ewoc event-node)))
                (event))
           (when event-node
-            (unless (or (when node-after-event
+            (unless (or ;; Point is on the event: it is read.
+                        cursor-p
+                        (when node-after-event
                           (<= (ewoc-location node-after-event) (window-end nil t)))
-                        (>= (window-end) (point-max)))
+                        at-end-p)
               ;; The entire event is not visible: use the previous event.  (NOTE: This
               ;; isn't quite perfect, because apparently `window-end' considers a position
               ;; visible if even one pixel of its line is visible.  This will have to be

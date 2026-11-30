@@ -80,6 +80,41 @@
     (ematrix-room-discard-unsent)
     (should-not (ematrix-room--ewoc-last-matching ematrix-ewoc #'ematrix-event-p))))
 
+(ert-deftest ematrix-read-style-cursor ()
+  (ematrix-echo-tests--with-room
+    (let ((marked nil))
+      (cl-letf (((symbol-function 'ematrix-room-mark-read)
+                 (lambda (_room _session &rest args)
+                   (push (ematrix-event-id (plist-get args :read-event)) marked)
+                   nil)))
+        (ematrix-room--process-events
+         (cl-loop for i from 1 to 60
+                  collect (make-ematrix-event
+                           :id (format "$e%d" i) :type "m.room.message"
+                           :sender (make-ematrix-user :id "@them:example.org")
+                           :origin-server-ts i
+                           :content `((msgtype . "m.text") (body . ,(format "message %d" i))))))
+        (set-window-buffer (selected-window) buffer)
+        (cl-labels ((location (id)
+                      (ewoc-location (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                       (lambda (data) (and (ematrix-event-p data)
+                                                           (equal id (ematrix-event-id data))))))))
+          (let ((ematrix-room-read-style 'cursor)
+                (window-end (location "$e20")))
+            (cl-letf (((symbol-function 'window-end) (lambda (&rest _) window-end)))
+              ;; Point on the 10th message; the window shows up to the 20th.
+              (goto-char (location "$e10"))
+              (ematrix-room-update-read-receipt (selected-window))
+              (should (equal marked '("$e10")))
+              ;; Point further on.
+              (goto-char (1+ (location "$e15")))
+              (ematrix-room-update-read-receipt (selected-window))
+              (should (equal (car marked) "$e15"))
+              ;; The window at the end of the buffer: all is read.
+              (setf window-end (point-max))
+              (ematrix-room-update-read-receipt (selected-window))
+              (should (equal (car marked) "$e60")))))))))
+
 (provide 'ematrix-echo-tests)
 
 ;;; ematrix-echo-tests.el ends here
