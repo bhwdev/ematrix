@@ -64,6 +64,8 @@
 (require 'ematrix-thread)
 (require 'ematrix-room-overview)
 (require 'ematrix-mode-line)
+(require 'ematrix-files)
+(require 'ematrix-link)
 (require 'ematrix-verify)
 (require 'ematrix-room)
 (require 'ematrix-notifications)

@@ -55,6 +55,7 @@
 (require 'ematrix-lib)
 (require 'ematrix-macros)
 (require 'ematrix-structs)
+(require 'ematrix-link)
 
 ;;;; Structs
 
@@ -119,6 +120,9 @@ Used by `ematrix-room-send-message'.")
 
 (defvar-local ematrix-room-replying-to-overlay nil
   "Used by `ematrix-room-write-reply'.")
+
+(defvar ematrix-room--upload-confirmed nil
+  "Non-nil when uploading has been confirmed already (for several files).")
 
 (defvar-local ematrix-room-read-receipt-request nil
   "Maps event ID to request updating read receipt to that event.
@@ -241,6 +245,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "f") #'ematrix-room-forward-message)
     (define-key map (kbd "K") #'ematrix-room-discard-unsent)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
+    (define-key map (kbd "W") #'ematrix-room-copy-link)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
     (define-key map (kbd "r f") #'ematrix-room-set-message-format)
@@ -329,7 +334,7 @@ the preceding one; a buffer that sets this should insert its own.")
 (defvar ematrix-room-matrix.to-url-regexp
   (rx "http" (optional "s") "://"
       "matrix.to" "/#/"
-      (group (or "!" "#") (1+ (not (any "/"))))
+      (group (or "!" "#" "@" "%21" "%23" "%40") (1+ (not (any "/"))))
       (optional "/" (group "$" (1+ (not (any "?" "/")))))
       (optional "?" (group (1+ anything))))
   "Regexp matching \"matrix.to\" URLs.")
@@ -1720,61 +1725,33 @@ when switching themes or adjusting `ematrix-prism' options."
 Otherwise, fall back to `browse-url'.  When called outside of an
 `ematrix-room' buffer, the variable `ematrix-session' must be bound
 to the session in which to look for URL's room and event.  ARGS
-are passed to `browse-url'."
+are passed to `browse-url'.  See `ematrix-link-open'."
   (interactive)
-  (when (string-match ematrix-room-matrix.to-url-regexp url)
-    (let* ((room-id (when (string-prefix-p "!" (match-string 1 url))
-                      (match-string 1 url)))
-           (room-alias (when (string-prefix-p "#" (match-string 1 url))
-                         (match-string 1 url)))
-           (event-id (match-string 2 url))
-           (room (when (or
-                        ;; Compare with current buffer's room.
-                        (and room-id (equal room-id (ematrix-room-id ematrix-room)))
-                        (and room-alias (equal room-alias (ematrix-room-canonical-alias ematrix-room)))
-                        ;; Compare with other rooms on session.
-                        (and room-id (cl-find room-id (ematrix-session-rooms ematrix-session)
-                                              :key #'ematrix-room-id))
-                        (and room-alias (cl-find room-alias (ematrix-session-rooms ematrix-session)
-                                                 :key #'ematrix-room-canonical-alias)))
-                   ematrix-room)))
-      (if room
-          (progn
-            ;; Found room in current session: view it and find the event.
-            (ematrix-view-room room ematrix-session)
-            (when event-id
-              (ematrix-room-find-event event-id)))
-        ;; Room not joined: offer to join it or load link in browser.
-        (pcase-exhaustive
-            (cadr (ematrix--read-multiple-choice
-                   (format "Room <%s> not joined on current session.  Join it, or load link with browser?"
-                           (or room-alias room-id))
-                   '((?j "join" "Join room in ematrix.el")
-                     (?w "web browser" "Open URL in web browser"))
-                   "\
+  (let ((link (ematrix-link-parse url)))
+    (cl-flet ((web-browser ()
+                (let ((handler (cons ematrix-room-matrix.to-url-regexp #'ematrix-room-browse-url)))
+                  (let ((browse-url-handlers (remove handler browse-url-handlers)))
+                    (apply #'browse-url url args)))))
+      (cond ((null link) (web-browser))
+            ((or (string-prefix-p "@" (ematrix-link-id link))
+                 (when-let* ((room (ematrix-link--find-room link ematrix-session)))
+                   (eq 'join (ematrix-room-status room))))
+             (ematrix-link-open link ematrix-session))
+            (t
+             ;; Room not joined: offer to join it or load link in browser.
+             (pcase-exhaustive
+                 (cadr (ematrix--read-multiple-choice
+                        (format "Room <%s> not joined on current session.  Join it, or load link with browser?"
+                                (ematrix-link-id link))
+                        '((?j "join" "Join room in ematrix.el")
+                          (?w "web browser" "Open URL in web browser"))
+                        "\
 You are not currently joined to that room.  You can either join the room
 in ematrix.el, or visit the link URL in your web browser."))
-          ("join"
-           (ematrix-join-room (or room-alias room-id) ematrix-session
-                            :via (ematrix-room--url-via url)
-                            :then (when event-id
-                                    (lambda (room session)
-                                      (ematrix-view-room room session)
-                                      (ematrix-room-find-event event-id)))))
-          ("web browser"
-           (let ((handler (cons ematrix-room-matrix.to-url-regexp #'ematrix-room-browse-url)))
-             ;; Note that `browse-url-handlers' was added in 28.1;
-             ;; prior to that `browse-url-browser-function' served double-duty.
-             ;; TODO: Remove compat code when requiring Emacs >=28.
-             ;; (See also `ematrix-room-mode'.)
-             (cond ((boundp 'browse-url-handlers)
-                    (let ((browse-url-handlers (remove handler browse-url-handlers)))
-                      (apply #'browse-url url args)))
-                   ((consp browse-url-browser-function)
-                    (let ((browse-url-browser-function (remove handler browse-url-browser-function)))
-                      (apply #'browse-url url args)))
-                   (t
-                    (apply #'browse-url url args))))))))))
+               ("join"
+                (setf (ematrix-link-action link) "join")
+                (ematrix-link-open link ematrix-session))
+               ("web browser" (web-browser))))))))
 
 (defun ematrix-room-find-event (event-id)
   "Go to EVENT-ID in current buffer."
@@ -1926,8 +1903,9 @@ will be called once the image is uploaded."
          (list file body ematrix-room ematrix-session)))))
   ;; NOTE: The typing notification won't be quite right, because it'll be canceled while waiting
   ;; for the file to upload.  It would be awkward to handle that, so this will do for now.
-  (when (yes-or-no-p (format "Upload file %s to room %s? "
-                             file (ematrix-room-display-name room)))
+  (when (or ematrix-room--upload-confirmed
+            (yes-or-no-p (format "Upload file %s to room %s? "
+                                 file (ematrix-room-display-name room))))
     (pcase-let* ((filename (file-name-nondirectory file))
                  (extension (or (file-name-extension file) ""))
                  (mime-type (mailcap-extension-to-mime extension))
@@ -1965,6 +1943,41 @@ will be called once the image is uploaded."
                   (ematrix-api session endpoint :method 'put :data (json-encode content)
                     :then (apply-partially #'ematrix-room-send-event-callback
                                            :room room :session session :content content :data))))))))
+
+(defun ematrix-room--file-msgtype (file)
+  "Return the msgtype to send FILE as, by its MIME type.
+Common sound and video extensions count without the system's MIME
+types (which `mailcap' needs for them)."
+  (let ((type (or (mailcap-file-name-to-mime-type file) ""))
+        (extension (downcase (or (file-name-extension file) ""))))
+    (cond ((string-prefix-p "image/" type) "m.image")
+          ((or (string-prefix-p "video/" type)
+               (member extension '("mp4" "m4v" "webm" "mkv" "mov" "ogv" "avi")))
+           "m.video")
+          ((or (string-prefix-p "audio/" type)
+               (member extension '("ogg" "oga" "opus" "mp3" "m4a" "flac" "wav" "aac")))
+           "m.audio")
+          (t "m.file"))))
+
+(defun ematrix-room-send-files (files room session)
+  "Send FILES to ROOM on SESSION, after confirming once.
+Each is sent as an image, video, sound or file, by its type, with
+its name as its body."
+  (interactive
+   (ematrix-with-room-and-session
+     (list (list (read-file-name (format "Send file (%s): " (ematrix-room-display-name ematrix-room))
+                                 nil nil 'confirm))
+           ematrix-room ematrix-session)))
+  (when (and files
+             (yes-or-no-p (format "Upload %s to room %s? "
+                                  (if (cdr files)
+                                      (format "%d files" (length files))
+                                    (file-name-nondirectory (car files)))
+                                  (ematrix-room-display-name room))))
+    (let ((ematrix-room--upload-confirmed t))
+      (dolist (file files)
+        (ematrix-room-send-file file (file-name-nondirectory file) room session
+                                :msgtype (ematrix-room--file-msgtype file))))))
 
 (defun ematrix-room-send-image (file body room session)
   "Send image FILE to ROOM on SESSION, using message BODY.
