@@ -144,6 +144,7 @@ Used to, e.g. call `ematrix-room-compose-org'.")
 (declare-function ematrix-room-list "ematrix-room-list.el")
 (declare-function ematrix-search "ematrix-search")
 (declare-function ematrix-room-overview "ematrix-room-overview")
+(declare-function ematrix-room-diagnose "ematrix-room-overview")
 (declare-function ematrix-room-attach-dired "ematrix-files")
 (declare-function ematrix-image-view "ematrix-image")
 (declare-function ematrix-room-view-avatar "ematrix-image")
@@ -247,6 +248,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "r h") #'ematrix-room-toggle-html)
     (define-key map (kbd "r a") #'ematrix-room-toggle-avatars)
     (define-key map (kbd "r o") #'ematrix-room-overview)
+    (define-key map (kbd "r D") #'ematrix-room-diagnose)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
     (define-key map (kbd "=") #'ematrix-room-edit-history)
@@ -617,12 +619,17 @@ rendered event may be limited."
                           "")
                     "")
                   " " (propertize (ematrix-room--escape-%
-                                   (or (ematrix-room-display-name ematrix-room)
-                                       "[no room name]"))
+                                   (if ematrix-anon-mode
+                                       (ematrix-anon-room (ematrix-room-id ematrix-room))
+                                     (or (ematrix-room-display-name ematrix-room)
+                                         "[no room name]")))
                                   'face 'ematrix-room-name)
                   ": " (propertize (ematrix-room--escape-%
-                                    (or (ematrix-room-topic ematrix-room)
-                                        "[no topic]"))
+                                    (cond ((null (ematrix-room-topic ematrix-room)) "[no topic]")
+                                          (ematrix-anon-mode
+                                           (ematrix-anon-text (ematrix-room-id ematrix-room)
+                                                              (ematrix-room-topic ematrix-room)))
+                                          (t (ematrix-room-topic ematrix-room))))
                                    ;; Also set help-echo in case the topic is too wide to fit.
                                    'help-echo (ematrix-room-topic ematrix-room))))
   "Header line format for room buffers.
@@ -5474,9 +5481,13 @@ when not seen yet (the reply's node is then redisplayed)."
                    (ematrix--user-displayname-in room (ematrix-event-sender parent))
                    (truncate-string-to-width
                     (replace-regexp-in-string
-                     "\n" " " (or (car (ematrix-room--strip-reply-fallback
-                                        (alist-get 'body (ematrix-event-content parent)) nil))
-                                  (format "[%s]" (ematrix-event-type parent))))
+                     "\n" " " (let ((body (or (car (ematrix-room--strip-reply-fallback
+                                                     (alist-get 'body (ematrix-event-content parent))
+                                                     nil))
+                                               (format "[%s]" (ematrix-event-type parent)))))
+                                (if ematrix-anon-mode
+                                    (ematrix-anon-text (ematrix-event-id parent) body)
+                                  body)))
                     80 nil nil "…"))
          "↪ [In reply to a message not loaded yet]")
        'face 'ematrix-room-quote
@@ -5564,6 +5575,8 @@ If FORMATTED-P, return the formatted body content, when available."
                            (_ (if (or local-redacted-by unsigned-redacted-by)
                                   nil
                                 (format "[unsupported msgtype: %s]" msgtype ))))))
+    (when (and ematrix-anon-mode body (not (string-empty-p body)))
+      (setf body (ematrix-anon-text (ematrix-event-id event) (substring-no-properties body))))
     (when (and (equal msgtype "m.file") appendix
                (not (ematrix-room--caption-p content)))
       ;; The body is the file's name, which the file shows already.
@@ -7985,6 +7998,7 @@ For use in `completion-at-point-functions'."
               ("r d" "Describe room" ematrix-describe-room)
               ("r m" "List members" ematrix-list-members)
               ("r o" "Room page (overview)" ematrix-room-overview)
+              ("r D" "Diagnose (for bug reports)" ematrix-room-diagnose)
               ("r i" "Toggle images (C-u: all rooms)" ematrix-room-toggle-images)
               ("r h" "Toggle formatting (C-u: all rooms)" ematrix-room-toggle-html)
               ("r a" "Toggle avatar (C-u: all rooms)" ematrix-room-toggle-avatars)

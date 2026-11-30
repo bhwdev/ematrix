@@ -563,7 +563,10 @@ from recent to non-recent for rooms updated in the past hour."
               (body (map-elt (ematrix-event-content event) 'body)))
         (propertize (format "%s: %s"
                             (ematrix--user-displayname-in room (ematrix-event-sender event))
-                            (replace-regexp-in-string "\n" " " body))
+                            (replace-regexp-in-string
+                             "\n" " " (if ematrix-anon-mode
+                                          (ematrix-anon-text (ematrix-event-id event) body)
+                                        body)))
                     'face 'ematrix-room-list-preview)
       "")))
 
@@ -571,7 +574,10 @@ from recent to non-recent for rooms updated in the past hour."
   (pcase-let ((`[,(cl-struct ematrix-room topic status) ,_session] item))
     ;; FIXME: Can the status and type unified, or is this inherent to the spec?
     (when topic
-      (setf topic (replace-regexp-in-string "\n" " " topic 'fixedcase 'literal)))
+      (setf topic (replace-regexp-in-string "\n" " " (if ematrix-anon-mode
+                                                          (ematrix-anon-text "topic" topic)
+                                                        topic)
+                                            'fixedcase 'literal)))
     (pcase status
       ('invite (concat (ematrix-propertize "[invited]"
                          'face 'ematrix-room-list-invited)

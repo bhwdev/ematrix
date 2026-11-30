@@ -208,6 +208,9 @@ The page is shown again afterwards."
               " "
               (ematrix-room-overview--button
                "Forget" (lambda () (ematrix-forget-room room session)))
+              " "
+              (ematrix-room-overview--button
+               "Diagnose" (lambda () (ematrix-room-diagnose room session)))
               "\n"))))
 
 (defun ematrix-room-overview--moderate (verb function room session)
@@ -290,6 +293,93 @@ FUNCTION is called like `ematrix-room-kick-user'."
                      (lambda () (ematrix-room-overview--goto-event room session event-id)))
                   (propertize event-id 'face 'shadow))
                 "\n")))))
+
+;;;; Diagnosis
+
+(declare-function ematrix-e2ee--admin-request "ematrix-e2ee")
+
+;;;###autoload
+(defun ematrix-room-diagnose (room session)
+  "Show what this client and the E2EE proxy know of ROOM on SESSION.
+For bug reports: IDs, counts, states and the latest events' types,
+but no message's content.  Interactively, with prefix, prompt for
+room and session, otherwise use current room."
+  (interactive (ematrix-with-room-and-session (list ematrix-room ematrix-session)))
+  (let ((buffer (get-buffer-create (format "*Ematrix diagnosis: %s*" (ematrix-room-id room)))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (special-mode)
+        (insert (ematrix-room--diagnosis room session))
+        (goto-char (point-min))))
+    (pop-to-buffer buffer)))
+
+(defun ematrix-room--diagnosis (room session)
+  "Return the diagnosis of ROOM on SESSION, a string (see `ematrix-room-diagnose')."
+  (pcase-let* (((cl-struct ematrix-room id status type prev-batch latest-ts summary
+                           unread-notifications timeline state local)
+                room)
+               (create (ematrix--room-state-event room "m.room.create"))
+               (encryption (ematrix--room-state-event room "m.room.encryption"))
+               (protocol (ematrix-session-sync-protocol session))
+               (user-id (ematrix-user-id (ematrix-session-user session))))
+    (with-temp-buffer
+      (cl-flet ((line (label value) (insert (format "%-22s %s\n" (concat label ":") value))))
+        (insert (format "Ematrix diagnosis of %s, %s\n\n" id (format-time-string "%F %T %z")))
+        (line "Session" (format "%s (device %s) on %s" user-id (ematrix-session-device-id session)
+                                (ematrix-server-uri-prefix (ematrix-session-server session))))
+        (line "Sync" (cond ((and protocol (symbolp protocol)) protocol)
+                           (protocol "sliding sync")
+                           (t "not chosen yet")))
+        (line "Initial sync done" (if (ematrix-session-has-synced-p session) "yes" "no"))
+        (line "Status" status)
+        (line "Type" (or type "room"))
+        (line "Room version" (or (and create (map-elt (ematrix-event-content create) 'room_version))
+                                 "? (no m.room.create seen)"))
+        (line "Encryption" (if encryption
+                               (map-elt (ematrix-event-content encryption) 'algorithm)
+                             "none (as this client knows)"))
+        (line "Replaced by" (or (ematrix--room-replacement room) "-"))
+        (line "Summary" (format "%S" summary))
+        (line "Unread counts" (format "%S" unread-notifications))
+        (line "Members known" (hash-table-count (ematrix-room-members room)))
+        (line "Members fetched" (if (alist-get 'fetched-members-p local) "yes" "no"))
+        (line "State events" (length state))
+        (line "Timeline events" (length timeline))
+        (line "Previous batch" (or prev-batch "-"))
+        (line "Latest" (if latest-ts (format-time-string "%F %T" (/ latest-ts 1000)) "-"))
+        (line "Buffer" (if (buffer-live-p (alist-get 'buffer local))
+                           (buffer-name (alist-get 'buffer local))
+                         "none"))
+        (line "Your power level" (ematrix--user-power-level room user-id))
+        (insert "\nLatest events (no content):\n")
+        (cl-loop for event in timeline
+                 repeat 25
+                 for unsigned = (ematrix-event-unsigned event)
+                 do (insert (format "  %s  %-28s %s  %s%s%s\n"
+                                    (format-time-string "%F %T"
+                                                        (/ (or (ematrix-event-origin-server-ts event) 0)
+                                                           1000))
+                                    (ematrix-event-type event)
+                                    (ematrix-event-id event)
+                                    (ematrix-user-id (ematrix-event-sender event))
+                                    (if (eq t (map-nested-elt unsigned (list ematrix--e2ee-marker 'utd)))
+                                        "  [undecryptable]" "")
+                                    (if (or (alist-get 'redacted_because unsigned)
+                                            (alist-get 'redacted-by (ematrix-event-local event)))
+                                        "  [redacted]" ""))))
+        (insert "\nThe E2EE proxy's view:\n")
+        (insert (condition-case err
+                    (let ((answer (ematrix-e2ee--admin-request
+                                   'get (format "debug/room/%s?user_id=%s"
+                                                (url-hexify-string id) (url-hexify-string user-id)))))
+                      (with-temp-buffer
+                        (insert (json-encode answer))
+                        (ignore-errors (json-pretty-print-buffer))
+                        (buffer-string)))
+                  (error (format "  (not available: %s)" (error-message-string err))))
+                "\n"))
+      (buffer-string))))
 
 (provide 'ematrix-room-overview)
 

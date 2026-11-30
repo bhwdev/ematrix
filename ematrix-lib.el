@@ -48,6 +48,7 @@
 (require 'seq)
 (require 'xml)
 
+(require 'ematrix-anon)
 (require 'ematrix-api)
 (require 'ematrix-structs)
 
@@ -2038,6 +2039,12 @@ Works in major-modes `ematrix-room-mode',
            thereis (alist-get 'is_direct (ematrix-event-content event)))))))
 
 (defun ematrix--room-display-name (room)
+  "Return the displayname for ROOM (a fake, in `ematrix-anon-mode')."
+  (if ematrix-anon-mode
+      (ematrix-anon-room (ematrix-room-id room))
+    (ematrix--room-display-name-1 room)))
+
+(defun ematrix--room-display-name-1 (room)
   "Return the displayname for ROOM."
   ;; SPEC: <https://matrix.org/docs/spec/client_server/r0.6.1#calculating-the-display-name-for-a-room>.
   ;; NOTE: The spec seems incomplete, because the algorithm it recommends does not say how
@@ -2221,7 +2228,9 @@ name if available."
   ;; SPEC: <https://matrix.org/docs/spec/client_server/r0.6.1#calculating-the-display-name-for-a-user>.
   ;; NOTE: Both state and timeline events must be searched.  (A helpful user
   ;; in #matrix-dev:matrix.org, Michael (t3chguy), clarified this for me).
-  (or (unless recalculatep
+  (or (when ematrix-anon-mode
+        (ematrix-anon-person (ematrix-user-id user)))
+      (unless recalculatep
         (gethash user (ematrix-room-displaynames room)))
       (cl-labels ((event-sets-displayname (event)
                     (and (eq user (ematrix-event-sender event))
