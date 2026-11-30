@@ -349,6 +349,8 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 + Plain-text messages use the same variable-pitch face as HTML ones with ~ematrix-room-use-variable-pitch~.  (After [[https://github.com/alphapapa/ement.el/pull/307][ement.el#307]], by Phil Sainty.)
 + Alias prompts of ~ematrix-create-room~ and ~ematrix-create-space~ show the session's server.  (After [[https://github.com/alphapapa/ement.el/pull/64][ement.el#64]], by rayes0.)
 + Saving sessions to an encrypted =.gpg= file does not prompt for recipients each time.  ([[https://github.com/alphapapa/ement.el/pull/151][ement.el#151]], by David Wilson.)
++ Rooms of room version 12 (whose IDs have no server part, MSC4291) can be joined by ID.
++ A failing function in ~ematrix-sync-callback-hook~ no longer stops syncing.
 + Redactions in room versions 11 and later are applied.
 + After a restart, the E2EE proxy resumes backing up room keys; new room keys are backed up right after sending, not at the next sync.
 + Logging out deletes the device's keys in the E2EE proxy.
