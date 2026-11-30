@@ -233,6 +233,8 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "=") #'ematrix-room-edit-history)
     (define-key map (kbd "T") #'ematrix-room-toggle-trust-marks)
     (define-key map (kbd "t") #'ematrix-room-view-thread)
+    (define-key map (kbd "S") #'ematrix-room-retry-send)
+    (define-key map (kbd "K") #'ematrix-room-discard-unsent)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
@@ -2353,10 +2355,20 @@ the content (e.g. see `ematrix-room-send-org-filter')."
                     (ematrix-room-read-string prompt nil 'ematrix-room-message-history
                                             nil 'inherit-input-method))))
        (list ematrix-room ematrix-session :body body))))
-  (ematrix-send-message room session :body body :formatted-body formatted-body
-    :replying-to-event replying-to-event :filter ematrix-room-send-message-filter
-    :thread (ematrix-room--thread-target room)
-    :then #'ematrix-room-send-event-callback)
+  (let (txn)
+    (ematrix-send-message room session :body body :formatted-body formatted-body
+      :replying-to-event replying-to-event :filter ematrix-room-send-message-filter
+      :thread (ematrix-room--thread-target room)
+      :echo (lambda (content txn-id)
+              (setf txn txn-id)
+              (ematrix-room--insert-local-echo room session content txn-id
+                                               (list :body body :formatted-body formatted-body
+                                                     :replying-to-event replying-to-event)))
+      :then (lambda (&rest args)
+              (ematrix-room--local-echo-sent room txn (map-elt (plist-get args :data) 'event_id))
+              (apply #'ematrix-room-send-event-callback args))
+      :else (lambda (plz-error)
+              (ematrix-room--local-echo-failed room txn plz-error))))
   ;; NOTE: This assumes that the selected window is the buffer's window.  For now
   ;; this is almost surely the case, but in the future, we might let the function
   ;; send messages to other rooms more easily, so this assumption might not hold.
@@ -3860,6 +3872,11 @@ function to `ematrix-room-event-fns', which see."
     (ematrix-room--insert-event event)))
 
 (ematrix-room-defevent "m.room.message"
+  (unless (ematrix-room--replace-local-echo event)
+    (ematrix-room--handle-message-event event)))
+
+(defun ematrix-room--handle-message-event (event)
+  "Insert, or replace an edited event with, message EVENT in the current room buffer."
   (pcase-let* (((cl-struct ematrix-event content unsigned) event)
                ((map ('m.relates_to (map ('rel_type rel-type) ('event_id replaces-event-id)))) content)
                ((map ('m.relations (map ('m.replace (map ('event_id replaced-by-id)))))) unsigned))
@@ -4781,6 +4798,93 @@ Format defaults to `ematrix-room-message-format-spec', which see."
                          'display `((margin right-margin) ,string))))))
       (buffer-string))))
 
+(defun ematrix-room--local-echo-node (room predicate)
+  "Return the node of ROOM's buffer whose local echo satisfies PREDICATE, or nil.
+PREDICATE is called with the event's local alist."
+  (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (ematrix-room--ewoc-last-matching ematrix-ewoc
+        (lambda (data)
+          (and (ematrix-event-p data)
+               (alist-get 'local-echo (ematrix-event-local data))
+               (funcall predicate (ematrix-event-local data))))))))
+
+(defun ematrix-room--insert-local-echo (room session content txn-id resend-args)
+  "Show message CONTENT, being sent with TXN-ID, in ROOM's buffer, as pending.
+RESEND-ARGS are the keyword arguments to send it again with."
+  (when-let* ((buffer (alist-get 'buffer (ematrix-room-local room)))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (ematrix-room--insert-event
+       (make-ematrix-event
+        :id (concat "~" txn-id) :type "m.room.message"
+        :sender (ematrix-session-user session)
+        :origin-server-ts (truncate (* 1000 (float-time)))
+        ;; As if parsed from JSON, with symbol keys.
+        :content (json-parse-string (json-encode content) :object-type 'alist
+                                    :null-object nil :false-object :json-false)
+        :local (list (cons 'local-echo 'pending) (cons 'txn-id txn-id)
+                     (cons 'resend resend-args)))))))
+
+(defun ematrix-room--local-echo-sent (room txn-id event-id)
+  "Note that the local echo of TXN-ID in ROOM was sent as EVENT-ID."
+  (when-let* ((node (ematrix-room--local-echo-node
+                     room (lambda (local) (equal txn-id (alist-get 'txn-id local))))))
+    (with-current-buffer (alist-get 'buffer (ematrix-room-local room))
+      (setf (alist-get 'sent-id (ematrix-event-local (ewoc-data node))) event-id))))
+
+(defun ematrix-room--local-echo-failed (room txn-id plz-error)
+  "Mark the local echo of TXN-ID in ROOM as failed with PLZ-ERROR."
+  (if-let* ((node (ematrix-room--local-echo-node
+                   room (lambda (local) (equal txn-id (alist-get 'txn-id local))))))
+      (with-current-buffer (alist-get 'buffer (ematrix-room-local room))
+        (setf (alist-get 'local-echo (ematrix-event-local (ewoc-data node))) 'failed)
+        (ewoc-invalidate ematrix-ewoc node)
+        (message "Ematrix: Message not sent (%s): %s retries, %s discards"
+                 (plz-error-message plz-error)
+                 (substitute-command-keys "\\[ematrix-room-retry-send]")
+                 (substitute-command-keys "\\[ematrix-room-discard-unsent]")))
+    (ematrix-api-error plz-error)))
+
+(defun ematrix-room--replace-local-echo (event)
+  "Replace the local echo of EVENT, a message received, in the current room buffer.
+Return non-nil if there was one."
+  (let ((txn-id (map-elt (ematrix-event-unsigned event) 'transaction_id))
+        (event-id (ematrix-event-id event)))
+    (when-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
+                        (lambda (data)
+                          (and (ematrix-event-p data)
+                               (alist-get 'local-echo (ematrix-event-local data))
+                               (or (and txn-id (equal txn-id (alist-get 'txn-id (ematrix-event-local data))))
+                                   (equal event-id (alist-get 'sent-id (ematrix-event-local data)))))))))
+      (ewoc-set-data node event)
+      (ewoc-invalidate ematrix-ewoc node)
+      t)))
+
+(defun ematrix-room-retry-send ()
+  "Send again the message at point, which failed to be sent."
+  (interactive)
+  (let* ((node (ewoc-locate ematrix-ewoc))
+         (event (ewoc-data node))
+         (local (and (ematrix-event-p event) (ematrix-event-local event))))
+    (unless (eq 'failed (alist-get 'local-echo local))
+      (user-error "No message that failed to be sent at point"))
+    (let ((inhibit-read-only t))
+      (ewoc-delete ematrix-ewoc node))
+    (apply #'ematrix-room-send-message ematrix-room ematrix-session (alist-get 'resend local))))
+
+(defun ematrix-room-discard-unsent ()
+  "Discard the message at point, which failed to be sent."
+  (interactive)
+  (let* ((node (ewoc-locate ematrix-ewoc))
+         (event (ewoc-data node)))
+    (unless (and (ematrix-event-p event)
+                 (eq 'failed (alist-get 'local-echo (ematrix-event-local event))))
+      (user-error "No message that failed to be sent at point"))
+    (let ((inhibit-read-only t))
+      (ewoc-delete ematrix-ewoc node))))
+
 (defun ematrix-room--thread-target (room)
   "Return (ROOT-ID . LATEST-ID) of the thread a message sent now goes into, or nil.
 That is the thread of the current (thread or compose) buffer, in ROOM."
@@ -4995,6 +5099,12 @@ If FORMATTED-P, return the formatted body content, when available."
     (when-let* (((bound-and-true-p ematrix-room-trust-marks))
                 (mark (ematrix-room--trust-mark event)))
       (setf body (concat body " " mark)))
+    (pcase (alist-get 'local-echo (ematrix-event-local event))
+      ('pending (setf body (concat body " " (propertize "⏱" 'face 'shadow
+                                                        'help-echo "Being sent"))))
+      ('failed (setf body (concat body " "
+                                  (propertize "✗ not sent" 'face 'error
+                                              'help-echo "S sends it again, K discards it")))))
     (when (and (or local-redacted-by unsigned-redacted-by)
                ematrix-room-hide-redacted-message-content)
       ;; Message is redacted and hiding is enabled: override the body to hide the content.

@@ -1189,7 +1189,7 @@ suggested room."
 
 (cl-defun ematrix-send-message (room session
                                    &key body formatted-body replying-to-event filter then
-                                   thread)
+                                   thread echo else)
   "Send message to ROOM on SESSION with BODY and FORMATTED-BODY.
 THEN may be a function to call after the event is sent
 successfully.  It is called with keyword arguments for ROOM,
@@ -1203,13 +1203,18 @@ content object before sending (see,
 e.g. `ematrix-room-send-org-filter').
 
 THREAD may be (ROOT-ID . LATEST-ID) of a thread to send the
-message into (see `ematrix-thread-relation')."
+message into (see `ematrix-thread-relation').
+
+ECHO may be a function called, before the message is sent, with
+its final content and transaction ID (for a local echo).  ELSE
+may be a function called with the error if sending fails."
   (declare (indent defun))
   (cl-assert (not (string-empty-p body)))
   (cl-assert (or (not formatted-body) (not (string-empty-p formatted-body))))
   (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
+               (txn-id (ematrix--update-transaction-id session))
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)
-                                 (ematrix--update-transaction-id session)))
+                                 txn-id))
                (formatted-body (if formatted-body
                                    (ematrix--format-body-mentions formatted-body room)
                                  (ematrix--plain-body-mentions-html body room)))
@@ -1231,10 +1236,13 @@ message into (see `ematrix-thread-relation')."
                                      (when replying-to-event
                                        (ematrix-event-id replying-to-event)))))
     (setf content (ematrix--add-mentions content))
+    (when echo
+      (funcall echo content txn-id))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
       :then (apply-partially then :room room :session session
                              ;; Data is added when calling back.
-                             :content content :data))))
+                             :content content :data)
+      :else (or else #'ematrix-api-error))))
 
 (defalias 'ematrix--button-buttonize
   ;; This isn't nice, but what can you do.
