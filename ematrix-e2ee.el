@@ -64,7 +64,7 @@
   :link '(url-link "https://github.com/bhwdev/ematrix")
   :prefix "ematrix-e2ee-")
 
-(defconst ematrix-e2ee-binary-version "0.1.0-pre"
+(defconst ematrix-e2ee-binary-version "0.1.0"
   "The version of the ematrix-e2ee proxy this package is made for.
 A binary at least this new is accepted; `ematrix-e2ee-install' gets
 exactly this one.")

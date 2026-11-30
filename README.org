@@ -242,7 +242,7 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :TOC:      :depth 0
 :END:
 
-** 0.1.0-pre
+** 0.1.0
 
 Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~.  Ement.el's own changelog up to that point is in [[file:doc/ement-changelog.org][doc/ement-changelog.org]].
 
