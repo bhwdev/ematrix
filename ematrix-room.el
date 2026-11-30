@@ -122,6 +122,9 @@ Used by `ematrix-room-send-message'.")
 (defvar-local ematrix-room-replying-to-overlay nil
   "Used by `ematrix-room-write-reply'.")
 
+(defvar ematrix-room--html-images)
+(defvar ematrix-room-images)
+
 (defvar ematrix-room--upload-confirmed nil
   "Non-nil when uploading has been confirmed already (for several files).")
 
@@ -249,6 +252,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "K") #'ematrix-room-discard-unsent)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "W") #'ematrix-room-copy-link)
+    (define-key map (kbd "X") #'ematrix-room-reveal-redacted)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
     (define-key map (kbd "r A") #'ematrix-room-set-avatar)
     (define-key map (kbd "r f") #'ematrix-room-set-message-format)
@@ -438,6 +442,11 @@ reopened for existing messages to be rendered accordingly."
 (defface ematrix-room-reactions
   '((t (:inherit font-lock-comment-face :height 0.9)))
   "Reactions to messages (including the user count)."
+  :group 'ematrix-room-faces)
+
+(defface ematrix-room-reactions-own
+  '((t (:box (:style pressed-button) :inverse-video t)))
+  "Reactions the user has sent too."
   :group 'ematrix-room-faces)
 
 (defface ematrix-room-reactions-key
@@ -2946,6 +2955,28 @@ these all require at least version 29 of Emacs):
       ;; Send reaction.
       (ematrix-room-send-reaction key (point)))))
 
+(defun ematrix-room-reveal-redacted (event)
+  "Show, or hide again, what redacted EVENT (at point) said.
+From what this session saw before the redaction, or else from the
+redaction history (see `ematrix-redaction-history').  Only shown
+here: the message stays redacted for everyone."
+  (interactive (list (ematrix-room--event-at (point))))
+  (pcase-let (((cl-struct ematrix-event local unsigned content) event))
+    (unless (or (alist-get 'redacted-by local) (alist-get 'redacted_by unsigned)
+                (alist-get 'redacted_because unsigned))
+      (user-error "This message is not redacted"))
+    (cond ((or (alist-get 'revealed local) (alist-get 'revealed-body local))
+           (setf (alist-get 'revealed (ematrix-event-local event) nil 'remove) nil
+                 (alist-get 'revealed-body (ematrix-event-local event) nil 'remove) nil))
+          ((map-elt content 'body)
+           (setf (alist-get 'revealed (ematrix-event-local event)) t))
+          ((when-let* ((record (ematrix--logged-redaction (ematrix-event-id event))))
+             (setf (alist-get 'revealed-body (ematrix-event-local event)) (alist-get 'body record))))
+          (t (user-error "What it said was not seen, nor kept%s"
+                         (if ematrix-redaction-history "" " (see `ematrix-redaction-history')"))))
+    (let ((inhibit-read-only t))
+      (ewoc-invalidate ematrix-ewoc (ewoc-locate ematrix-ewoc)))))
+
 (defun ematrix-room-reaction-button-action (button)
   "Push reaction BUTTON at point."
   ;; TODO: Toggle reactions off with redactions (not in spec yet, but Element does it).
@@ -4952,10 +4983,12 @@ Formats according to `ematrix-room-message-format-spec', which see."
 (defun ematrix-room--format-reactions (event room)
   "Return formatted reactions to EVENT in ROOM."
   ;; TODO: Like other events, pop to a buffer showing the raw reaction events when a key is pressed.
-  (cl-labels
+  (let ((shortcodes nil))
+   (cl-labels
       ((format-reaction (ks)
          (pcase-let* ((`(,key . ,senders) ks)
-                      (key (propertize key 'face 'ematrix-room-reactions-key))
+                      (key (propertize key 'face 'ematrix-room-reactions-key
+                                       'display (key-display key)))
                       (count (propertize (format " (%s)"
                                                  (if (length> senders ematrix-room-reaction-names-limit)
                                                      (length senders)
@@ -4979,10 +5012,22 @@ Formats according to `ematrix-room-message-format-spec', which see."
                       (local-user-p (cl-member (ematrix-user-id (ematrix-session-user ematrix-session)) senders
                                                :key #'ematrix-user-id :test #'equal)))
            (when local-user-p
-             (add-face-text-property 0 (length string) '(:box (:style pressed-button) :inverse-video t)
-                                     nil string))
+             (add-face-text-property 0 (length string) 'ematrix-room-reactions-own nil string))
            (ematrix--remove-face-property string 'button)
            string))
+       (key-display (key)
+         ;; Image reactions (mxc keys): the image, or its shortcode until then.
+         (when (string-prefix-p "mxc://" key)
+           (let ((image (gethash key ematrix-room--html-images)))
+             (cond ((and (ematrix-room--image-p image) ematrix-room-images)
+                    (append image (list :max-height (default-font-height) :ascent 'center)))
+                   (t
+                    (when (and (null image) ematrix-room-images (bound-and-true-p ematrix-session)
+                               (display-images-p))
+                      (ematrix-room--html-image-fetch key ematrix-session))
+                    (if-let* ((shortcode (alist-get key shortcodes nil nil #'equal)))
+                        (format ":%s:" (string-trim shortcode ":" ":"))
+                      "[image]"))))))
        (senders-names (senders room)
          (cl-loop for sender in senders
                   collect (ematrix--user-displayname-in room sender)
@@ -4991,12 +5036,17 @@ Formats according to `ematrix-room-message-format-spec', which see."
     (if-let* ((reactions (map-elt (ematrix-event-local event) 'reactions)))
         (cl-loop with keys-senders
                  for reaction in reactions
-                 for key = (map-nested-elt (ematrix-event-content reaction) '(m.relates_to key))
+                 for content = (ematrix-event-content reaction)
+                 for key = (map-nested-elt content '(m.relates_to key))
                  for sender = (ematrix-event-sender reaction)
+                 for shortcode = (or (map-elt content 'shortcode)
+                                     (map-elt content 'com.beeper.reaction.shortcode))
+                 when (stringp shortcode)
+                 do (setf (alist-get key shortcodes nil nil #'equal) shortcode)
                  do (push sender (alist-get key keys-senders nil nil #'string=))
                  finally do (setf keys-senders (cl-sort keys-senders #'> :key (lambda (pair) (length (cdr pair)))))
                  finally return (concat "\n  " (mapconcat #'format-reaction keys-senders "  ")))
-      "")))
+      ""))))
 
 (cl-defun ematrix-room--format-message (event room session &optional (format ematrix-room-message-format-spec))
   "Return EVENT in ROOM on SESSION formatted according to FORMAT.
@@ -5404,14 +5454,18 @@ If FORMATTED-P, return the formatted body content, when available."
       ('failed (setf body (concat body " "
                                   (propertize "✗ not sent" 'face 'error
                                               'help-echo "S sends it again, K discards it")))))
-    (when (and (or local-redacted-by unsigned-redacted-by)
-               ematrix-room-hide-redacted-message-content)
-      ;; Message is redacted and hiding is enabled: override the body to hide the content.
-      ;; (This is a bit of a hack, since we've already prepared the body at this point,
-      ;; but retrofitting this into the existing logic is more than I want to do right
-      ;; now.  There are probably 3 or 4 different ways and places we could handle
-      ;; redaction of content, and this seems like the simplest.)
-      (setf body "[redacted]"))
+    (when (or local-redacted-by unsigned-redacted-by)
+      (cond ((alist-get 'revealed-body (ematrix-event-local event))
+             ;; Revealed from the redaction history.
+             (setf body (copy-sequence (alist-get 'revealed-body (ematrix-event-local event)))))
+            ((and ematrix-room-hide-redacted-message-content
+                  (not (alist-get 'revealed (ematrix-event-local event))))
+             ;; Message is redacted and hiding is enabled: override the body to hide the content.
+             ;; (This is a bit of a hack, since we've already prepared the body at this point,
+             ;; but retrofitting this into the existing logic is more than I want to do right
+             ;; now.  There are probably 3 or 4 different ways and places we could handle
+             ;; redaction of content, and this seems like the simplest.)
+             (setf body "[redacted]"))))
     (when hiddenp
       (setf body (propertize "[content hidden]" 'face 'font-lock-comment-face)))
     body))
@@ -5535,14 +5589,18 @@ The returned positions are relative to BEG."
 (defvar sgml-xml-mode)
 
 (defun ematrix-room--normalize-spoiler-attributes ()
-  "Give bare Matrix spoiler attributes an explicit empty value."
+  "Give bare Matrix spoiler and emote attributes an explicit empty value."
+  (ematrix-room--normalize-valueless-attribute "data-mx-spoiler" "span")
+  (ematrix-room--normalize-valueless-attribute "data-mx-emoticon" "img"))
+
+(defun ematrix-room--normalize-valueless-attribute (attribute tag)
+  "Give bare ATTRIBUTEs of TAG elements an explicit empty value."
   ;; Emacs omits valueless attributes from the DOM returned by `libxml-parse-html-region',
   ;; while Matrix explicitly permits this form.  Use the SGML parser to distinguish
   ;; attributes from occurrences in text or quoted attribute values before normalizing
   ;; them.
   (require 'sgml-mode)
   (let ((case-fold-search t)
-        (attribute "data-mx-spoiler")
         ;; `sgml-lexical-context' needs these, which are only set by `sgml-mode'.
         (comment-start-skip "<!--[ \t]*")
         (sgml-xml-mode nil))
@@ -5558,7 +5616,7 @@ The returned positions are relative to BEG."
                                 (sgml-lexical-context))))
                      (save-excursion
                        (goto-char beg)
-                       (equal "span"
+                       (equal tag
                               (downcase
                                (or (sgml-beginning-of-tag t) ""))))
                      (memq (char-before beg) '(?\s ?\t ?\n ?\r ?\f))
@@ -5583,8 +5641,92 @@ The returned positions are relative to BEG."
                      (buffer-substring-no-properties beg end) reason)))
           (ematrix-room--conceal-spoiler beg end saved mask))))))
 
+(defcustom ematrix-room-html-images t
+  "Whether images in messages' HTML (inline images, custom emotes) are shown.
+Only images on Matrix (\"mxc:\" URLs) are fetched, as the spec
+says; others show their description.  See also `ematrix-room-images'."
+  :type 'boolean
+  :group 'ematrix-room)
+
+(defcustom ematrix-room-html-image-max-size '(400 . 300)
+  "Largest (WIDTH . HEIGHT), in pixels, of images in messages' HTML.
+Custom emotes are as high as a line."
+  :type '(cons (natnum :tag "Width") (natnum :tag "Height"))
+  :group 'ematrix-room)
+
+(defvar ematrix-room-images)
+
+(defvar ematrix-room--html-images (make-hash-table :test #'equal)
+  "Images in messages' HTML, by mxc URL: an image, or `pending' or `failed'.")
+
+(defun ematrix-room--html-image-insert (dom session)
+  "Insert the image of IMG element DOM, on SESSION, for `shr-tag-img'.
+An mxc image not fetched yet is fetched (and the messages showing
+it shown again then); until then, and for other images, its
+description is shown."
+  (let* ((src (dom-attr dom 'src))
+         (alt (or (dom-attr dom 'alt) (dom-attr dom 'title)))
+         (emote-p (dom-attr dom 'data-mx-emoticon))
+         (cached (and src (gethash src ematrix-room--html-images))))
+    (cond ((and (ematrix-room--image-p cached) ematrix-room-images ematrix-room-html-images)
+           (insert-image (if emote-p
+                             (append cached (list :max-height (default-font-height) :ascent 'center))
+                           (append cached
+                                   (list :max-width (car ematrix-room-html-image-max-size)
+                                         :max-height (cdr ematrix-room-html-image-max-size))))
+                         (or alt "[image]")))
+          (t
+           (shr-insert (propertize (if alt (if emote-p alt (format "[image: %s]" alt)) "[image]")
+                                   'face 'shadow 'help-echo src))
+           (when (and src (string-prefix-p "mxc://" src) (null cached) session
+                      ematrix-room-images ematrix-room-html-images (display-images-p))
+             (ematrix-room--html-image-fetch src session))))))
+
+(defun ematrix-room--image-p (object)
+  "Return non-nil if OBJECT is an image descriptor."
+  (eq 'image (car-safe object)))
+
+(defun ematrix-room--html-image-fetch (src session)
+  "Fetch mxc image SRC on SESSION, then show again the messages showing it."
+  (puthash src 'pending ematrix-room--html-images)
+  (ematrix--media-request src session
+    :queue ematrix-images-queue
+    :then (lambda (data)
+            (puthash src (or (ignore-errors (create-image data nil t)) 'failed)
+                     ematrix-room--html-images)
+            (ematrix-room--html-image-refresh src))
+    :else (lambda (_) (puthash src 'failed ematrix-room--html-images))))
+
+(defun ematrix-room--html-image-refresh (src)
+  "Show again the messages whose HTML shows image SRC, in all room buffers."
+  (dolist (buffer (buffer-list))
+    (when (and (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (and (derived-mode-p 'ematrix-room-mode) ematrix-ewoc)))
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t))
+          (ewoc-map (lambda (data)
+                      (and (ematrix-event-p data)
+                           (or (when-let* ((html (or (map-nested-elt (ematrix-event-content data)
+                                                                     '(m.new_content formatted_body))
+                                                     (map-elt (ematrix-event-content data)
+                                                              'formatted_body))))
+                                 (string-search src html))
+                               ;; Image reactions.
+                               (cl-some (lambda (reaction)
+                                          (equal src (map-nested-elt (ematrix-event-content reaction)
+                                                                     '(m.relates_to key))))
+                                        (map-elt (ematrix-event-local data) 'reactions)))))
+                    ematrix-ewoc))))))
+
 (defun ematrix-room--render-html (string)
   "Return rendered version of HTML STRING.
+HTML is rendered to Emacs text using `shr-insert-document'."
+  (let ((session (bound-and-true-p ematrix-session)))
+    (ematrix-room--render-html-1 string session)))
+
+(defun ematrix-room--render-html-1 (string session)
+  "Return rendered version of HTML STRING, fetching its images on SESSION.
 HTML is rendered to Emacs text using `shr-insert-document'."
   (with-current-buffer
       (or (get-buffer " *ematrix-room--render-html*")
@@ -5622,7 +5764,10 @@ HTML is rendered to Emacs text using `shr-insert-document'."
                      (if-let* ((spoiler-attribute
                                (assq 'data-mx-spoiler (dom-attributes dom))))
                          (ematrix-room--shr-render-spoiler dom (cdr spoiler-attribute))
-                       (funcall old-span-fn dom)))))
+                       (funcall old-span-fn dom))))
+                  ((symbol-function 'shr-tag-img)
+                   (lambda (dom &rest _)
+                     (ematrix-room--html-image-insert dom session))))
           (shr-insert-document
            (libxml-parse-html-region (point-min) (point-max))))))
     (string-trim (buffer-substring (point) (point-max)))))

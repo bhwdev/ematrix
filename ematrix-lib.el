@@ -1511,6 +1511,92 @@ Lines with such faces (yanked code, say) are kept as they are, in
                           lines "<br />"))))
          (nreverse blocks) "")))))
 
+;;;;; Redaction history
+
+(defcustom ematrix-redaction-history nil
+  "Whether to keep what redacted messages said, to reveal them later.
+When a message seen is redacted, its sender, time and body are
+written to `ematrix-redaction-history-file', so that
+`ematrix-room-reveal-redacted' can show it even after a restart,
+and `ematrix-show-redaction-history' lists them.
+Keeping what others deleted may be expected of moderators, or
+unwelcome: it is off by default."
+  :type 'boolean
+  :group 'ematrix)
+
+(defcustom ematrix-redaction-history-file
+  (expand-file-name "ematrix/redactions.jsonl"
+                    (or (getenv "XDG_DATA_HOME") "~/.local/share"))
+  "File of redacted messages' content (see `ematrix-redaction-history').
+One JSON object per line; only the user can read it."
+  :type 'file
+  :group 'ematrix)
+
+(defun ematrix--log-redaction (redacted redaction room)
+  "Write what REDACTED (an event) said to the redaction history.
+REDACTION is the redaction event, in ROOM."
+  (when-let* ((body (map-elt (ematrix-event-content redacted) 'body)))
+    (let ((file ematrix-redaction-history-file)
+          (record (ematrix-alist "room_id" (ematrix-room-id room)
+                                 "event_id" (ematrix-event-id redacted)
+                                 "sender" (ematrix-user-id (ematrix-event-sender redacted))
+                                 "ts" (ematrix-event-origin-server-ts redacted)
+                                 "body" body
+                                 "redacted_by" (ematrix-user-id (ematrix-event-sender redaction))
+                                 "reason" (map-elt (ematrix-event-content redaction) 'reason)
+                                 "redacted_ts" (ematrix-event-origin-server-ts redaction))))
+      (with-demoted-errors "Ematrix: Could not keep a redacted message: %S"
+        (make-directory (file-name-directory file) t)
+        (with-file-modes #o600
+          (write-region (concat (json-encode record) "\n") nil file 'append 'silent))))))
+
+(defun ematrix--redaction-history ()
+  "Return the redaction history's records (alists), oldest first."
+  (when (file-readable-p ematrix-redaction-history-file)
+    (with-temp-buffer
+      (insert-file-contents ematrix-redaction-history-file)
+      (cl-loop for line in (split-string (buffer-string) "\n" t)
+               for record = (ignore-errors (json-parse-string line :object-type 'alist
+                                                              :null-object nil))
+               when record collect record))))
+
+(defun ematrix--logged-redaction (event-id)
+  "Return the redaction history's record of EVENT-ID, or nil."
+  (cl-find event-id (ematrix--redaction-history)
+           :key (lambda (record) (alist-get 'event_id record)) :test #'equal :from-end t))
+
+;;;###autoload
+(defun ematrix-show-redaction-history ()
+  "Show the redacted messages kept (see `ematrix-redaction-history'), newest first."
+  (interactive)
+  (let ((records (reverse (ematrix--redaction-history)))
+        (buffer (get-buffer-create "*Ematrix redactions*")))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (special-mode)
+        (if (null records)
+            (insert (if ematrix-redaction-history
+                        "No redacted message kept yet.\n"
+                      "No redacted message kept: `ematrix-redaction-history' is off.\n"))
+          (dolist (record records)
+            (pcase-let (((map room_id sender ts body redacted_by reason) record))
+              (insert (propertize (format-time-string "%F %R" (/ (or ts 0) 1000)) 'face 'shadow)
+                      " " (propertize (or sender "?") 'face 'bold)
+                      (propertize (format " in %s" (if-let* ((room (cl-loop for (_ . session) in ematrix-sessions
+                                                                            thereis (cl-find room_id (ematrix-session-rooms session)
+                                                                                             :key #'ematrix-room-id :test #'equal))))
+                                                       (ematrix--room-display-name room)
+                                                     room_id))
+                                  'face 'shadow)
+                      (propertize (format "  (redacted by %s%s)" redacted_by
+                                          (if (and reason (not (string-empty-p reason)))
+                                              (format ": %s" reason) ""))
+                                  'face 'shadow)
+                      "\n  " (replace-regexp-in-string "\n" "\n  " body) "\n\n"))))
+        (goto-char (point-min))))
+    (pop-to-buffer buffer)))
+
 ;;;;; Bridges
 
 (defcustom ematrix-plain-bridges '("telegram")

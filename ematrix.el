@@ -955,7 +955,10 @@ Adds sender to `ematrix-users' when necessary."
                       ;; Since very few events will be redactions and have this key, we
                       ;; record it in the local slot alist rather than as another slot on
                       ;; the struct.
-                      :local (when redacts
+                      :local (when-let* ((redacts (or redacts
+                                                      ;; Room versions 11 and later.
+                                                      (and (equal type "m.room.redaction")
+                                                           (map-elt content 'redacts)))))
                                (ematrix-alist 'redacts redacts)))))
 
 (defun ematrix--put-event (event _room session)
@@ -1209,6 +1212,13 @@ and `session' to the session.  Adds function to
   (pcase-let* (((cl-struct ematrix-event (content (map topic))) event))
     (when topic
       (setf (ematrix-room-topic room) topic))))
+
+(ematrix-defevent "m.room.redaction"
+  ;; Keep what the message said, if asked to (`ematrix-redaction-history').
+  (when-let* ((ematrix-redaction-history)
+              (redacted-id (alist-get 'redacts (ematrix-event-local event)))
+              (redacted (gethash redacted-id (ematrix-session-events session))))
+    (ematrix--log-redaction redacted event room)))
 
 (ematrix-defevent "m.receipt"
   (pcase-let (((cl-struct ematrix-event content) event)
