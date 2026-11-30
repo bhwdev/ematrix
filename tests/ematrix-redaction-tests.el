@@ -167,6 +167,90 @@
             (should (eq 'image (car-safe (get-text-property (1- (point)) 'display))))))
       (kill-buffer buffer))))
 
+(ert-deftest ematrix-read-marks ()
+  (let* ((ematrix-room-avatars nil)
+         (inhibit-message t)
+         (ematrix-room-read-marks 'both)
+         (me (make-ematrix-user :id "@me:example.org"))
+         (them (make-ematrix-user :id "@them:example.org" :displayname "Them"))
+         (ematrix-users (make-hash-table :test #'equal))
+         (session (make-ematrix-session :user me :events (make-hash-table :test #'equal)))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room"))
+         (events (cl-loop for i from 1 to 3
+                          collect (make-ematrix-event :id (format "$%d" i) :type "m.room.message"
+                                                      :sender me :origin-server-ts i
+                                                      :content `((msgtype . "m.text")
+                                                                 (body . ,(format "mine %d" i))))))
+         (buffer (ematrix-room--buffer session room "*ematrix read marks test*")))
+    (puthash "@them:example.org" them ematrix-users)
+    (unwind-protect
+        (with-current-buffer buffer
+          (dolist (event events)
+            (puthash (ematrix-event-id event) event (ematrix-session-events session)))
+          (ematrix-room--process-events events)
+          (should-not (string-match-p "✓✓" (buffer-string)))
+          (cl-flet ((receipt (event-id)
+                      (let ((receipt (make-ematrix-event
+                                      :type "m.receipt"
+                                      :content `((,(intern event-id)
+                                                  (m.read (@them:example.org (ts . 10))))))))
+                        (ematrix--process-event receipt room session)
+                        (ematrix-room--process-events (list receipt))))
+                    (line (n)
+                      (save-excursion
+                        (goto-char (point-min))
+                        (search-forward (format "mine %d" n))
+                        (list (string-trim-right (buffer-substring-no-properties (point) (line-end-position)))
+                              (memq 'ematrix-room-read-by-others
+                                    (ensure-list (get-text-property (1- (point)) 'face)))))))
+            (receipt "$2")
+            (should (equal (car (line 2)) " ✓✓"))
+            (should (equal (car (line 1)) ""))
+            (should (cadr (line 1)))
+            (should-not (cadr (line 3)))
+            (should (equal "Read by Them"
+                           (save-excursion (goto-char (point-min)) (search-forward "✓✓")
+                                           (get-text-property (1- (point)) 'help-echo))))
+            ;; Further read: the mark moves.
+            (receipt "$3")
+            (should (equal (car (line 2)) ""))
+            (should (equal (car (line 3)) " ✓✓"))
+            (should (cadr (line 3)))))
+      (kill-buffer buffer))))
+
+(ert-deftest ematrix-room-toggles ()
+  (let* ((ematrix-room-avatars nil)
+         (ematrix-room-html t)
+         (inhibit-message t)
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")
+                                        :events (make-hash-table :test #'equal)))
+         (event (make-ematrix-event :id "$m" :type "m.room.message"
+                                    :sender (make-ematrix-user :id "@them:example.org")
+                                    :origin-server-ts 1
+                                    :content '((msgtype . "m.text") (body . "**plain**")
+                                               (format . "org.matrix.custom.html")
+                                               (formatted_body . "<b>rich</b>"))))
+         (one (ematrix-room--buffer session (make-ematrix-room :id "!1" :display-name "One") "*one*"))
+         (two (ematrix-room--buffer session (make-ematrix-room :id "!2" :display-name "Two") "*two*")))
+    (unwind-protect
+        (progn
+          (dolist (buffer (list one two))
+            (with-current-buffer buffer (ematrix-room--process-events (list event))))
+          (with-current-buffer one
+            (ematrix-room-toggle-html)
+            (should (string-match-p "\\*\\*plain\\*\\*" (buffer-string))))
+          (with-current-buffer two
+            (should (string-match-p "rich" (buffer-string))))
+          ;; Globally: every room, the local settings dropped.
+          (with-current-buffer two
+            (ematrix-room-toggle-html t))
+          (dolist (buffer (list one two))
+            (with-current-buffer buffer
+              (should-not (local-variable-p 'ematrix-room-html))
+              (should (string-match-p "\\*\\*plain\\*\\*" (buffer-string))))))
+      (kill-buffer one)
+      (kill-buffer two))))
+
 (provide 'ematrix-redaction-tests)
 
 ;;; ematrix-redaction-tests.el ends here

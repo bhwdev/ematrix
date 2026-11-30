@@ -124,6 +124,7 @@ Used by `ematrix-room-send-message'.")
 
 (defvar ematrix-room--html-images)
 (defvar ematrix-room-images)
+(defvar ematrix-room-html)
 
 (defvar ematrix-room--upload-confirmed nil
   "Non-nil when uploading has been confirmed already (for several files).")
@@ -239,6 +240,9 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "M-s s") #'ematrix-search)
     (define-key map (kbd "r d") #'ematrix-describe-room)
     (define-key map (kbd "r m") #'ematrix-list-members)
+    (define-key map (kbd "r i") #'ematrix-room-toggle-images)
+    (define-key map (kbd "r h") #'ematrix-room-toggle-html)
+    (define-key map (kbd "r a") #'ematrix-room-toggle-avatars)
     (define-key map (kbd "r o") #'ematrix-room-overview)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
@@ -3748,6 +3752,7 @@ data slot."
                           (map-nested-elt event '(content event_id)))
             :fully-read-event (when-let* ((event (alist-get "m.fully_read" (ematrix-room-account-data room) nil nil #'equal)))
                                 (map-nested-elt event '(content event_id))))
+          (ematrix-room--update-read-marks)
           (run-hook-with-args 'ematrix-room-buffer-functions room session))
         ;; Return the buffer!
         new-buffer)))
@@ -4224,6 +4229,100 @@ VIA is a list of servers to join it through."
 ;;;;; Read markers
 
 ;; Marking rooms as read and showing lines where marks are.
+
+;;;;; Others' read receipts
+
+(defcustom ematrix-room-read-marks 'check
+  "How others' read receipts show on the user's own messages.
+`check': \"✓✓\" on the newest one someone has read (who, in its
+tooltip); `dim': every one someone has read dimmed; `both'; or
+`none'.  (After elneo's `elneo-room-read-marks'.)"
+  :type '(choice (const :tag "✓✓ on the newest read" check)
+                 (const :tag "Dim those read" dim)
+                 (const :tag "Both" both)
+                 (const :tag "Nothing" none))
+  :group 'ematrix-room)
+
+(defface ematrix-room-read-mark '((t (:inherit success)))
+  "The ✓✓ of own messages others have read."
+  :group 'ematrix-room-faces)
+
+(defface ematrix-room-read-by-others '((t (:inherit shadow)))
+  "Own messages others have read (with `ematrix-room-read-marks' `dim')."
+  :group 'ematrix-room-faces)
+
+(defvar-local ematrix-room--read-marks nil
+  "Others' reading in a room buffer: (TS . EVENT-ID).
+TS is the time of the newest message others have read, EVENT-ID
+that of the newest own message no newer (the one marked ✓✓).")
+
+(defun ematrix-room--others-read (room session)
+  "Return an alist of ROOM's other members to the time of the newest message they read.
+Only receipts for messages known on SESSION count."
+  (let ((me (ematrix-user-id (ematrix-session-user session))) (readers nil))
+    (maphash (lambda (user-id receipt)
+               (unless (equal user-id me)
+                 (when-let* ((event (gethash (car receipt) (ematrix-session-events session))))
+                   (push (cons user-id (ematrix-event-origin-server-ts event)) readers))))
+             (ematrix-room-receipts room))
+    readers))
+
+(defun ematrix-room--own-event-p (event session)
+  "Return non-nil if EVENT is a message sent by SESSION's user."
+  (and (ematrix-event-p event)
+       (equal "m.room.message" (ematrix-event-type event))
+       (equal (ematrix-user-id (ematrix-event-sender event))
+              (ematrix-user-id (ematrix-session-user session)))))
+
+(defun ematrix-room--update-read-marks ()
+  "Show others' reading of the user's messages in the current room buffer again.
+Only the messages whose marks change are shown again."
+  (unless (eq ematrix-room-read-marks 'none)
+    (let* ((ts (cl-loop for (_ . ts) in (ematrix-room--others-read ematrix-room ematrix-session)
+                        maximize ts))
+           (ts (if (numberp ts) ts 0))
+           (old (or ematrix-room--read-marks '(0)))
+           (check (when (> ts 0)
+                    (cl-loop with node = (ewoc-nth ematrix-ewoc -1)
+                             while node
+                             for data = (ewoc-data node)
+                             when (and (ematrix-room--own-event-p data ematrix-session)
+                                       (<= (ematrix-event-origin-server-ts data) ts))
+                             return (ematrix-event-id data)
+                             do (setf node (ewoc-prev ematrix-ewoc node))))))
+      (unless (equal (cons ts check) old)
+        (setq ematrix-room--read-marks (cons ts check))
+        (let ((inhibit-read-only t)
+              (low (min ts (car old)))
+              (high (max ts (car old))))
+          (ewoc-map (lambda (data)
+                      (and (ematrix-room--own-event-p data ematrix-session)
+                           (or (member (ematrix-event-id data) (list check (cdr old)))
+                               (and (memq ematrix-room-read-marks '(dim both))
+                                    (< low (ematrix-event-origin-server-ts data))
+                                    (<= (ematrix-event-origin-server-ts data) high)))))
+                    ematrix-ewoc))))))
+
+(defun ematrix-room--read-mark (event room session)
+  "Return the read mark of own EVENT in ROOM on SESSION, or nil.
+See `ematrix-room-read-marks'."
+  (when (and (memq ematrix-room-read-marks '(check both))
+             (equal (ematrix-event-id event) (cdr ematrix-room--read-marks)))
+    (propertize "✓✓" 'face 'ematrix-room-read-mark
+                'help-echo (concat "Read by "
+                                   (mapconcat (pcase-lambda (`(,user-id . ,_))
+                                                (ematrix--user-displayname-in
+                                                 room (or (gethash user-id ematrix-users)
+                                                          (make-ematrix-user :id user-id))))
+                                              (cl-remove-if (lambda (reader)
+                                                              (< (cdr reader)
+                                                                 (ematrix-event-origin-server-ts event)))
+                                                            (ematrix-room--others-read room session))
+                                              ", ")))))
+
+(ematrix-room-defevent "m.receipt"
+  (ignore event)
+  (ematrix-room--update-read-marks))
 
 (ematrix-room-defevent "m.read"
   (ematrix-room-move-read-markers ematrix-room
@@ -5056,7 +5155,10 @@ Format defaults to `ematrix-room-message-format-spec', which see."
         (left-margin-width ematrix-room-left-margin-width)
         (right-margin-width ematrix-room-right-margin-width)
         (trust-marks ematrix-room-trust-marks)
-        (thread-root ematrix-thread-root))
+        (thread-root ematrix-thread-root)
+        (read-marks ematrix-room--read-marks)
+        (images ematrix-room-images)
+        (html ematrix-room-html))
     ;; Copied from `format-spec'.
     (with-current-buffer
         (or (get-buffer " *ematrix-room--format-message*")
@@ -5071,6 +5173,9 @@ Format defaults to `ematrix-room-message-format-spec', which see."
       ;; HACK: Setting these buffer-locally in a temp buffer is ugly.
       (setq-local ematrix-room-trust-marks trust-marks)
       (setq-local ematrix-thread-root thread-root)
+      (setq-local ematrix-room--read-marks read-marks
+                  ematrix-room-images images
+                  ematrix-room-html html)
       (setq-local ematrix-room-left-margin-width left-margin-width)
       (setq-local ematrix-room-right-margin-width right-margin-width)
       (insert format)
@@ -5277,20 +5382,52 @@ See `ematrix-room-trust-marks'."
 (declare-function ematrix-thread--latest-event-id "ematrix-thread")
 (declare-function ematrix-thread--buffers "ematrix-thread")
 
+(defun ematrix-room--toggle (variable globally)
+  "Toggle VARIABLE in this room buffer, or with GLOBALLY, its default.
+Room buffers are shown again.  For the room buffer toggles."
+  (cl-flet ((refresh ()
+              (let ((inhibit-read-only t))
+                (ewoc-refresh ematrix-ewoc)
+                (force-mode-line-update))))
+    (if globally
+        (progn
+          (set-default variable (not (default-value variable)))
+          (dolist (buffer (buffer-list))
+            (with-current-buffer buffer
+              (when (and (derived-mode-p 'ematrix-room-mode) ematrix-ewoc)
+                (kill-local-variable variable)
+                (refresh))))
+          (message "%s: %s in all rooms" variable (if (default-value variable) "on" "off")))
+      (unless (derived-mode-p 'ematrix-room-mode)
+        (user-error "Not in a room buffer"))
+      (set (make-local-variable variable) (not (symbol-value variable)))
+      (refresh)
+      (message "%s: %s in this room (C-u: in all)" variable
+               (if (symbol-value variable) "on" "off")))))
+
 (defun ematrix-room-toggle-trust-marks (&optional globally)
   "Toggle trust marks (see `ematrix-room-trust-marks') in this room.
 With prefix argument GLOBALLY, toggle the default for all rooms."
   (interactive "P")
-  (if globally
-      (progn (setq-default ematrix-room-trust-marks (not (default-value 'ematrix-room-trust-marks)))
-             (dolist (buffer (buffer-list))
-               (with-current-buffer buffer
-                 (when (derived-mode-p 'ematrix-room-mode)
-                   (kill-local-variable 'ematrix-room-trust-marks)
-                   (ewoc-refresh ematrix-ewoc)))))
-    (setq-local ematrix-room-trust-marks (not ematrix-room-trust-marks))
-    (ewoc-refresh ematrix-ewoc))
-  (message "Trust marks %s" (if ematrix-room-trust-marks "on" "off")))
+  (ematrix-room--toggle 'ematrix-room-trust-marks globally))
+
+(defun ematrix-room-toggle-images (&optional globally)
+  "Toggle images (see `ematrix-room-images') in this room.
+With prefix argument GLOBALLY, toggle the default for all rooms."
+  (interactive "P")
+  (ematrix-room--toggle 'ematrix-room-images globally))
+
+(defun ematrix-room-toggle-html (&optional globally)
+  "Toggle showing messages' formatting (see `ematrix-room-html') in this room.
+With prefix argument GLOBALLY, toggle the default for all rooms."
+  (interactive "P")
+  (ematrix-room--toggle 'ematrix-room-html globally))
+
+(defun ematrix-room-toggle-avatars (&optional globally)
+  "Toggle the room's avatar (see `ematrix-room-avatars') in this room.
+With prefix argument GLOBALLY, toggle the default for all rooms."
+  (interactive "P")
+  (ematrix-room--toggle 'ematrix-room-avatars globally))
 
 (defun ematrix-room--strip-reply-fallback (body formatted-body)
   "Return (BODY . FORMATTED-BODY) of a reply without its fallback.
@@ -5369,7 +5506,14 @@ Load older messages until it is found, if need be."
                        (user-error "No reply at point"))))
     (ematrix-room-find-event parent-id)))
 
-(cl-defun ematrix-room--format-message-body (event session &key (formatted-p t))
+(defcustom ematrix-room-html t
+  "Whether messages are shown with their formatting (their HTML).
+Otherwise, their plain bodies are shown.  `ematrix-room-toggle-html'
+toggles it in a room."
+  :type 'boolean
+  :group 'ematrix-room)
+
+(cl-defun ematrix-room--format-message-body (event session &key (formatted-p ematrix-room-html))
   "Return formatted body of \"m.room.message\" EVENT on SESSION.
 If FORMATTED-P, return the formatted body content, when available."
   (pcase-let* (((cl-struct ematrix-event content
@@ -5448,6 +5592,12 @@ If FORMATTED-P, return the formatted body content, when available."
     (when-let* (((bound-and-true-p ematrix-room-trust-marks))
                 (mark (ematrix-room--trust-mark event)))
       (setf body (concat body " " mark)))
+    (when (and ematrix-room--read-marks (ematrix-room--own-event-p event session))
+      (when (and (memq ematrix-room-read-marks '(dim both))
+                 (<= (ematrix-event-origin-server-ts event) (car ematrix-room--read-marks)))
+        (add-face-text-property 0 (length body) 'ematrix-room-read-by-others t body))
+      (when-let* ((mark (ematrix-room--read-mark event ematrix-room session)))
+        (setf body (concat body " " mark))))
     (pcase (alist-get 'local-echo (ematrix-event-local event))
       ('pending (setf body (concat body " " (propertize "⏱" 'face 'shadow
                                                         'help-echo "Being sent"))))
@@ -7831,6 +7981,9 @@ For use in `completion-at-point-functions'."
               ("r d" "Describe room" ematrix-describe-room)
               ("r m" "List members" ematrix-list-members)
               ("r o" "Room page (overview)" ematrix-room-overview)
+              ("r i" "Toggle images (C-u: all rooms)" ematrix-room-toggle-images)
+              ("r h" "Toggle formatting (C-u: all rooms)" ematrix-room-toggle-html)
+              ("r a" "Toggle avatar (C-u: all rooms)" ematrix-room-toggle-avatars)
               ("r t" "Set topic" ematrix-room-set-topic)
               ("r E" "Set name" ematrix-room-set-name)
               ("r A" "Set avatar" ematrix-room-set-avatar)
