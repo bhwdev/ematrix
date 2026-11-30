@@ -102,6 +102,10 @@ pub async fn handle(state: &AppState, sub: &str, req: Request) -> Result<Respons
                 Err(e) => Ok(json_error(StatusCode::BAD_REQUEST, format!("{e:#}"))),
             }
         }
+        ("POST", ["forget"]) => {
+            let body = read_json_body(req).await?;
+            forget(state, &body).await
+        }
         ("POST", ["bootstrap"]) => {
             let body = read_json_body(req).await?;
             bootstrap(state, body).await
@@ -192,6 +196,33 @@ fn decode(segment: &str) -> String {
     percent_encoding::percent_decode_str(segment)
         .decode_utf8_lossy()
         .into_owned()
+}
+
+/// POST /_ematrix/forget {user_id, device_id}: drop a device's sessions
+/// and delete its store, once it is logged out (or to be given up).
+async fn forget(state: &AppState, body: &serde_json::Value) -> Result<Response, ProxyError> {
+    let (Some(user_id), Some(device_id)) = (body["user_id"].as_str(), body["device_id"].as_str())
+    else {
+        return Ok(json_error(
+            StatusCode::BAD_REQUEST,
+            "missing user_id or device_id",
+        ));
+    };
+    let Ok(user_id) = ruma::OwnedUserId::try_from(user_id) else {
+        return Ok(json_error(StatusCode::BAD_REQUEST, "invalid user_id"));
+    };
+    let device_id = ruma::OwnedDeviceId::from(device_id);
+    for ctx in state.sessions.list().await {
+        if ctx.user_id == user_id && ctx.device_id == device_id {
+            state.sessions.remove(&ctx).await;
+        }
+    }
+    crate::proxy::forget_store(&crate::crypto::machine::account_store_dir(
+        &state.config,
+        &user_id,
+        &device_id,
+    ));
+    Ok(Json(serde_json::json!({})).into_response())
 }
 
 /// The /_ematrix/debug/* routes behind `ctl debug`.
@@ -415,10 +446,24 @@ async fn status(state: &AppState) -> Result<Response, ProxyError> {
             },
         }));
     }
+    let refused: Vec<_> = state
+        .sessions
+        .refused()
+        .iter()
+        .map(|conflict| {
+            serde_json::json!({
+                "user_id": conflict.user_id.as_str(),
+                "device_id": conflict.device_id.as_str(),
+                "detail": conflict.detail(),
+            })
+        })
+        .collect();
     let body = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "homeservers": state.homeservers.list(),
         "sessions": sessions,
+        "refused": refused,
+        "uptime_secs": state.started.elapsed().map(|d| d.as_secs()).unwrap_or_default(),
     });
     Ok(Json(body).into_response())
 }

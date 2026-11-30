@@ -1448,6 +1448,8 @@ async fn admin_status_and_session_selection() {
     );
     assert_eq!(session["cross_signing"]["has_master"], false);
     assert_eq!(session["backup"]["enabled"], false);
+    assert_eq!(body["refused"], json!([]));
+    assert!(body["uptime_secs"].is_u64());
 
     // With two accounts the target must be named ...
     h.connect(BOB, "BOBDEVICE").await;
@@ -2090,8 +2092,14 @@ async fn verification_brings_the_cross_signing_and_backup_keys_along() {
         .unwrap();
     assert!(inbox.is_empty());
 
-    // The backup restored history from before either device ...
+    // The backup restored history from before either device (the keys
+    // are restored after the backup is taken up, in the background) ...
     let messages = format!("/_matrix/client/r0/rooms/{}/messages?dir=b", enc(&room));
+    wait_for("the backup's room keys are restored", async || {
+        let (_, body) = two.get(&token_two, &messages).await;
+        body["chunk"][0]["content"]["body"] == "from before ematrix"
+    })
+    .await;
     let (_, body) = two.get(&token_two, &messages).await;
     assert_decrypted_text(&body["chunk"][0], "from before ematrix");
 
@@ -3573,4 +3581,44 @@ async fn logging_out_drops_the_session() {
     .await;
     assert_eq!(h.hs.requests_to("/logout").len(), 1);
     assert!(h.state.sessions.by_token(&alice).await.is_none());
+}
+
+#[tokio::test]
+async fn logging_out_deletes_the_device_store() {
+    let h = Harness::start().await;
+    let alice = h.connect(ALICE, "ALICEDEVICE").await;
+    let bob = h.connect(BOB, "BOBDEVICE").await;
+    let ctx = h.state.sessions.by_token(&alice).await.unwrap();
+    let store =
+        crate::crypto::machine::account_store_dir(&h.state.config, &ctx.user_id, &ctx.device_id);
+    drop(ctx);
+    assert!(store.is_dir());
+    h.request(
+        Method::POST,
+        "/_matrix/client/v3/logout",
+        Some(&alice),
+        Some(&json!({})),
+    )
+    .await;
+    assert!(!store.exists());
+    assert!(
+        !store.parent().unwrap().exists(),
+        "the user's emptied directory"
+    );
+    // Other accounts keep theirs, until forgotten through the admin API.
+    let ctx = h.state.sessions.by_token(&bob).await.unwrap();
+    let bob_store =
+        crate::crypto::machine::account_store_dir(&h.state.config, &ctx.user_id, &ctx.device_id);
+    drop(ctx);
+    assert!(bob_store.is_dir());
+    let (status, _) = h
+        .post(
+            None,
+            "/_ematrix/forget",
+            &json!({ "user_id": BOB, "device_id": "BOBDEVICE" }),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(!bob_store.exists());
+    assert!(h.state.sessions.by_token(&bob).await.is_none());
 }

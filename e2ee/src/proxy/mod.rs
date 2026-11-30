@@ -335,6 +335,13 @@ async fn handle(
             {
                 tracing::info!(user_id = %ctx.user_id, device_id = %ctx.device_id, "logged out");
                 state.sessions.remove(&ctx).await;
+                // The device is gone on the homeserver: its keys, media keys
+                // and to-device position are of no more use.
+                forget_store(&crate::crypto::machine::account_store_dir(
+                    &state.config,
+                    &ctx.user_id,
+                    &ctx.device_id,
+                ));
             }
             Ok(response)
         }
@@ -415,6 +422,30 @@ async fn handle(
         }
         // Everything else passes through unchanged.
         _ => passthrough(&state, req).await,
+    }
+}
+
+/// Delete a logged-out device's store directory, and its user's directory
+/// if that is left empty.  Moved aside first, so that nothing still
+/// holding the device's (now unlinked) databases recreates files in it.
+pub(crate) fn forget_store(dir: &std::path::Path) {
+    let Some(parent) = dir.parent() else { return };
+    let aside = parent.join(format!(
+        ".forgotten-{}",
+        dir.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default()
+    ));
+    let result = std::fs::rename(dir, &aside).and_then(|()| std::fs::remove_dir_all(&aside));
+    match result {
+        Ok(()) => {
+            tracing::info!(store = %dir.display(), "deleted the logged-out device's store");
+            let _ = std::fs::remove_dir(parent);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(store = %dir.display(), "could not delete the logged-out device's store: {e}")
+        }
     }
 }
 
