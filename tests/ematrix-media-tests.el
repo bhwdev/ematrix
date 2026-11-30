@@ -75,6 +75,63 @@
     (cl-letf (((symbol-function 'ematrix-room-read-string) (lambda (&rest _) "Notes")))
       (should (equal "Notes" (ematrix-room--read-caption "/tmp/a.pdf"))))))
 
+(defconst ematrix-media-tests--pbm "P1\n2 2\n1 0\n0 1\n"
+  "A tiny image, of a type Emacs always knows.")
+
+(ert-deftest ematrix-image-viewer ()
+  (let* ((ematrix-room-avatars nil)
+         (ematrix-room-images nil)
+         (inhibit-message t)
+         (them (make-ematrix-user :id "@them:example.org" :displayname "Them"
+                                  :avatar-url "mxc://hs/face"))
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")
+                                        :events (make-hash-table :test #'equal)))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room"))
+         (images (cl-loop for i from 1 to 3
+                          collect (make-ematrix-event
+                                   :id (format "$i%d" i) :type "m.room.message" :sender them
+                                   :origin-server-ts i
+                                   :content `((msgtype . "m.image") (body . ,(format "pic%d.png" i))
+                                              (url . ,(format "mxc://hs/%d" i)))
+                                   :local `((image . ,ematrix-media-tests--pbm)))))
+         (text (make-ematrix-event :id "$t" :type "m.room.message" :sender them :origin-server-ts 2
+                                   :content '((msgtype . "m.text") (body . "not an image"))))
+         (buffer (ematrix-room--buffer session room "*ematrix viewer test*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'pop-to-buffer) #'set-buffer))
+          (with-current-buffer buffer
+            (ematrix-room--process-events (append images (list text))))
+          (ematrix-image-view (nth 1 images) room session)
+          (with-current-buffer "*Ematrix image*"
+            (should (string-prefix-p "[2/3] Them: pic2.png" (ematrix-image--header-line)))
+            (should (eq 'image (car-safe (get-text-property (point-min) 'display))))
+            (ematrix-image-next)
+            (should (string-prefix-p "[3/3] Them: pic3.png" (ematrix-image--header-line)))
+            (should-error (ematrix-image-next) :type 'user-error)
+            (ematrix-image-previous)
+            (ematrix-image-previous)
+            (should (string-prefix-p "[1/3]" (ematrix-image--header-line)))
+            (ematrix-image-zoom-in)
+            (should (string-suffix-p "(125%)" (ematrix-image--header-line)))
+            (ematrix-image-fit)
+            (should-not (string-match-p "%" (ematrix-image--header-line))))
+          ;; Not an image.
+          (should-error (ematrix-image-view text room session) :type 'user-error)
+          ;; An avatar.
+          (cl-letf (((symbol-function 'ematrix--media-request)
+                     (lambda (mxc _session &rest args)
+                       (should (equal "mxc://hs/face" mxc))
+                       (funcall (plist-get args :then) ematrix-media-tests--pbm))))
+            (with-current-buffer buffer
+              (goto-char (ewoc-location (ematrix-room--ewoc-last-matching ematrix-ewoc
+                                          (lambda (data) (eq data text)))))
+              (ematrix-room-view-avatar))
+            (with-current-buffer "*Ematrix image*"
+              (should (equal "Them (@them:example.org)" (ematrix-image--header-line)))
+              (should (eq 'image (car-safe (get-text-property (point-min) 'display)))))))
+      (kill-buffer buffer)
+      (when (get-buffer "*Ematrix image*") (kill-buffer "*Ematrix image*")))))
+
 (provide 'ematrix-media-tests)
 
 ;;; ematrix-media-tests.el ends here

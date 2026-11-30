@@ -145,6 +145,8 @@ Used to, e.g. call `ematrix-room-compose-org'.")
 (declare-function ematrix-search "ematrix-search")
 (declare-function ematrix-room-overview "ematrix-room-overview")
 (declare-function ematrix-room-attach-dired "ematrix-files")
+(declare-function ematrix-image-view "ematrix-image")
+(declare-function ematrix-room-view-avatar "ematrix-image")
 (declare-function ematrix-notify-switch-to-mentions-buffer "ematrix-notify")
 (declare-function ematrix-notify-switch-to-notifications-buffer "ematrix-notify")
 
@@ -227,6 +229,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "u RET") #'ematrix-send-direct-message)
     (define-key map (kbd "u i") #'ematrix-invite-user)
     (define-key map (kbd "u I") #'ematrix-ignore-user)
+    (define-key map (kbd "u a") #'ematrix-room-view-avatar)
 
     ;; Admin
     (define-key map (kbd "a r") #'ematrix-room-report-content)
@@ -7262,27 +7265,9 @@ options `ematrix-room-image-thumbnail-height' and
       (ematrix-room-image-show (posn-point pos)))))
 
 (defun ematrix-room-image-show (pos)
-  "Show image at POS in a new buffer."
+  "Show the image at POS in the image buffer (see `ematrix-image-view')."
   (interactive "d")
-  (pcase-let* ((image (copy-sequence (get-text-property pos 'display)))
-               (ematrix-event (ewoc-data (ewoc-locate ematrix-ewoc pos)))
-               ((cl-struct ematrix-event id) ematrix-event)
-               (buffer-name (format "*Ematrix image: %s*" id)))
-    (when (fboundp 'imagemagick-types)
-      ;; Only do this when ImageMagick is supported.
-      ;; FIXME: When requiring Emacs 27+, remove this (I guess?).
-      (setf (image-property image :type) 'imagemagick))
-    (setf (image-property image :scale) 1.0
-          (image-property image :max-width) nil
-          (image-property image :max-height) nil)
-    (unless (get-buffer buffer-name)
-      (with-current-buffer (get-buffer-create buffer-name)
-        (erase-buffer)
-        (insert-image image)
-        (image-mode)))
-    (pop-to-buffer buffer-name
-                   '((display-buffer-pop-up-frame
-                      (pop-up-frame-parameters . ((fullscreen . t) (maximized . t))))))))
+  (ematrix-image-view (ematrix-room--event-at pos) ematrix-room ematrix-session))
 
 (cl-defun ematrix-room--image-download (event session &key then else (authenticatedp t))
   "Download image EVENT on SESSION and call THEN, else ELSE.
