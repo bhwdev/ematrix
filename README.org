@@ -7,6 +7,7 @@ Ematrix is a fork of [[https://github.com/alphapapa/ement.el][Ement.el]] (since 
 - end-to-end encryption, through a bundled local proxy built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]]
 - Simplified Sliding Sync ([[https://github.com/matrix-org/matrix-spec-proposals/pull/4186][MSC4186]])
 - features found in [[https://github.com/aard-fi/elneo][elneo]]
+- scheduled messages
 
 * Installation
 :PROPERTIES:
@@ -242,7 +243,7 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :TOC:      :depth 0
 :END:
 
-** Unreleased
+** 0.2.0
 
 *Additions*
 + Messages sent later: ~ematrix-room-schedule-message~ (~s l~, ~C-c C-s~ in compose buffers) queues one, with its formatting, reply and thread, in ~ematrix-schedule-file~; ~ematrix-schedule-mode~, turned on in an init file, sends each when it is due, connected or not (with the saved session, through the E2EE proxy, which it starts), and what fell due while Emacs was not running shortly after it starts; ~ematrix-schedule-list~ lists and cancels them.
