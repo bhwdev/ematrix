@@ -74,6 +74,12 @@
 (require 'ematrix-notify)
 (require 'ematrix-search)
 
+;; Named by the hooks' defaults: defined even when ematrix is loaded from
+;; a source tree without generated autoloads.
+(autoload 'ematrix-room-list-auto-update "ematrix-room-list")
+(autoload 'ematrix-room-list--after-initial-sync "ematrix-room-list")
+(autoload 'ematrix-tabulated-room-list-auto-update "ematrix-tabulated-room-list")
+
 ;;;; Variables
 
 (defvar ematrix-sessions nil
@@ -680,6 +686,16 @@ succeeds."
                                 (not (map-elt ematrix-syncs session)))
                        (ematrix--sync session :timeout timeout :quiet t)))))))
 
+(defun ematrix--run-sync-hook (hook session)
+  "Run HOOK's functions with SESSION, each of them, whatever the others do.
+An error in one is shown, not raised: it would stop the session's
+syncing (`ematrix--auto-sync' is one of them)."
+  (run-hook-wrapped hook (lambda (function session)
+                           (with-demoted-errors "Ematrix: Error after syncing: %S"
+                             (funcall function session))
+                           nil)
+                    session))
+
 (defun ematrix--sync-callback (session data)
   "Process sync DATA for SESSION.
 Runs `ematrix-sync-callback-hook' with SESSION."
@@ -728,7 +744,7 @@ Runs `ematrix-sync-callback-hook' with SESSION."
     ;; maintain at least some usability rather than to keep repeating a broken behavior.
     (setf (ematrix-session-next-batch session) next-batch)
     ;; Run hooks which update buffers, etc.
-    (run-hook-with-args 'ematrix-sync-callback-hook session)
+    (ematrix--run-sync-hook 'ematrix-sync-callback-hook session)
     ;; Show sync message if appropriate, and run after-initial-sync-hook.
     (when (ematrix--sync-messages-p session)
       (message (concat "Ematrix: Sync done."

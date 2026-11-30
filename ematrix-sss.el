@@ -54,6 +54,7 @@
 (defvar ematrix-sync-callback-hook)
 (defvar ematrix-after-initial-sync-hook)
 (declare-function ematrix--sync-succeeded "ematrix")
+(declare-function ematrix--run-sync-hook "ematrix")
 (declare-function ematrix--sync-failed "ematrix")
 (declare-function ematrix--sync "ematrix")
 (declare-function ematrix--retry-sync "ematrix")
@@ -256,7 +257,7 @@ when the connection has a position).  If QUIET, show no message."
     (let ((initial-p (and (ematrix-sss-complete-p state)
                           (not (ematrix-session-has-synced-p session)))))
       ;; Run hooks which update buffers, etc., and sync again.
-      (run-hook-with-args 'ematrix-sync-callback-hook session)
+      (ematrix--run-sync-hook 'ematrix-sync-callback-hook session)
       (when initial-p
         (run-hook-with-args 'ematrix-after-initial-sync-hook session)
         (ematrix-e2ee--bootstrap-hint session)

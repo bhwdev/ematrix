@@ -2152,8 +2152,11 @@ room ID needs unless the user's server is in the room already."
            ;; synapse (arbitrary unicode isn't intentionally allowed,
            ;; but it's not disallowed either)".  See
            ;; <https://matrix.to/#/!jxlRxnrZCsjpjDubDX:matrix.org/$Cnb53UQdYnGFizM49Aje_Xs0BxVdt-be7Dnm7_k-0ho>.
-           (rx bos (or "#" "!") (1+ (not (any ":")))
-               ":" (1+ (or alnum (any "-."))))
+           (rx bos (or (seq "#" (1+ (not (any ":"))) ":" (1+ (or alnum (any "-."))))
+                       ;; Room IDs of room version 12 and later have no server
+                       ;; part (MSC4291).
+                       (seq "!" (1+ (not (any ":")))
+                            (optional ":" (1+ (or alnum (any "-.")))))))
            id-or-alias)
     (user-error "Invalid room ID or alias (use, e.g. \"#ROOM-ALIAS:SERVER\")"))
   (let ((endpoint (format "join/%s" (url-hexify-string id-or-alias))))
@@ -3022,9 +3025,11 @@ here: the message stays redacted for everyone."
                                          :predicate #'ematrix--space-p)))
        (list ematrix-room space ematrix-session))))
   (pcase-let* (((cl-struct ematrix-room (id child-id)) room)
-               (routing-server (progn
-                                 (string-match (rx (1+ (not (any ":"))) ":" (group (1+ anything))) child-id)
-                                 (match-string 1 child-id)))
+               (routing-server (or (ematrix-room--server-of child-id)
+                                   ;; Room version 12 and later: no server in room
+                                   ;; IDs (MSC4291); the user's is in the room.
+                                   (ematrix-room--server-of
+                                    (ematrix-user-id (ematrix-session-user session)))))
                (action (if (ematrix--room-in-space-p room space)
                            'remove 'add))
                (data (pcase action

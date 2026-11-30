@@ -157,6 +157,25 @@ API (recording requests in `admin'), disconnecting (in `disconnected')."
               (should (string-match-p "Saved, not connected\n  @old:example.org \\[Connect\\]" text)))
           (kill-buffer))))))
 
+(defvar ematrix-test--hook nil
+  "A hook for testing.")
+
+(ert-deftest ematrix-sync-hook-errors-do-not-stop-syncing ()
+  "A failing function after a sync does not keep the others (syncing again) from running."
+  (let* ((ran nil)
+         (inhibit-message t)
+         (ematrix-test--hook (list (lambda (_) (push 'first ran))
+                                   (lambda (_) (error "Broken"))
+                                   (lambda (_) (push 'sync-again ran)))))
+    (ematrix--run-sync-hook 'ematrix-test--hook (make-ematrix-session))
+    (should (equal '(sync-again first) ran))))
+
+(ert-deftest ematrix-hook-defaults-are-defined ()
+  "The functions the hooks name by default are defined, from a source tree too."
+  (dolist (hook '(ematrix-sync-callback-hook ematrix-after-initial-sync-hook ematrix-room-view-hook))
+    (dolist (function (default-value hook))
+      (should (fboundp function)))))
+
 (provide 'ematrix-account-tests)
 
 ;;; ematrix-account-tests.el ends here

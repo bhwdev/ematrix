@@ -20,6 +20,21 @@
 (require 'ematrix)
 (require 'ematrix-recovery)
 
+(when (getenv "EMATRIX_LIVE_TRACE")
+  ;; Each sliding sync response: its position, and per room, how many
+  ;; timeline events and whether it is new to the connection.
+  (advice-add 'ematrix-sss--callback :before
+              (lambda (session data)
+                (message "TRACE %s pos=%s lists=%S rooms=%S"
+                         (ematrix-user-id (ematrix-session-user session))
+                         (alist-get 'pos data)
+                         (alist-get 'lists data)
+                         (mapcar (pcase-lambda (`(,id . ,room))
+                                   (list id (length (alist-get 'timeline room))
+                                         (alist-get 'initial room)
+                                         (alist-get 'membership room)))
+                                 (alist-get 'rooms data))))))
+
 (defun ematrix-live--wait (what seconds predicate)
   "Wait up to SECONDS for PREDICATE to return non-nil; return it, or fail with WHAT."
   (let ((deadline (+ (float-time) seconds))
@@ -100,7 +115,9 @@
                                             (and (equal room-id (ematrix-room-id room))
                                                  (eq 'invite (ematrix-room-status room))))
                                           (ematrix-session-rooms bob))))
-        (ematrix-live--request bob (format "join/%s" (url-hexify-string room-id)) 'post nil)
+        ;; As ematrix joins (an empty body), not a JSON null, which Tuwunel refuses.
+        (let ((ematrix-room-join-view-buffer nil))
+          (ematrix-room-join room-id bob))
         (ematrix-live--wait "Bob has joined, in his sync" 60
                             (lambda ()
                               (cl-find-if (lambda (room)
@@ -155,6 +172,17 @@
         (message "LIVE: PASSED")
         (kill-emacs 0))
     (error (message "LIVE: FAILED: %S" err)
+           ;; What each account has of its rooms: whether an event came at all,
+           ;; and whether decrypted.
+           (pcase-dolist (`(,id . ,session) ematrix-sessions)
+             (dolist (room (ematrix-session-rooms session))
+               (message "LIVE: %s in %s (%s): %s" id (ematrix-room-id room) (ematrix-room-status room)
+                        (mapconcat (lambda (event)
+                                     (format "%s%s" (ematrix-event-type event)
+                                             (if-let* ((body (alist-get 'body (ematrix-event-content event))))
+                                                 (format "[%s]" (truncate-string-to-width body 30))
+                                               "")))
+                                   (seq-take (ematrix-room-timeline room) 8) ", "))))
            (with-current-buffer (get-buffer-create "*ematrix-e2ee*")
              (message "LIVE: proxy log tail:\n%s"
                       (buffer-substring (max (point-min) (- (point-max) 4000)) (point-max))))

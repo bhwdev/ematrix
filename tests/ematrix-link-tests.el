@@ -209,6 +209,19 @@
                                    (car kill-ring))))
       (kill-buffer buffer))))
 
+(ert-deftest ematrix-room-join-accepts-v12-room-ids ()
+  "Room IDs of room version 12 have no server part (MSC4291)."
+  (let ((session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")))
+        (joined nil))
+    (cl-letf (((symbol-function 'ematrix-api)
+               (lambda (_session endpoint &rest _) (push endpoint joined))))
+      (ematrix-room-join "!Cvgb1mRrU9NbCR7YfX3AL7b0VgVijXaVt6RPCdyw5ck" session)
+      (ematrix-room-join "!old:example.org" session)
+      (ematrix-room-join "#room:example.org" session)
+      (should (= 3 (length joined)))
+      (should-error (ematrix-room-join "#no-server" session) :type 'user-error)
+      (should-error (ematrix-room-join "room" session) :type 'user-error))))
+
 (provide 'ematrix-link-tests)
 
 ;;; ematrix-link-tests.el ends here
