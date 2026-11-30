@@ -125,6 +125,100 @@
         (should (memq 'bold (ensure-list (get-text-property (1- (point)) 'face)))))
       (kill-buffer "*Ematrix preview*"))))
 
+(ert-deftest ematrix-attachment-tags-split ()
+  (should (equal '("Look:" ("image" . "/tmp/a.png") ("file" . "~/b.pdf") "and that's all")
+                 (ematrix-room--split-attachments
+                  "Look: [image: /tmp/a.png]\n[file: ~/b.pdf ]  and that's all  ")))
+  (should (equal '(("image" . "/tmp/a.png"))
+                 (ematrix-room--split-attachments " [image: /tmp/a.png] "))))
+
+(ert-deftest ematrix-attachments-sent-in-order ()
+  (let* ((dir (make-temp-file "ematrix-attach-" t))
+         (image (expand-file-name "a.png" dir))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room"))
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")))
+         (sent nil))
+    (unwind-protect
+        (progn
+          (write-region "" nil image)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t))
+                    ((symbol-function 'run-at-time) (lambda (_ _ fn &rest args) (apply fn args)))
+                    ((symbol-function 'ematrix-room--send-message)
+                     (lambda (_room _session body _formatted replying-to)
+                       (push (list 'text body replying-to) sent)))
+                    ((symbol-function 'ematrix-room-send-file)
+                     (lambda (file _body _room _session &rest args)
+                       (should ematrix-room--upload-confirmed)
+                       (push (list 'file file (plist-get args :msgtype)) sent)
+                       (funcall (plist-get args :then)))))
+            (ematrix-room-send-message room session
+                                       :body (format "Before [image: %s] after" image)
+                                       :replying-to-event 'parent))
+          (should (equal (reverse sent)
+                         `((text "Before" parent) (file ,image "m.image") (text "after" nil))))
+          ;; A file that cannot be read stops it all.
+          (should-error (ematrix-room-send-message room session :body "x [file: /no/such/file]")
+                        :type 'user-error))
+      (delete-directory dir t))))
+
+(ert-deftest ematrix-shrink-image ()
+  (let ((ran nil))
+    (cl-letf (((symbol-function 'ematrix-room--image-dimensions) (lambda (_) '(4000 . 3000)))
+              ((symbol-function 'executable-find) (lambda (name) (when (equal name "magick") "/bin/magick")))
+              ((symbol-function 'call-process)
+               (lambda (program _in _out _display &rest args)
+                 (push (cons program args) ran)
+                 (write-region "" nil (car (last args)))
+                 0)))
+      (pcase-let ((`(,file . ,cleanup) (ematrix-room--shrink-image "/tmp/photo.jpg" 1920)))
+        (should (equal "photo.jpg" (file-name-nondirectory file)))
+        (should-not (equal "/tmp/photo.jpg" file))
+        (should (member "1920x1920>" (car ran)))
+        (should (file-exists-p file))
+        (funcall cleanup)
+        (should-not (file-exists-p file)))
+      ;; Small enough already, or not shrinkable.
+      (should (equal '("/tmp/photo.jpg") (ematrix-room--shrink-image "/tmp/photo.jpg" 5000)))
+      (should (equal '("/tmp/anim.gif") (ematrix-room--shrink-image "/tmp/anim.gif" 100)))
+      (should (= 1 (length ran))))
+    ;; No ImageMagick.
+    (cl-letf (((symbol-function 'ematrix-room--image-dimensions) (lambda (_) nil))
+              ((symbol-function 'executable-find) #'ignore)
+              (inhibit-message t))
+      (should (equal '("/tmp/photo.jpg") (ematrix-room--shrink-image "/tmp/photo.jpg" 100))))))
+
+(ert-deftest ematrix-dired-attach-picks-files ()
+  (require 'dired)
+  (let* ((dir (file-name-as-directory (make-temp-file "ematrix-pick-" t)))
+         (target (generate-new-buffer "*ematrix compose test*")))
+    (unwind-protect
+        (progn
+          (dolist (name '("a.png" "b.txt" "c.txt"))
+            (write-region "" nil (expand-file-name name dir)))
+          (set-buffer
+           (with-current-buffer target
+             (insert "Here:")
+             (cl-letf (((symbol-function 'dired-other-window) #'dired)
+                       (inhibit-message t))
+               (ematrix-room-attach-dired dir))
+             ;; The dired buffer.
+             (current-buffer)))
+          (should ematrix-dired-attach-mode)
+          (dired-goto-file (expand-file-name "a.png" dir))
+          (dired-mark 1)
+          (dired-goto-file (expand-file-name "c.txt" dir))
+          (dired-mark 1)
+          (call-interactively #'ematrix-dired-attach-marked)
+          (should (eq (current-buffer) target))
+          (should (equal (format "Here: [image: %sa.png] [file: %sc.txt]"
+                                 (abbreviate-file-name dir) (abbreviate-file-name dir))
+                         (with-current-buffer target (buffer-string)))))
+      (kill-buffer target)
+      (dolist (buffer (buffer-list))
+        (when (equal (buffer-local-value 'default-directory buffer) dir)
+          (kill-buffer buffer)))
+      (delete-directory dir t))))
+
 (provide 'ematrix-compose-tests)
 
 ;;; ematrix-compose-tests.el ends here

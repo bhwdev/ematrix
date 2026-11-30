@@ -76,6 +76,51 @@ one asked for."
                      (ematrix-files--target current-prefix-arg)))
   (ematrix-room-send-files (list file) room session))
 
+;;;; Picking attachments in dired
+
+(defvar-local ematrix-dired-attach--target nil
+  "The buffer whose message the files marked in this dired buffer are attached to.")
+
+(defvar ematrix-dired-attach-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-c") #'ematrix-dired-attach-marked)
+    map)
+  "Keymap for `ematrix-dired-attach-mode'.")
+
+(define-minor-mode ematrix-dired-attach-mode
+  "Attach the files marked in this dired buffer to a message being written.
+\\<ematrix-dired-attach-mode-map>\\[ematrix-dired-attach-marked]: attach them, and go back to the message."
+  :lighter " Attach")
+
+;;;###autoload
+(defun ematrix-room-attach-dired (directory)
+  "Pick files in DIRECTORY with dired, to attach to the message being written.
+Mark them, then press \\<ematrix-dired-attach-mode-map>\\[ematrix-dired-attach-marked] \
+to insert their attachment tags."
+  (interactive (list (read-directory-name "Pick files in: " nil nil t)))
+  (let ((target (current-buffer)))
+    (dired-other-window directory)
+    (setq-local ematrix-dired-attach--target target)
+    (ematrix-dired-attach-mode)
+    (message (substitute-command-keys
+              "Mark files, then \\<ematrix-dired-attach-mode-map>\\[ematrix-dired-attach-marked] \
+to attach them"))))
+
+(defun ematrix-dired-attach-marked (files)
+  "Attach FILES (the marked ones) to the message this dired buffer picks for."
+  (interactive (list (dired-get-marked-files nil nil nil nil t)))
+  (let ((target ematrix-dired-attach--target))
+    (unless (buffer-live-p target)
+      (user-error "The message these files were to be attached to is gone"))
+    (dired-unmark-all-marks)
+    (pop-to-buffer target)
+    (goto-char (point-max))
+    (dolist (file files)
+      (ematrix-room--insert-attachment-tag file))))
+
+(declare-function dired-other-window "dired")
+(declare-function dired-unmark-all-marks "dired")
+
 (provide 'ematrix-files)
 
 ;;; ematrix-files.el ends here

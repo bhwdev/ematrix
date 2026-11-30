@@ -140,6 +140,7 @@ Used to, e.g. call `ematrix-room-compose-org'.")
 (declare-function ematrix-room-list "ematrix-room-list.el")
 (declare-function ematrix-search "ematrix-search")
 (declare-function ematrix-room-overview "ematrix-room-overview")
+(declare-function ematrix-room-attach-dired "ematrix-files")
 (declare-function ematrix-notify-switch-to-mentions-buffer "ematrix-notify")
 (declare-function ematrix-notify-switch-to-notifications-buffer "ematrix-notify")
 
@@ -1890,6 +1891,40 @@ otherwise use current room."
       (when (and (> (car size) 0) (> (cdr size) 0))
         (cons (truncate (car size)) (truncate (cdr size)))))))
 
+(defcustom ematrix-room-shrink-images nil
+  "Largest width or height of images sent, in pixels, or nil to send them as they are.
+Larger images are scaled down (by ImageMagick's \"magick\" or
+\"convert\", which must be installed) before they are uploaded."
+  :type '(choice (const :tag "Send as they are" nil)
+                 (natnum :tag "Largest side (pixels)"))
+  :group 'ematrix-room)
+
+(defun ematrix-room--shrink-image (file max-side)
+  "Return (FILE . CLEANUP): FILE, or a copy scaled to fit MAX-SIDE pixels.
+CLEANUP is nil, or a function to call once the copy has been sent.
+FILE is returned as it is when it fits already, is not a raster
+image, or no ImageMagick program is installed."
+  (let* ((dimensions (ematrix-room--image-dimensions file))
+         (program (or (executable-find "magick") (executable-find "convert"))))
+    (cond ((or (null max-side)
+               (member (downcase (or (file-name-extension file) "")) '("svg" "gif"))
+               (and dimensions (<= (max (car dimensions) (cdr dimensions)) max-side)))
+           (cons file nil))
+          ((null program)
+           (message "Ematrix: ImageMagick is not installed: sending %s as it is"
+                    (file-name-nondirectory file))
+           (cons file nil))
+          (t
+           (let* ((dir (make-temp-file "ematrix-shrink-" t))
+                  (out (expand-file-name (file-name-nondirectory file) dir)))
+             (if (zerop (call-process program nil nil nil (expand-file-name file) "-auto-orient"
+                                      "-resize" (format "%dx%d>" max-side max-side) out))
+                 (cons out (lambda () (delete-directory dir t)))
+               (delete-directory dir t)
+               (message "Ematrix: Could not shrink %s: sending it as it is"
+                        (file-name-nondirectory file))
+               (cons file nil)))))))
+
 (cl-defun ematrix-room-send-file (file body room session &key (msgtype "m.file") (then #'ignore))
   "Send FILE to ROOM on SESSION, using message BODY and MSGTYPE.
 Interactively, with prefix, prompt for room and session,
@@ -1916,6 +1951,15 @@ will be called once the image is uploaded."
                  (mime-type (mailcap-extension-to-mime extension))
                  ;; A remote (Tramp) file is uploaded from a local copy.
                  (local-copy (when (file-remote-p file) (file-local-copy file)))
+                 (`(,shrunk . ,cleanup) (if (and ematrix-room-shrink-images (equal msgtype "m.image"))
+                                            (ematrix-room--shrink-image (or local-copy file)
+                                                                        ematrix-room-shrink-images)
+                                          (list (or local-copy file))))
+                 (local-copy (if (equal shrunk (or local-copy file))
+                                 local-copy
+                               (when local-copy (delete-file local-copy))
+                               shrunk))
+                 (then (if cleanup (lambda () (funcall cleanup) (funcall then)) then))
                  (data `(file ,(or local-copy file)))
                  (size (file-attribute-size (file-attributes (or local-copy file))))
                  (dimensions (when (equal msgtype "m.image")
@@ -1924,7 +1968,7 @@ will be called once the image is uploaded."
       (ematrix-upload session :data data :filename filename :content-type mime-type
         :then (lambda (data)
                 (message "Uploaded file %S.  Sending message..." file)
-                (when local-copy
+                (when (and local-copy (not cleanup))
                   (delete-file local-copy))
                 (when then
                   (funcall then))
@@ -2007,6 +2051,12 @@ otherwise use current room."
                           :msgtype (if (string-prefix-p "image/" (mailcap-file-name-to-mime-type file))
                                        "m.image"
                                      "m.file"))))
+
+(defun ematrix-room--dnd-attach (uri _action)
+  "Insert an attachment tag for the file dropped (URI) into the compose buffer."
+  (when-let* ((file (dnd-get-local-file-name uri t)))
+    (ematrix-room--insert-attachment-tag file)
+    'copy))
 
 (defun ematrix-room-dnd-xds-upload-file (need-name filename)
   "Upload the file dropped via XDS protocol.
@@ -2381,6 +2431,80 @@ EVENT should be an `ematrix-event' or `ematrix-room-membership-events' struct."
      (compose-buffer #'ematrix-room-compose-send-direct)
      (t #'ematrix-room-compose-send))))
 
+(defconst ematrix-room-attachment-tag-regexp
+  (rx "[" (group (or "image" "file")) ": " (group (+ (not (any "]\n")))) "]")
+  "Regexp matching an attachment tag in a message being written.
+Group 1 is its kind, group 2 the file's name.")
+
+(defun ematrix-room--split-attachments (body)
+  "Return BODY's parts: strings of text, and (KIND . FILE) for its attachment tags.
+Text parts are trimmed, and empty ones left out."
+  (let ((pos 0) (parts nil))
+    (cl-flet ((text (string)
+                (let ((string (string-trim string)))
+                  (unless (string-empty-p string)
+                    (push string parts)))))
+      (while (string-match ematrix-room-attachment-tag-regexp body pos)
+        ;; Captured before `text' changes the match data.
+        (let ((kind (match-string 1 body))
+              (file (match-string 2 body))
+              (start (match-beginning 0))
+              (end (match-end 0)))
+          (text (substring body pos start))
+          (push (cons kind (string-trim file)) parts)
+          (setf pos end)))
+      (text (substring body pos)))
+    (nreverse parts)))
+
+(defun ematrix-room--send-with-attachments (room session body replying-to-event)
+  "Send BODY to ROOM on SESSION: its text, and its attachment tags' files, in order.
+The first part replies to REPLYING-TO-EVENT, if non-nil."
+  (let ((parts (ematrix-room--split-attachments body))
+        (ematrix-room--upload-confirmed t))
+    (dolist (part parts)
+      (when (and (consp part) (not (file-readable-p (cdr part))))
+        (user-error "Cannot read %s" (cdr part))))
+    (when (yes-or-no-p (format "Send %d message%s (%d file%s) to %s? "
+                               (length parts) (if (cdr parts) "s" "")
+                               (cl-count-if #'consp parts)
+                               (if (= 1 (cl-count-if #'consp parts)) "" "s")
+                               (ematrix-room-display-name room)))
+      (cl-labels ((send (parts replying-to-event)
+                    (when parts
+                      (let ((part (car parts))
+                            (next (lambda ()
+                                    ;; After the current callback, so that this
+                                    ;; part's message is sent before the next.
+                                    (run-at-time 0 nil #'send (cdr parts) nil))))
+                        (if (stringp part)
+                            (progn
+                              (ematrix-room-send-message room session :body part
+                                                         :replying-to-event replying-to-event)
+                              (funcall next))
+                          (let ((ematrix-room--upload-confirmed t))
+                            (ematrix-room-send-file
+                             (cdr part) (file-name-nondirectory (cdr part)) room session
+                             :msgtype (if (equal "image" (car part))
+                                          "m.image"
+                                        (ematrix-room--file-msgtype (cdr part)))
+                             :then next)))))))
+        (send parts replying-to-event)))))
+
+(defun ematrix-room--insert-attachment-tag (file)
+  "Insert an attachment tag for FILE at point."
+  (unless (or (bolp) (eq (char-before) ?\s))
+    (insert " "))
+  (insert (format "[%s: %s]"
+                  (if (equal "m.image" (ematrix-room--file-msgtype file)) "image" "file")
+                  (abbreviate-file-name (expand-file-name file)))))
+
+(defun ematrix-room-attach (file)
+  "Insert an attachment tag for FILE into the message being written.
+When the message is sent, its text and its tags' files are sent in
+order: \"[image: PATH]\" as an image, \"[file: PATH]\" as a file."
+  (interactive (list (read-file-name "Attach file: " nil nil t)))
+  (ematrix-room--insert-attachment-tag file))
+
 (cl-defun ematrix-room-send-message (room session &key body formatted-body replying-to-event)
   "Send message to ROOM on SESSION with BODY and FORMATTED-BODY.
 Interactively, with prefix, prompt for room and session,
@@ -2400,6 +2524,14 @@ the content (e.g. see `ematrix-room-send-org-filter')."
                     (ematrix-room-read-string prompt nil 'ematrix-room-message-history
                                             nil 'inherit-input-method))))
        (list ematrix-room ematrix-session :body body))))
+  (if (and (not formatted-body) (string-match-p ematrix-room-attachment-tag-regexp body))
+      (ematrix-room--send-with-attachments room session body replying-to-event)
+    (ematrix-room--send-message room session body formatted-body replying-to-event)))
+
+(defun ematrix-room--send-message (room session body formatted-body replying-to-event)
+  "Send message to ROOM on SESSION with BODY and FORMATTED-BODY.
+It replies to REPLYING-TO-EVENT if non-nil.  See
+`ematrix-room-send-message'."
   (let (txn)
     (ematrix-send-message room session :body body :formatted-body formatted-body
       :replying-to-event replying-to-event :filter ematrix-room-send-message-filter
@@ -5963,6 +6095,9 @@ a copy of the local keymap, and sets `header-line-format'."
   (local-set-key [remap save-buffer] #'ematrix-room-dispatch-send-message)
   (local-set-key (kbd "C-c C-k") #'ematrix-room-compose-abort)
   (local-set-key (kbd "C-c C-p") #'ematrix-room-compose-preview)
+  (local-set-key (kbd "C-c C-a") #'ematrix-room-attach)
+  (local-set-key (kbd "C-c C-d") #'ematrix-room-attach-dired)
+  (setq-local dnd-protocol-alist (cons '("^file:" . ematrix-room--dnd-attach) dnd-protocol-alist))
   (local-set-key (kbd "M-p") #'ematrix-room-compose-history-prev-message)
   (local-set-key (kbd "M-n") #'ematrix-room-compose-history-next-message)
   (local-set-key (kbd "M-r") #'ematrix-room-compose-history-isearch-backward)
