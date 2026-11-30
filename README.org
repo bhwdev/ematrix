@@ -1,71 +1,13 @@
 #+TITLE: Ematrix
 
-#+PROPERTY: LOGGING nil
+Ematrix is a [[http://www.matrix.org/][Matrix]] client for [[https://www.gnu.org/software/emacs/][GNU Emacs]].
 
-# Export options.
-#+OPTIONS: broken-links:t *:t num:1 toc:1
+Ematrix is a hard fork of [[https://github.com/alphapapa/ement.el][Ement.el]] by Adam Porter. It adds:
 
-# Info export options.
-#+EXPORT_FILE_NAME: ematrix.texi
-#+TEXINFO_DIR_CATEGORY: Emacs
-#+TEXINFO_DIR_TITLE: Ematrix: (ematrix)
-#+TEXINFO_DIR_DESC: Matrix client for Emacs
-
-# Note: This readme works with the org-make-toc <https://github.com/alphapapa/org-make-toc> package, which automatically updates the table of contents.
-
-#+HTML: <img src="images/logo-128px.png" align="right">
-
-Ematrix is a [[http://www.matrix.org/][Matrix]] client for [[https://www.gnu.org/software/emacs/][GNU Emacs]].  It aims to be simple, fast, featureful, and reliable, while integrating naturally with Emacs.
-
-Ematrix is a hard fork of [[https://github.com/alphapapa/ement.el][Ement.el]] by Adam Porter, from its commit =790aee7= (v0.18-pre).  It adds:
-
-- fixes from pull requests that were open upstream (see [[#changelog][Changelog]]);
-- end-to-end encryption, through a bundled local proxy built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]] (forked from [[https://github.com/bhwdev/ement-e2ee][ement-e2ee]]);
-- Simplified Sliding Sync ([[https://github.com/matrix-org/matrix-spec-proposals/pull/4186][MSC4186]]);
+- fixes from pull requests that were open upstream
+- end-to-end encryption, through a bundled local proxy built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]]
+- Simplified Sliding Sync ([[https://github.com/matrix-org/matrix-spec-proposals/pull/4186][MSC4186]])
 - features found in [[https://github.com/aard-fi/elneo][elneo]].
-
-Ematrix uses its own names (~ematrix-~ commands and options, =ematrix= package), so it can be installed alongside Ement.el.  Ement.el's changelog up to the fork is in [[file:doc/ement-changelog.org][doc/ement-changelog.org]].
-
-* Contents                                                         :noexport:
-:PROPERTIES:
-:TOC:      :include siblings
-:END:
-:CONTENTS:
-- [[#installation][Installation]]
-- [[#usage][Usage]]
-  - [[#bindings][Bindings]]
-  - [[#tips][Tips]]
-  - [[#end-to-end-encryption][End-to-end encryption]]
-- [[#changelog][Changelog]]
-- [[#development][Development]]
-:END:
-
-* Screenshots                                                      :noexport:
-:PROPERTIES:
-:ID:       d818f690-5f22-4eb0-83e1-4d8ce16c9e5b
-:END:
-
-The default formatting style resembles IRC clients, with each message being prefixed by the username (which enables powerful Emacs features, like using Occur to show all messages from or mentioning a user).  Alternative, built-in styles include an Element-like one with usernames above groups of messages, as well as a classic, no-margins IRC style.  Messages may be optionally displayed with unique colors for each user (with customizable contrast), making it easier to follow conversations.  Timestamp headers are optionally displayed where a certain amount of time passes between events, as well as where the date changes.
-
-[[images/ematrix-for-twim.png]]
-
-/Two rooms shown in side-by-side buffers, showing inline images, reactions, date/time headings, room avatars, and messages colored by user (using the modus-vivendi Emacs theme)./
-
-[[images/emacs-with-fully-read-line.png]]
-
-/#emacs:libera.chat showing colored text from IRC users, replies with quoted parts, messages colored by user, addressed usernames colored by their user color, highlighted mentions, and the fully-read marker line (using the modus-vivendi Emacs theme)./
-
-[[images/screenshot5.png]]
-
-/Four rooms shown at once, with messages colored by user, in the default Emacs theme./
-
-[[images/screenshot2.png]]
-
-/A room at the top in the "Elemental" display style, with sender names displayed over groups of messages, and only self-messages in an alternate color.  The lower window shows an earlier version of the rooms list./
-
-[[images/reactions.png]]
-
-/Reactions displayed as color emojis (may need [[#displaying-symbols-and-emojis][proper Emacs configuration]])./
 
 * Installation
 :PROPERTIES:
@@ -390,18 +332,3 @@ An Org-formatted version of the Matrix spec is available in Ement.el's [[https:/
 
 GPLv3 or later
 
-* COMMENT Config                                                   :noexport:
-:PROPERTIES:
-:TOC:      :ignore (this descendants)
-:END:
-
-# NOTE: The #+OPTIONS: and other keywords did not take effect when in this section (perhaps due to file size or to changes in Org), so they were moved to the top of the file.
-
-** File-local variables
-
-# Local Variables:
-# eval: (require 'org-make-toc)
-# before-save-hook: org-make-toc
-# org-export-with-properties: ()
-# org-export-with-title: t
-# End:
