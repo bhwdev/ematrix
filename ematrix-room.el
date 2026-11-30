@@ -1109,6 +1109,8 @@ See Info node `(elisp)Specified Space'."
 Used to, e.g. send an Org-formatted message by exporting it to
 HTML first."
   :type '(choice (const :tag "Send messages as-is" nil)
+                 (const :tag "Send messages with light markup (**bold**, /italic/, `code'...)"
+                        ematrix-room-send-light-markup-filter)
                  (const :tag "Send messages in Org format" ematrix-room-send-org-filter)
                  (function :tag "Custom filter function"))
   :set (lambda (option value)
@@ -1786,6 +1788,7 @@ If LOCALP (interactively, with prefix), set in current room's
 buffer.  Sets `ematrix-room-send-message-filter'."
   (interactive (list current-prefix-arg))
   (let* ((formats (list (cons "Plain-text" nil)
+                        (cons "Light markup" #'ematrix-room-send-light-markup-filter)
                         (cons "Org-mode" #'ematrix-room-send-org-filter)))
          (selected-name (completing-read "Composition format: " formats nil 'require-match nil nil
                                          ematrix-room-send-message-filter))
@@ -3472,7 +3475,9 @@ see."
           (setq-local ematrix-room room)
           (setq-local ematrix-session session)
           (setq-local completion-at-point-functions
-                      '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point))
+                      '(ematrix-room--complete-mention-at-point
+                        ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point))
+          (add-hook 'post-self-insert-hook #'ematrix-room--maybe-complete-mention nil t)
           (visual-line-mode 1)
           (run-hooks 'ematrix-room-read-string-setup-hook))
       (read-from-minibuffer prompt initial-input ematrix-room-minibuffer-map
@@ -5848,6 +5853,45 @@ See also `ematrix-room-compose-send'."
                                                          (ematrix--original-event-for
                                                           replying-to-event session)))))))
 
+(defun ematrix-room-compose-preview ()
+  "Show the message of the current compose buffer as it would be sent.
+Its formatted body rendered (after `ematrix-room-send-message-filter',
+with mentions linked; none in rooms bridged to networks in
+`ematrix-plain-bridges'), its plain body, and whom it mentions."
+  (interactive)
+  (let* ((body (ematrix-room-compose-buffer-string-trimmed))
+         (room ematrix-room)
+         (content (ematrix--finish-content
+                   (ematrix--message-content room body nil ematrix-room-send-message-filter)
+                   room))
+         (formatted (alist-get "formatted_body" content nil nil #'equal))
+         (mentions (alist-get "m.mentions" content nil nil #'equal))
+         (buffer (get-buffer-create "*Ematrix preview*")))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (special-mode)
+        (insert (propertize "As others will see it" 'face 'bold)
+                (if (ematrix--room-plain-p room)
+                    (propertize " (plain text: the room is bridged)" 'face 'shadow)
+                  "")
+                "\n\n")
+        (if formatted
+            (shr-insert-document
+             (with-temp-buffer
+               (insert "<html><body>" formatted "</body></html>")
+               (libxml-parse-html-region (point-min) (point-max))))
+          (insert body))
+        (insert "\n\n" (propertize "Plain body" 'face 'bold) "\n\n" body "\n")
+        (when (or (seq-first (map-elt mentions "user_ids")) (map-elt mentions "room"))
+          (insert "\n" (propertize "Mentions: " 'face 'bold)
+                  (string-join (append (map-elt mentions "user_ids")
+                                       (when (map-elt mentions "room") '("@room")))
+                               ", ")
+                  "\n"))
+        (goto-char (point-min))))
+    (display-buffer buffer '(nil (inhibit-same-window . t)))))
+
 (defun ematrix-room-compose-abort (&optional no-history)
   "Kill the compose buffer and window.
 With prefix arg NO-HISTORY, do not add to `ematrix-room-message-history'."
@@ -5886,8 +5930,10 @@ a copy of the local keymap, and sets `header-line-format'."
   (setf ematrix-room-compose-buffer t)
   (add-hook 'kill-buffer-hook #'ematrix-room--compose-keep-draft nil t)
   (setq-local completion-at-point-functions
-              (append '(ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point)
+              (append '(ematrix-room--complete-mention-at-point
+                        ematrix-room--complete-members-at-point ematrix-room--complete-rooms-at-point)
                       completion-at-point-functions))
+  (add-hook 'post-self-insert-hook #'ematrix-room--maybe-complete-mention nil t)
   (setq-local dabbrev-select-buffers-function #'ematrix-compose-dabbrev-select-buffers
               dabbrev-friend-buffer-function #'ematrix-room-mode-p)
   (setq-local yank-excluded-properties
@@ -5909,6 +5955,7 @@ a copy of the local keymap, and sets `header-line-format'."
                                              cmd))))
   (local-set-key [remap save-buffer] #'ematrix-room-dispatch-send-message)
   (local-set-key (kbd "C-c C-k") #'ematrix-room-compose-abort)
+  (local-set-key (kbd "C-c C-p") #'ematrix-room-compose-preview)
   (local-set-key (kbd "M-p") #'ematrix-room-compose-history-prev-message)
   (local-set-key (kbd "M-n") #'ematrix-room-compose-history-next-message)
   (local-set-key (kbd "M-r") #'ematrix-room-compose-history-isearch-backward)
@@ -7157,6 +7204,17 @@ the Org buffer's contents."
                     (format "[Spoiler: %s]" reason)))))
       (buffer-string))))
 
+(defun ematrix-room-send-light-markup-filter (content room)
+  "Return event CONTENT for ROOM with its body's light markup made HTML.
+See `ematrix--light-markup-html' for the markup.  A body without
+markup is sent as it is."
+  (when-let* ((body (alist-get "body" content nil nil #'equal))
+              (html (ematrix--light-markup-html body)))
+    (setf (alist-get "formatted_body" content nil nil #'equal)
+          (ematrix--format-body-mentions html room)
+          (alist-get "format" content nil nil #'equal) "org.matrix.custom.html"))
+  content)
+
 (defun ematrix-room-send-org-filter (content room)
   "Return event CONTENT for ROOM having processed its Org content.
 The CONTENT's body is exported with
@@ -7281,32 +7339,95 @@ For use in `completion-at-point-functions'."
 If room's `members' table is filled, use it; otherwise, fetch
 members list and return already-seen members instead.  For use in
 `completion-at-point-functions'."
+  (let ((room (ematrix-room--completion-room)))
+    (delete-dups
+     (cl-loop for member in (ematrix-room--completion-members)
+              collect (ematrix-user-id member)
+              collect (ematrix--user-displayname-in room member)))))
+
+(defun ematrix-room--completion-room ()
+  "Return the room of the current buffer, or of the minibuffer's."
+  (if (and (minibufferp) (not ematrix-room))
+      (buffer-local-value 'ematrix-room (window-buffer (minibuffer-selected-window)))
+    ematrix-room))
+
+(defun ematrix-room--completion-members ()
+  "Return the members (user structs) of the current buffer's room.
+If room's `members' table is filled, use it; otherwise, fetch
+members list and return already-seen members instead."
   ;; For now, we just collect a list of members from events we've seen.
   ;; TODO: In the future, we may maintain a per-room table of members, which
   ;; would be more suitable for completing names according to the spec.
-  (pcase-let* ((room (if (minibufferp)
-                         (buffer-local-value
-                          'ematrix-room (window-buffer (minibuffer-selected-window)))
-                       ematrix-room))
-               (session (if (minibufferp)
+  (pcase-let* ((room (ematrix-room--completion-room))
+               (session (if (and (minibufferp) (not ematrix-session))
                             (buffer-local-value
                              'ematrix-session (window-buffer (minibuffer-selected-window)))
                           ematrix-session))
-               ((cl-struct ematrix-room members) room)
-               (members (if (alist-get 'fetched-members-p (ematrix-room-local room))
-                            (hash-table-values members)
-                          ;; HACK: Members table empty: update list and use known events
-                          ;; for now.
-                          (ematrix-singly (alist-get 'getting-members-p (ematrix-room-local room))
-                            (ematrix--get-joined-members room session
-                              :then (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))
-                              :else (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))))
-                          (mapcar #'ematrix-event-sender
-                                  (ematrix-room-timeline ematrix-room)))))
-    (delete-dups
-     (cl-loop for member in members
-              collect (ematrix-user-id member)
-              collect (ematrix--user-displayname-in room member)))))
+               ((cl-struct ematrix-room members) room))
+    (if (alist-get 'fetched-members-p (ematrix-room-local room))
+        (hash-table-values members)
+      ;; HACK: Members table empty: update list and use known events
+      ;; for now.
+      (ematrix-singly (alist-get 'getting-members-p (ematrix-room-local room))
+        (ematrix--get-joined-members room session
+          :then (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))
+          :else (lambda (_) (setf (alist-get 'getting-members-p (ematrix-room-local room)) nil))))
+      (delete-dups (mapcar #'ematrix-event-sender (ematrix-room-timeline room))))))
+
+(defcustom ematrix-room-mention-auto-complete t
+  "Whether typing \"@\" at the start of a word offers mentions to complete.
+In the minibuffer and compose buffers: the room's members, by name
+or ID, and \"@room\" (everyone in it).  A member chosen is
+inserted as their user ID, which the message links to them."
+  :type 'boolean
+  :group 'ematrix-room)
+
+(defun ematrix-room--mention-candidates ()
+  "Return an alist of mention completions in the current room to user IDs.
+Each member is there by \"@\" and display name and by user ID;
+\"@room\" is there too."
+  (let ((room (ematrix-room--completion-room)))
+    (cons (cons "@room" "@room")
+          (cl-loop for member in (ematrix-room--completion-members)
+                   for id = (ematrix-user-id member)
+                   for name = (ematrix--user-displayname-in room member)
+                   collect (cons id id)
+                   unless (equal name id)
+                   collect (cons (concat "@" name) id)))))
+
+(defun ematrix-room--complete-mention-at-point ()
+  "Complete a mention (\"@\" and a member's name or ID, or \"@room\") at point.
+For use in `completion-at-point-functions'."
+  (when-let* ((beg (save-excursion
+                     (skip-chars-backward "^ \t\n")
+                     (point)))
+              ((< beg (point)))
+              ((eq (char-after beg) ?@)))
+    (let ((candidates (ematrix-room--mention-candidates)))
+      (list beg (point) (mapcar #'car candidates)
+            :exclusive 'no
+            :annotation-function
+            (lambda (candidate)
+              (let ((id (alist-get candidate candidates nil nil #'equal)))
+                (unless (equal id candidate) (concat "  " id))))
+            :exit-function
+            (lambda (candidate status)
+              (when (memq status '(finished sole exact))
+                (let ((id (alist-get candidate candidates nil nil #'equal)))
+                  (when (and id (not (equal id candidate))
+                             (looking-back (regexp-quote candidate) (line-beginning-position)))
+                    (replace-match id t t)))))))))
+
+(defun ematrix-room--maybe-complete-mention ()
+  "Offer mentions to complete when a fresh \"@\" has just been typed.
+Fresh: at the start of the line, or after whitespace (an \"@\" in a
+word, as in an email address, is left alone).  For
+`post-self-insert-hook'."
+  (when (and ematrix-room-mention-auto-complete
+             (eq (char-before) ?@)
+             (or (= (1- (point)) (line-beginning-position))
+                 (memq (char-before (1- (point))) '(?\s ?\t))))
+    (completion-at-point)))
 
 (defun ematrix-room--room-aliases-and-ids ()
   "Return a list of room names and aliases seen in current session.

@@ -1270,6 +1270,35 @@ suggested room."
                                      (ematrix--format-room suggestion 'topic)))))))
     (alist-get selected-name name-to-room-session nil nil #'string=)))
 
+(defun ematrix--message-content (room body &optional formatted-body filter)
+  "Return the content of a text message in ROOM with BODY and FORMATTED-BODY.
+Mentions in either are linked; FILTER, if non-nil, is then called
+with the content and ROOM, and returns it (see
+`ematrix-room-send-message-filter').  Replies, threads and
+`ematrix--finish-content' are left to the caller."
+  (let* ((formatted-body (if formatted-body
+                             (ematrix--format-body-mentions formatted-body room)
+                           (ematrix--plain-body-mentions-html body room)))
+         (content (ematrix-aprog1
+                      (ematrix-alist "msgtype" "m.text"
+                                     "body" body)
+                    (when formatted-body
+                      (push (cons "formatted_body" formatted-body) it)
+                      (push (cons "format" "org.matrix.custom.html") it)))))
+    (if filter
+        (funcall filter content room)
+      content)))
+
+(defun ematrix--finish-content (content room)
+  "Return message CONTENT for ROOM ready to send.
+Its intentional mentions are added, and in rooms bridged to
+networks in `ematrix-plain-bridges', its formatting removed."
+  (setf content (ematrix--add-mentions content))
+  (if (ematrix--room-plain-p room)
+      (cl-remove-if (lambda (pair) (member (car pair) '("format" "formatted_body")))
+                    content)
+    content))
+
 (cl-defun ematrix-send-message (room session
                                    &key body formatted-body replying-to-event filter then
                                    thread echo else)
@@ -1299,18 +1328,8 @@ may be a function called with the error if sending fails."
                (txn-id (ematrix--update-transaction-id session))
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)
                                  txn-id))
-               (formatted-body (if formatted-body
-                                   (ematrix--format-body-mentions formatted-body room)
-                                 (ematrix--plain-body-mentions-html body room)))
-               (content (ematrix-aprog1
-                            (ematrix-alist "msgtype" "m.text"
-                                         "body" body)
-                          (when formatted-body
-                            (push (cons "formatted_body" formatted-body) it)
-                            (push (cons "format" "org.matrix.custom.html") it))))
+               (content (ematrix--message-content room body formatted-body filter))
                (then (or then #'ignore)))
-    (when filter
-      (setf content (funcall filter content room)))
     (when replying-to-event
       (setf replying-to-event (ematrix--original-event-for replying-to-event session)
             content (ematrix--add-reply content replying-to-event room session)))
@@ -1319,7 +1338,7 @@ may be a function called with the error if sending fails."
             (ematrix-thread-relation (car thread) (cdr thread)
                                      (when replying-to-event
                                        (ematrix-event-id replying-to-event)))))
-    (setf content (ematrix--add-mentions content))
+    (setf content (ematrix--finish-content content room))
     (when echo
       (funcall echo content txn-id))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
@@ -1359,6 +1378,94 @@ Return nil if BODY mentions nobody (no HTML is needed then)."
          (linked (ematrix--format-body-mentions escaped room)))
     (unless (equal linked escaped)
       (replace-regexp-in-string "\n" "<br />" linked))))
+
+;;;;; Light markup
+
+(defconst ematrix--light-markup-url-regexp
+  (rx "http" (optional "s") "://" (* (not (any space "<>\"")))
+      (not (any space "<>\".,;:!?*)")))
+  "Regexp matching a bare link in HTML-escaped text.")
+
+(defun ematrix--light-markup-inline (text)
+  "Return HTML-escaped TEXT with its inline light markup made HTML.
+Code spans are left alone inside."
+  (let ((pos 0) (out nil))
+    (cl-flet ((markup (string)
+                (thread-last
+                  string
+                  (replace-regexp-in-string ematrix--light-markup-url-regexp
+                                            "<a href=\"\\&\">\\&</a>")
+                  (replace-regexp-in-string (rx "**" (group (+ (not (any "*\n")))) "**")
+                                            "<strong>\\1</strong>")
+                  (replace-regexp-in-string (rx "~~" (group (+ (not (any "~\n")))) "~~")
+                                            "<del>\\1</del>")
+                  ;; Between blanks (or edges) and blanks or punctuation, so
+                  ;; that paths like a/b/c stay as they are.
+                  (replace-regexp-in-string
+                   (rx (group (or space bos)) "/" (group (+ (not (any "/\n")))) "/"
+                       (group (or space punct eos)))
+                   "\\1<em>\\2</em>\\3"))))
+      (while (string-match (rx "`" (group (+ (not (any "`\n")))) "`") text pos)
+        (let ((start (match-beginning 0)) (end (match-end 0)) (code (match-string 1 text)))
+          (push (markup (substring text pos start)) out)
+          (push (concat "<code>" code "</code>") out)
+          (setf pos end)))
+      (push (markup (substring text pos)) out)
+      (apply #'concat (nreverse out)))))
+
+(defun ematrix--light-markup-html (body)
+  "Return BODY's light markup as HTML, or nil if it has none.
+The markup: ``` fenced code blocks (with a language after the
+opening fence), `code', **bold**, /italic/, ~~struck~~, and bare
+links."
+  (let* ((parts (split-string (ematrix--xml-escape-string body) "```"))
+         (code-p nil) (marked-p nil) (out nil))
+    (cl-loop for (part . rest) on parts
+             do (if code-p
+                    (let* ((language (when (string-match (rx bos (group (+ (any alnum "-+_"))) "\n") part)
+                                       (prog1 (match-string 1 part)
+                                         (setf part (substring part (match-end 0))))))
+                           (part (string-trim part "\n+" "\n+")))
+                      (setf marked-p t)
+                      (push (format "<pre><code%s>%s</code></pre>"
+                                    (if language (format " class=\"language-%s\"" language) "")
+                                    part)
+                            out))
+                  ;; Newlines next to blocks are theirs.
+                  (let* ((part (if out (string-remove-prefix "\n" part) part))
+                         (part (if rest (string-remove-suffix "\n" part) part))
+                         (inline (ematrix--light-markup-inline part)))
+                    (unless (equal inline part)
+                      (setf marked-p t))
+                    (push (replace-regexp-in-string "\n" "<br />" inline) out)))
+             do (setf code-p (not code-p)))
+    (and marked-p (apply #'concat (nreverse out)))))
+
+;;;;; Bridges
+
+(defcustom ematrix-plain-bridges '("telegram")
+  "Bridges whose rooms are sent plain text only.
+Relays to some networks mangle formatting (Telegram drops HTML
+styling): in a room bridged to one of these (by the protocol its
+\"m.bridge\" state names, case aside), messages are sent without a
+formatted body."
+  :type '(repeat (string :tag "Bridge protocol"))
+  :group 'ematrix)
+
+(defun ematrix--room-bridge-protocols (room)
+  "Return the protocols ROOM is bridged to (by its bridge state events)."
+  (delete-dups
+   (cl-loop for event in (append (ematrix-room-state room) (ematrix-room-timeline room))
+            when (member (ematrix-event-type event) '("m.bridge" "uk.half-shot.bridge"))
+            for protocol = (map-nested-elt (ematrix-event-content event) '(protocol id))
+            when (stringp protocol)
+            collect protocol)))
+
+(defun ematrix--room-plain-p (room)
+  "Return non-nil if ROOM is sent plain text only (see `ematrix-plain-bridges')."
+  (cl-some (lambda (protocol)
+             (cl-member protocol ematrix-plain-bridges :test #'string-equal-ignore-case))
+           (ematrix--room-bridge-protocols room)))
 
 (defun ematrix--content-mentions (content)
   "Return the intentional mentions (MSC3952) of message CONTENT.
