@@ -23,6 +23,14 @@
 ;; encryption commands (`ematrix-e2ee-bootstrap', `ematrix-e2ee-verify',
 ;; `ematrix-e2ee-check').  Which devices are verified, the E2EE proxy
 ;; says.
+;;
+;; `ematrix-forget-account' removes an account from this machine: its
+;; device logged out, its keys deleted, its saved session forgotten.
+;;
+;; `ematrix-health' shows how the connections are doing: the E2EE
+;; proxy, and each account's syncing (protocol, last success, last
+;; failure and why, retries), with buttons to sync, connect, disconnect
+;; or forget.
 
 ;;; Code:
 
@@ -34,7 +42,19 @@
 (require 'ematrix-structs)
 
 (defvar ematrix-sessions)
+(defvar ematrix-syncs)
+(defvar ematrix--sync-health)
+(defvar ematrix--sync-retry-delays)
+(defvar ematrix-e2ee--process)
+(defvar ematrix-e2ee--adopted)
+(defvar ematrix-e2ee--url)
 (declare-function ematrix-disconnect "ematrix")
+(declare-function ematrix-connect "ematrix")
+(declare-function ematrix--sync "ematrix")
+(declare-function ematrix--load-saved-sessions "ematrix")
+(declare-function ematrix--reconnectable-sessions "ematrix")
+(declare-function ematrix-e2ee-prepare-session "ematrix-e2ee")
+(declare-function ematrix-sss-p "ematrix-sss")
 (declare-function ematrix--write-sessions "ematrix")
 (declare-function ematrix--sessions-to-save "ematrix")
 (declare-function ematrix-e2ee--admin-request "ematrix-e2ee")
@@ -222,6 +242,212 @@ device)."
                 (when ematrix-save-sessions
                   (ematrix--write-sessions (ematrix--sessions-to-save)))
                 (message "Ematrix: Logged out %s" user-id))))))
+
+;;;; Forgetting an account
+
+;;;###autoload
+(defun ematrix-forget-account (user-id)
+  "Remove USER-ID's account from this machine, after confirming.
+Its device is logged out on the homeserver (whereupon the E2EE
+proxy deletes its keys and other data), it is disconnected, and
+its saved session forgotten.  The account itself is untouched:
+logging in again makes a new device, which needs verifying, and
+its keys restoring from backup, to read older encrypted messages."
+  (interactive
+   (progn
+     (ematrix--load-saved-sessions)
+     (list (completing-read "Forget account: "
+                            (delete-dups (mapcar #'car (append ematrix-sessions
+                                                               ematrix--saved-sessions)))
+                            nil t))))
+  (ematrix--load-saved-sessions)
+  (let* ((connected (alist-get user-id ematrix-sessions nil nil #'equal))
+         (session (or connected (alist-get user-id ematrix--saved-sessions nil nil #'equal))))
+    (unless session
+      (user-error "No account %s here" user-id))
+    (when (yes-or-no-p (format "Forget %s here (log its device out, delete its keys)? " user-id))
+      (cl-labels ((forget ()
+                    (when connected
+                      (ematrix-disconnect (list connected)))
+                    ;; Whatever the logout's outcome, the device's store is of no
+                    ;; more use to this machine.
+                    (when-let* ((device-id (ematrix-session-device-id session)))
+                      (with-demoted-errors "Ematrix: The proxy kept the device's data: %S"
+                        (ematrix-e2ee--admin-request
+                         'post "forget" `((user_id . ,user-id) (device_id . ,device-id)))))
+                    (setf (alist-get user-id ematrix--saved-sessions nil 'remove #'equal) nil)
+                    (when ematrix-save-sessions
+                      (ematrix--write-sessions (ematrix--sessions-to-save)))
+                    (ematrix-health--refresh-buffers)
+                    (message "Ematrix: Forgot %s" user-id)))
+        (unless connected
+          (ematrix-e2ee-prepare-session session))
+        (ematrix-api session "logout" :version "v3" :method 'post :data "{}"
+          :then (lambda (_) (forget))
+          :else (lambda (plz-error)
+                  (let ((status (when-let* ((response (plz-error-response plz-error)))
+                                  (plz-response-status response))))
+                    (if (or (eql status 401)
+                            (yes-or-no-p
+                             (format "Logging %s out failed (%s): its device may stay on the \
+homeserver.  Forget it here anyway? "
+                                     user-id (or status (plz-error-message plz-error)))))
+                        ;; 401: the token was dead already.
+                        (forget)
+                      (message "Ematrix: %s not forgotten" user-id)))))))))
+
+;;;; Connection health
+
+(defvar ematrix-health-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (define-key map (kbd "g") #'ematrix-health-refresh)
+    (define-key map (kbd "TAB") #'forward-button)
+    (define-key map (kbd "<backtab>") #'backward-button)
+    map)
+  "Keymap for `ematrix-health-mode'.")
+
+(define-derived-mode ematrix-health-mode special-mode "Ematrix-Health"
+  "Major mode for the connections' health, shown by `ematrix-health'.")
+
+(defvar-local ematrix-health--timer nil
+  "Timer refreshing a health buffer.")
+
+(defconst ematrix-health--buffer-name "*Ematrix health*")
+
+;;;###autoload
+(defun ematrix-health ()
+  "Show how the connections are doing: the E2EE proxy, and each account's syncing.
+The buffer is refreshed every few seconds while it is shown."
+  (interactive)
+  (let ((buffer (get-buffer-create ematrix-health--buffer-name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'ematrix-health-mode)
+        (ematrix-health-mode))
+      (unless (timerp ematrix-health--timer)
+        (setq-local ematrix-health--timer (run-at-time 5 5 #'ematrix-health--tick buffer))
+        (add-hook 'kill-buffer-hook (lambda ()
+                                      (when (timerp ematrix-health--timer)
+                                        (cancel-timer ematrix-health--timer)))
+                  nil t))
+      (ematrix-health-refresh))
+    (pop-to-buffer buffer)))
+
+(defun ematrix-health--tick (buffer)
+  "Refresh BUFFER if it is shown."
+  (if (buffer-live-p buffer)
+      (when (get-buffer-window buffer 'visible)
+        (with-current-buffer buffer
+          (with-demoted-errors "Ematrix-health: %S"
+            (ematrix-health-refresh))))
+    (cancel-function-timers #'ematrix-health--tick)))
+
+(defun ematrix-health--refresh-buffers ()
+  "Refresh the health buffer, if any."
+  (when-let* ((buffer (get-buffer ematrix-health--buffer-name)))
+    (with-current-buffer buffer
+      (ematrix-health-refresh))))
+
+(defun ematrix-health--ago (time)
+  "Return how long ago TIME was, briefly."
+  (let ((seconds (float-time (time-since time))))
+    (cond ((< seconds 60) (format "%d s ago" seconds))
+          ((< seconds 3600) (format "%d min ago" (/ seconds 60)))
+          ((< seconds 86400) (format "%.1f h ago" (/ seconds 3600)))
+          (t (format-time-string "%F %R" time)))))
+
+(defun ematrix-health-refresh ()
+  "Show the connections' health again."
+  (interactive)
+  (let ((inhibit-read-only t)
+        (point (point)))
+    (erase-buffer)
+    (ematrix-health--insert-proxy)
+    (if (null ematrix-sessions)
+        (insert "\nNo account connected.\n")
+      (pcase-dolist (`(,_ . ,session) ematrix-sessions)
+        (ematrix-health--insert-session session)))
+    (when-let* ((saved (ematrix--reconnectable-sessions)))
+      (insert "\n" (propertize "Saved, not connected" 'face 'bold) "\n")
+      (pcase-dolist (`(,user-id . ,session) saved)
+        (insert "  " user-id " "
+                (ematrix-account--button "Connect" (lambda () (ematrix-connect :session session)))
+                " "
+                (ematrix-account--button "Forget" (lambda () (ematrix-forget-account user-id)))
+                "\n")))
+    (goto-char (min point (point-max)))))
+
+(defun ematrix-health--insert-proxy ()
+  "Insert the state of the E2EE proxy."
+  (insert (propertize "E2EE proxy" 'face 'bold) ": ")
+  (let ((status (and ematrix-e2ee--url
+                     (condition-case err
+                         (ematrix-e2ee--admin-request 'get "status")
+                       (error (list (cons 'error (error-message-string err))))))))
+    (cond ((null ematrix-e2ee--url)
+           (insert (propertize "not started" 'face 'shadow) " (connecting starts it)\n"))
+          ((alist-get 'error status)
+           (insert (propertize "not answering" 'face 'error)
+                   " at " ematrix-e2ee--url ": " (alist-get 'error status) "\n"))
+          (t
+           (insert (propertize "running" 'face 'success)
+                   (format " at %s, version %s, up %s%s\n"
+                           ematrix-e2ee--url (alist-get 'version status)
+                           (format-seconds "%Y, %D, %H, %M, %z%S" (or (alist-get 'uptime_secs status) 0))
+                           (cond ((process-live-p ematrix-e2ee--process)
+                                  (format ", started by this Emacs (pid %s)"
+                                          (process-id ematrix-e2ee--process)))
+                                 (ematrix-e2ee--adopted ", found running")
+                                 (t ""))))
+           (insert "  Homeservers: "
+                   (mapconcat #'identity (append (alist-get 'homeservers status) nil) ", ")
+                   "\n")
+           (seq-doseq (refused (alist-get 'refused status))
+             (insert (propertize (format "  Refused: %s (device %s): %s\n"
+                                         (alist-get 'user_id refused)
+                                         (alist-get 'device_id refused)
+                                         (alist-get 'detail refused))
+                                 'face 'warning)))))))
+
+(defun ematrix-health--insert-session (session)
+  "Insert the state of SESSION's connection."
+  (pcase-let* ((user-id (ematrix-user-id (ematrix-session-user session)))
+               (health (gethash session ematrix--sync-health))
+               ((map :ok :failed :reason :failures) health)
+               (process (alist-get session ematrix-syncs))
+               (retry (gethash session ematrix--sync-retry-delays))
+               (protocol (ematrix-session-sync-protocol session)))
+    (insert "\n" (propertize user-id 'face 'bold)
+            (format " on %s, device %s\n"
+                    (ematrix-server-uri-prefix (ematrix-session-server session))
+                    (ematrix-session-device-id session)))
+    (insert "  Sync: "
+            (cond ((ematrix-sss-p protocol) "sliding sync (MSC4186)")
+                  ((eq protocol 'v3) "/v3/sync")
+                  (t "not yet chosen"))
+            ", "
+            (cond ((process-live-p process) (propertize "listening" 'face 'success))
+                  ((and failures (> failures 0) retry)
+                   (propertize (format "retrying (failed %d times)" failures) 'face 'warning))
+                  (t (propertize "stopped" 'face 'error)))
+            (if (ematrix-session-has-synced-p session) "" ", initial sync not done")
+            "\n")
+    (insert "  Last successful sync: " (if ok (ematrix-health--ago ok) "none") "\n")
+    (when failed
+      (insert "  Last failure: " (ematrix-health--ago failed)
+              (if reason (format " (%s)" reason) "") "\n"))
+    (insert (format "  Rooms: %d\n  " (length (ematrix-session-rooms session)))
+            (ematrix-account--button "Sync now"
+                                     (lambda ()
+                                       (unless (process-live-p (alist-get session ematrix-syncs))
+                                         (ematrix--sync session))))
+            " "
+            (ematrix-account--button "Account" (lambda () (ematrix-account session)))
+            " "
+            (ematrix-account--button "Disconnect" (lambda () (ematrix-disconnect (list session))))
+            " "
+            (ematrix-account--button "Forget" (lambda () (ematrix-forget-account user-id)))
+            "\n")))
 
 (defun ematrix-account--refresh-buffers (session)
   "Refresh the account buffers of SESSION."

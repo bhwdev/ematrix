@@ -53,7 +53,8 @@
 (defvar ematrix-initial-sync-timeout)
 (defvar ematrix-sync-callback-hook)
 (defvar ematrix-after-initial-sync-hook)
-(defvar ematrix--sync-retry-delays)
+(declare-function ematrix--sync-succeeded "ematrix")
+(declare-function ematrix--sync-failed "ematrix")
 (declare-function ematrix--sync "ematrix")
 (declare-function ematrix--retry-sync "ematrix")
 (declare-function ematrix--sync-messages-p "ematrix")
@@ -211,6 +212,7 @@ when the connection has a position).  If QUIET, show no message."
                (ematrix--retry-sync session timeout reason)
              (run-hook-with-args 'ematrix-interrupted-sync-hook session)))
           (t
+           (ematrix--sync-failed session (format "%s" (or errcode status curl-error)))
            (signal 'ematrix-api-error
                    (list (format "Ematrix: Sliding sync failed: %s"
                                  (or errcode status curl-error))
@@ -221,7 +223,7 @@ when the connection has a position).  If QUIET, show no message."
 (defun ematrix-sss--callback (session data)
   "Process sliding sync response DATA for SESSION."
   (setf (map-elt ematrix-syncs session) nil)
-  (remhash session ematrix--sync-retry-delays)
+  (ematrix--sync-succeeded session)
   (pcase-let* ((state (ematrix-sss--state session))
                (response (ematrix-sss-codec-decode-response (ematrix-sss-codec state) data))
                ((map :pos :list-counts :rooms :account-data :room-account-data

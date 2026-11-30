@@ -83,6 +83,12 @@
 (defconst ematrix--sync-retry-max-delay 60
   "Most seconds to wait before retrying a failed sync.")
 
+(defvar ematrix--sync-health (make-hash-table :test #'eq :weakness 'key)
+  "How sessions' syncs have gone, by session.
+A plist: :ok, the time of the last successful sync; :failed, of the
+last failure, and its :reason; :failures, how many since the last
+success.")
+
 (defvar ematrix--saved-sessions nil
   "Alist of sessions that can be reconnected, keyed by MXID.
 Holds sessions read from `ematrix-sessions-file' and sessions that
@@ -603,6 +609,9 @@ See `ematrix--sync' for QUIET, TIMEOUT and FILTER."
                                             (run-hook-with-args 'ematrix-interrupted-sync-hook session)
                                           (ematrix--retry-sync session timeout reason))
                                       ;; Unrecognized errors:
+                                      (ematrix--sync-failed
+                                       session (format "%s" (or (and response (plz-response-status response))
+                                                                curl-error)))
                                       (pcase curl-error
                                         (`(,code . ,message)
                                          (signal 'ematrix-api-error (list (format "Ematrix: Network error: %s: %s" code message)
@@ -624,11 +633,28 @@ See `ematrix--sync' for QUIET, TIMEOUT and FILTER."
       (when (and (not quiet) (ematrix--sync-messages-p session))
         (ematrix-message "Sync request sent.  Waiting for response...")))))
 
+(defun ematrix--sync-succeeded (session)
+  "Note that SESSION's sync succeeded."
+  (remhash session ematrix--sync-retry-delays)
+  (let ((health (gethash session ematrix--sync-health)))
+    (setf (plist-get health :ok) (current-time)
+          (plist-get health :failures) 0)
+    (puthash session health ematrix--sync-health)))
+
+(defun ematrix--sync-failed (session reason)
+  "Note that SESSION's sync failed for REASON, a string."
+  (let ((health (gethash session ematrix--sync-health)))
+    (setf (plist-get health :failed) (current-time)
+          (plist-get health :reason) reason
+          (plist-get health :failures) (1+ (or (plist-get health :failures) 0)))
+    (puthash session health ematrix--sync-health)))
+
 (defun ematrix--retry-sync (session timeout reason)
   "Sync SESSION again, after its sync failed for REASON, with TIMEOUT.
 The first retry is immediate; later ones wait twice as long each
 time, up to `ematrix--sync-retry-max-delay' seconds, until a sync
 succeeds."
+  (ematrix--sync-failed session reason)
   (let ((delay (gethash session ematrix--sync-retry-delays 0)))
     (puthash session (min ematrix--sync-retry-max-delay (max 1 (* 2 delay)))
              ematrix--sync-retry-delays)
@@ -652,7 +678,7 @@ Runs `ematrix-sync-callback-hook' with SESSION."
   ;; Remove the sync first.  We already have the data from it, and the
   ;; process has exited, so it's safe to run another one.
   (setf (map-elt ematrix-syncs session) nil)
-  (remhash session ematrix--sync-retry-delays)
+  (ematrix--sync-succeeded session)
   (pcase-let* (((map rooms ('next_batch next-batch) ('account_data (map ('events account-data-events))))
                 data)
                ((map ('join joined-rooms) ('invite invited-rooms) ('leave left-rooms)) rooms)
