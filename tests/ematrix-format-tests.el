@@ -244,6 +244,41 @@
     (let ((ematrix-room-trust-marks t))
       (should (equal "hi ✓" (substring-no-properties (ematrix-room--format-message-body event session)))))))
 
+;;;; Media
+
+(ert-deftest ematrix-format-voice-messages ()
+  (should (equal "▁▄█" (ematrix-room--waveform [0 512 1024] 3)))
+  (should (equal "" (ematrix-room--waveform [] 3)))
+  (let ((formatted (ematrix-format-tests--body
+                    '((msgtype . "m.audio") (body . "Voice message") (url . "mxc://x/v")
+                      (info (duration . 75000) (mimetype . "audio/ogg"))
+                      (org.matrix.msc1767.audio (duration . 75000) (waveform . [0 1024]))
+                      (org.matrix.msc3245.voice)))))
+    (should (string-match-p "\\[▶ voice message 1:15\\] ▁█" formatted))))
+
+(ert-deftest ematrix-format-video-thumbnail ()
+  (let* ((ematrix-room-images t)
+         (ematrix-room (make-ematrix-room :id "!r:example.org"))
+         (session (ematrix-format-tests--session))
+         (video (make-ematrix-event
+                 :id "$v" :type "m.room.message" :sender (make-ematrix-user :id "@bob:example.org")
+                 :origin-server-ts 1
+                 :content '((msgtype . "m.video") (body . "clip.mp4") (url . "mxc://x/v")
+                            (info (mimetype . "video/mp4") (thumbnail_url . "mxc://x/t")))))
+         (requested nil))
+    (cl-letf (((symbol-function 'ematrix--media-request)
+               (lambda (mxc &rest _) (push mxc requested))))
+      (should (string-match-p "▶ video: clip.mp4"
+                              (substring-no-properties (ematrix-room--format-message-body video session))))
+      (ematrix-room--format-message-body video session))
+    ;; Fetched once.
+    (should (equal '("mxc://x/t") requested))))
+
+(ert-deftest ematrix-format-images-emacs-can-show-are-kept ()
+  (let ((png (base64-decode-string
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")))
+    (should (eq png (ematrix-room--displayable-image png)))))
+
 (provide 'ematrix-format-tests)
 
 ;;; ematrix-format-tests.el ends here

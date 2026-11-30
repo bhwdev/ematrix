@@ -234,6 +234,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "T") #'ematrix-room-toggle-trust-marks)
     (define-key map (kbd "t") #'ematrix-room-view-thread)
     (define-key map (kbd "S") #'ematrix-room-retry-send)
+    (define-key map (kbd "o") #'ematrix-room-open-media)
     (define-key map (kbd "K") #'ematrix-room-discard-unsent)
     (define-key map (kbd "w") #'ematrix-room-copy-url)
     (define-key map (kbd "r E") #'ematrix-room-set-name)
@@ -5055,7 +5056,7 @@ If FORMATTED-P, return the formatted body content, when available."
                             (ematrix-room--format-m.image event session))
                            ("m.location" (ematrix-room--format-m.location event))
                            ("m.file" (ematrix-room--format-m.file event))
-                           ("m.video" (ematrix-room--format-m.video event))
+                           ("m.video" (ematrix-room--format-m.video event session))
                            ("m.audio" (ematrix-room--format-m.audio event))
                            (_ (if (or local-redacted-by unsigned-redacted-by)
                                   nil
@@ -6701,11 +6702,27 @@ show it in the buffer."
           (ematrix-room--image-download event session
             :then then :else else))))))
 
+(defun ematrix-room--displayable-image (data)
+  "Return image DATA in a format Emacs can display.
+Formats it cannot (e.g. AVIF) are converted to PNG with
+`image-convert', when a converter is installed (see
+`image-converter'); otherwise DATA is returned as it is."
+  (let ((type (ignore-errors (image-type-from-data data))))
+    (if (and type (image-type-available-p type))
+        data
+      (or (ignore-errors
+            (when (and (fboundp 'image-convert) (image-converter--find-converter))
+              (let ((converted (image-convert data (or type 'image/png))))
+                (and (stringp converted) converted))))
+          data))))
+
+(declare-function image-converter--find-converter "image-converter")
+
 (defun ematrix-room--m.image-callback (event room data)
   "Add downloaded image from DATA to EVENT in ROOM.
 Then invalidate EVENT's node to show the image."
   (pcase-let* (((cl-struct ematrix-room (local (map buffer))) room))
-    (setf (map-elt (ematrix-event-local event) 'image) data)
+    (setf (map-elt (ematrix-event-local event) 'image) (ematrix-room--displayable-image data))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (if-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
@@ -6760,17 +6777,33 @@ Then invalidate EVENT's node to show the image."
             (propertize " "
                         'display '(space :relative-height 1.5)))))
 
-(defun ematrix-room--format-m.video (event)
-  "Return \"m.video\" EVENT formatted as a string."
-  ;; TODO: Insert thumbnail images when enabled.
+(defun ematrix-room--format-m.video (event &optional session)
+  "Return \"m.video\" EVENT formatted as a string.
+With `ematrix-room-images', and a thumbnail in EVENT, show it (on
+SESSION, downloading it first)."
   (pcase-let* (((cl-struct ematrix-event
                            (content (map body
-                                         ('info (map mimetype size w h))
-                                         ('url mxc-url))))
+                                         ('info (map mimetype size w h ('thumbnail_url thumbnail)))
+                                         ('url mxc-url)))
+                           (local (map image)))
                 event)
                (human-size (and size (format " (%s)" (file-size-human-readable size))))
-               (string (format "[video: %s (%s) (%sx%s)%s]" body mimetype w h (or human-size ""))))
-    (concat (propertize string
+               (string (format "[▶ video: %s (%s) (%sx%s)%s]" body mimetype w h (or human-size "")))
+               (preview
+                (when (and ematrix-room-images thumbnail session (bound-and-true-p ematrix-room))
+                  (if image
+                      (when-let* ((created (ignore-errors
+                                             (create-image image nil 'data-p :ascent 'center
+                                                           :max-height 240 :max-width 480))))
+                        (concat "\n" (propertize " " 'display created) "\n"))
+                    (unless (alist-get 'thumbnail-requested (ematrix-event-local event))
+                      (setf (alist-get 'thumbnail-requested (ematrix-event-local event)) t)
+                      (ematrix--media-request thumbnail session :queue ematrix-images-queue
+                        :then (apply-partially #'ematrix-room--m.image-callback event ematrix-room)
+                        :else #'ignore))
+                    nil))))
+    (concat (or preview "")
+            (propertize string
                         'action #'call-interactively
                         'button t
                         'button-data #'ematrix-room-download-file
@@ -6783,7 +6816,91 @@ Then invalidate EVENT's node to show the image."
             (propertize " "
                         'display '(space :relative-height 1.5)))))
 
+(defcustom ematrix-room-audio-player-command '("mpv" "--no-video" "--really-quiet")
+  "Command playing audio messages, with the file appended, or nil.
+When nil, or the program is not installed, the file is opened
+with `ematrix-room-open-file-function'."
+  :type '(choice (const :tag "Open the file" nil) (repeat string)))
+
+(defcustom ematrix-room-open-file-function #'ematrix-room-open-file-externally
+  "Function opening a downloaded media file, called with its name."
+  :type 'function)
+
+(defun ematrix-room-open-file-externally (file)
+  "Open FILE with the system's default application (xdg-open or open)."
+  (let ((opener (seq-find #'executable-find '("xdg-open" "open"))))
+    (if opener
+        (call-process opener nil 0 nil file)
+      (find-file file))))
+
+(defun ematrix-room--media-to-file (event session then)
+  "Download EVENT's media on SESSION to a temporary file; call THEN with its name."
+  (pcase-let* (((cl-struct ematrix-event (content (map ('url mxc) body filename))) event)
+               (extension (file-name-extension (or filename body ""))))
+    (ematrix--media-request mxc session
+      :then (lambda (data)
+              (let ((file (make-temp-file "ematrix-media-" nil
+                                          (and extension (concat "." extension)))))
+                (let ((coding-system-for-write 'no-conversion))
+                  (with-temp-file file
+                    (set-buffer-multibyte nil)
+                    (insert data)))
+                (funcall then file))))))
+
+(defun ematrix-room-open-media (event session)
+  "Open the media of EVENT on SESSION with `ematrix-room-open-file-function'.
+Interactively, of the message at point."
+  (interactive (list (ematrix-room--event-at (point)) ematrix-session))
+  (ematrix-room--media-to-file event session ematrix-room-open-file-function))
+
+(defun ematrix-room-play-audio (event session)
+  "Play the audio of EVENT on SESSION with `ematrix-room-audio-player-command'.
+Interactively, of the message at point."
+  (interactive (list (ematrix-room--event-at (point)) ematrix-session))
+  (ematrix-room--media-to-file
+   event session
+   (lambda (file)
+     (if (and ematrix-room-audio-player-command
+              (executable-find (car ematrix-room-audio-player-command)))
+         (make-process :name "ematrix-audio" :noquery t
+                       :command (append ematrix-room-audio-player-command (list file)))
+       (funcall ematrix-room-open-file-function file)))))
+
+(defun ematrix-room--waveform (waveform &optional width)
+  "Return WAVEFORM (amplitudes 0-1024) drawn as block characters, WIDTH wide."
+  (let* ((values (append waveform nil))
+         (count (length values))
+         (width (min (or width 30) count)))
+    (if (zerop count)
+        ""
+      (mapconcat (lambda (i)
+                   (let* ((value (nth (/ (* i count) width) values))
+                          (level (min 7 (/ (* 8 (max 0 value)) 1025))))
+                     (string (aref "▁▂▃▄▅▆▇█" level))))
+                 (number-sequence 0 (1- width))
+                 ""))))
+
 (defun ematrix-room--format-m.audio (event)
+  "Return \"m.audio\" EVENT formatted as a string."
+  (if-let* ((content (ematrix-event-content event))
+            ((assq 'org.matrix.msc3245.voice content)))
+      (ematrix-room--format-voice-message event)
+    (ematrix-room--format-m.audio-file event)))
+
+(defun ematrix-room--format-voice-message (event)
+  "Return voice message EVENT (MSC3245) formatted: duration, waveform, play button."
+  (pcase-let* (((cl-struct ematrix-event content) event)
+               ((map ('org.matrix.msc1767.audio (map duration waveform)) info) content)
+               (duration (or duration (alist-get 'duration info) 0))
+               (seconds (/ duration 1000)))
+    (concat (propertize (format "[▶ voice message %d:%02d]" (/ seconds 60) (% seconds 60))
+                        'action (lambda (_) (ematrix-room-play-audio event ematrix-session))
+                        'button t 'category t 'face 'button 'follow-link t
+                        'help-echo "Play" 'keymap button-map 'mouse-face 'highlight)
+            " "
+            (propertize (ematrix-room--waveform waveform) 'face 'shadow))))
+
+(defun ematrix-room--format-m.audio-file (event)
   "Return \"m.audio\" EVENT formatted as a string."
   (pcase-let* (((cl-struct ematrix-event
                            (content (map body
