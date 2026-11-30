@@ -2373,6 +2373,81 @@ seconds, etc."
                                  choices)))
     (read-multiple-choice prompt choices (format help-format help-choices))))
 
+;;;;; Media cache
+
+(defcustom ematrix-media-cache-directory
+  (expand-file-name "ematrix/media" (or (getenv "XDG_CACHE_HOME") "~/.cache"))
+  "Directory media are kept in once fetched, or nil to keep none.
+They are kept as they are shown: decrypted, for encrypted rooms'
+(the directory, and the files, only the user can read)."
+  :type '(choice (const :tag "Keep none" nil) directory)
+  :group 'ematrix)
+
+(defcustom ematrix-media-cache-max-size (* 500 1024 1024)
+  "Most bytes of media kept; the least recently used go first."
+  :type 'natnum
+  :group 'ematrix)
+
+(defvar ematrix--media-cache-pruned nil
+  "When the media cache was last pruned.")
+
+(defun ematrix--media-cache-file (mxc)
+  "Return the file MXC is kept in, or nil if media are not kept."
+  (when ematrix-media-cache-directory
+    (expand-file-name (secure-hash 'sha256 mxc) ematrix-media-cache-directory)))
+
+(defun ematrix--media-cache-read (mxc)
+  "Return the kept data of MXC (a unibyte string), or nil."
+  (when-let* ((file (ematrix--media-cache-file mxc))
+              ((file-readable-p file)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (let ((coding-system-for-read 'no-conversion))
+        (insert-file-contents-literally file))
+      ;; Recently used, for pruning.
+      (ignore-errors (set-file-times file))
+      (buffer-string))))
+
+(defun ematrix--media-cache-write (mxc data)
+  "Keep DATA, the content of MXC."
+  (when-let* ((file (ematrix--media-cache-file mxc))
+              ((stringp data)))
+    (with-demoted-errors "Ematrix: Could not keep media: %S"
+      (unless (file-directory-p ematrix-media-cache-directory)
+        (with-file-modes #o700
+          (make-directory ematrix-media-cache-directory t)))
+      (with-file-modes #o600
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region data nil file nil 'silent)))
+      (ematrix--media-cache-maybe-prune))))
+
+(defun ematrix--media-cache-maybe-prune ()
+  "Delete the least recently used media while there are too many (once a minute)."
+  (unless (and ematrix--media-cache-pruned
+               (< (float-time (time-since ematrix--media-cache-pruned)) 60))
+    (setf ematrix--media-cache-pruned (current-time))
+    (let* ((files (cl-sort (cl-loop for file in (directory-files ematrix-media-cache-directory t
+                                                                 (rx bos (not (any "."))))
+                                    for attributes = (file-attributes file)
+                                    collect (list file (file-attribute-size attributes)
+                                                  (file-attribute-modification-time attributes)))
+                           #'time-less-p :key #'caddr))
+           (total (apply #'+ (mapcar #'cadr files))))
+      (while (and files (> total ematrix-media-cache-max-size))
+        (pcase-let ((`(,file ,size ,_) (pop files)))
+          (ignore-errors (delete-file file))
+          (cl-decf total size))))))
+
+;;;###autoload
+(defun ematrix-media-cache-dired ()
+  "Show the media kept (`ematrix-media-cache-directory') in dired."
+  (interactive)
+  (unless (and ematrix-media-cache-directory (file-directory-p ematrix-media-cache-directory))
+    (user-error "No media kept"))
+  (dired ematrix-media-cache-directory "-lt"))
+
+;;;;; Media requests
+
 (cl-defun ematrix--media-request
     (mxc session &key queue (then #'ignore) (else #'ematrix-api-error)
          (as 'binary) (authenticatedp t))
@@ -2380,8 +2455,24 @@ seconds, etc."
 If AUTHENTICATEDP, send authenticated request.  Arguments THEN,
 ELSE, and AS are passed to `ematrix-api' for authenticated media
 requests, or to `plz' for unauthenticated ones, each which see.
-If QUEUE, send request on it."
+If QUEUE, send request on it.  Media fetched as `binary' (the
+default) are kept (see `ematrix-media-cache-directory'), and taken
+from there next time."
   (declare (indent defun))
+  (if-let* (((eq as 'binary))
+            (data (ematrix--media-cache-read mxc)))
+      ;; As if it had been fetched: later.
+      (run-at-time 0 nil then data)
+    (when (eq as 'binary)
+      (let ((fetched then))
+        (setf then (lambda (data)
+                     (ematrix--media-cache-write mxc data)
+                     (funcall fetched data)))))
+    (ematrix--media-request-1 mxc session queue then else as authenticatedp)))
+
+(defun ematrix--media-request-1 (mxc session queue then else as authenticatedp)
+  "Request media from MXC URL on SESSION; see `ematrix--media-request'.
+QUEUE, THEN, ELSE, AS and AUTHENTICATEDP are as there."
   (if authenticatedp
       (ematrix-api session (ematrix--mxc-to-endpoint mxc) :version "v1"
         :json-read-fn as :then then :else else :queue queue)

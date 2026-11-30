@@ -1938,8 +1938,20 @@ image, or no ImageMagick program is installed."
                         (file-name-nondirectory file))
                (cons file nil)))))))
 
+(defun ematrix-room--read-caption (file)
+  "Read a caption for FILE; return it, or FILE's name if none is given.
+A body other than the file's name is its caption (MSC2530)."
+  (let ((caption (ematrix-room-read-string
+                  (format "Caption for %s (%s; none if empty): " (file-name-nondirectory file)
+                          (ematrix-room-display-name ematrix-room))
+                  nil nil nil 'inherit-input-method)))
+    (if (string-empty-p (string-trim caption))
+        (file-name-nondirectory file)
+      caption)))
+
 (cl-defun ematrix-room-send-file (file body room session &key (msgtype "m.file") (then #'ignore))
   "Send FILE to ROOM on SESSION, using message BODY and MSGTYPE.
+A BODY other than FILE's name is its caption (MSC2530).
 Interactively, with prefix, prompt for room and session,
 otherwise use current room.
 When THEN is non-nil, it should be a function of no arguments and
@@ -1950,9 +1962,7 @@ will be called once the image is uploaded."
      (ematrix-room-with-typing
        (let* ((file (read-file-name (format "Send file (%s): " (ematrix-room-display-name ematrix-room))
                                     nil nil 'confirm))
-              (body (ematrix-room-read-string
-                     (format "Message body (%s): " (ematrix-room-display-name ematrix-room))
-                     (file-name-nondirectory file) 'file-name-history nil 'inherit-input-method)))
+              (body (ematrix-room--read-caption file)))
          (list file body ematrix-room ematrix-session)))))
   ;; NOTE: The typing notification won't be quite right, because it'll be canceled while waiting
   ;; for the file to upload.  It would be awkward to handle that, so this will do for now.
@@ -2051,9 +2061,7 @@ otherwise use current room."
      (ematrix-room-with-typing
        (let* ((file (read-file-name (format "Send image file (%s): " (ematrix-room-display-name ematrix-room))
                                     nil nil 'confirm))
-              (body (ematrix-room-read-string
-                     (format "Message body (%s): " (ematrix-room-display-name ematrix-room))
-                     (file-name-nondirectory file) 'file-name-history nil 'inherit-input-method)))
+              (body (ematrix-room--read-caption file)))
          (list file body ematrix-room ematrix-session)))))
   (ematrix-room-send-file file body room session :msgtype "m.image"))
 
@@ -5553,6 +5561,10 @@ If FORMATTED-P, return the formatted body content, when available."
                            (_ (if (or local-redacted-by unsigned-redacted-by)
                                   nil
                                 (format "[unsupported msgtype: %s]" msgtype ))))))
+    (when (and (equal msgtype "m.file") appendix
+               (not (ematrix-room--caption-p content)))
+      ;; The body is the file's name, which the file shows already.
+      (setf body ""))
     (when body
       ;; HACK: Once I got an error when body was nil, so let's avoid that.
       (setf body (ematrix-room--linkify-urls body)))
@@ -5568,7 +5580,7 @@ If FORMATTED-P, return the formatted body content, when available."
                       "[redacted]"
                     "[message has no body content]"))))
     (when appendix
-      (setf body (concat body " " appendix)))
+      (setf body (if (string-empty-p body) appendix (concat body " " appendix))))
     (when-let* (((not (and (ematrix-thread-reply-p event)
                            ;; In a thread, the reply fallback is only for other clients.
                            (eq t (map-nested-elt (ematrix-event-content event)
@@ -7436,17 +7448,24 @@ Then invalidate EVENT's node to show the image."
                       'help-echo url 'keymap button-map 'mouse-face 'highlight))
       (format "[location: %s]" geo-uri))))
 
+(defun ematrix-room--caption-p (content)
+  "Return non-nil if media message CONTENT's body is a caption (MSC2530).
+That is, when it has a file name, other than its body."
+  (pcase-let (((map filename body) content))
+    (and (stringp filename) (stringp body) (not (equal filename body)))))
+
 (defun ematrix-room--format-m.file (event)
   "Return \"m.file\" EVENT formatted as a string."
   ;; TODO: Insert thumbnail images when enabled.
   (pcase-let* (((cl-struct ematrix-event
-                           (content (map filename
+                           (content (map filename body
                                          ('info (map mimetype size))
                                          ('url mxc-url))))
                 event)
                (human-size (when size
                              (format " (%s)" (file-size-human-readable size))))
-               (string (format "[file: %s (%s)%s]" filename mimetype (or human-size ""))))
+               (string (format "[file: %s (%s)%s]" (or filename body "?") (or mimetype "?")
+                               (or human-size ""))))
     (concat (propertize string
                         'action #'call-interactively
                         'button t

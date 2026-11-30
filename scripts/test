@@ -8,4 +8,4 @@ loads=""
 for f in tests/*-tests.el; do loads="$loads -l $f"; done
 sel=${1:+"\"$1\""}
 # shellcheck disable=SC2086
-exec scripts/emacs-batch -l ert $loads --eval "(ert-run-tests-batch-and-exit ${sel:-t})"
+exec scripts/emacs-batch -l ert $loads --eval "(setq ematrix-media-cache-directory nil)" --eval "(ert-run-tests-batch-and-exit ${sel:-t})"

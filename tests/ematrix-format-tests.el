@@ -62,7 +62,8 @@
                     (m.relates_to (rel_type . "m.replace") (event_id . "$original")))))))
 
 (ert-deftest ematrix-format-file ()
-  (should (equal "f.pdf [file: f.pdf (application/pdf) (2k)] "
+  ;; No caption: the name is shown once (ement showed it twice; see MSC2530).
+  (should (equal "[file: f.pdf (application/pdf) (2k)] "
                  (ematrix-format-tests--body
                   '((msgtype . "m.file") (body . "f.pdf") (filename . "f.pdf")
                     (info (size . 2048) (mimetype . "application/pdf"))
