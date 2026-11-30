@@ -936,6 +936,89 @@ USER is an `ematrix-user' struct."
 ;;               ;; 3.
 ;;               (cl-third (servers-by-population-in room))))))))
 
+;;;;; Room state and power levels
+
+(defun ematrix--room-state-event (room type &optional state-key)
+  "Return ROOM's latest state event of TYPE with STATE-KEY (default \"\")."
+  (let ((state-key (or state-key "")))
+    (cl-flet ((match (event)
+                (and (equal type (ematrix-event-type event))
+                     (equal state-key (ematrix-event-state-key event)))))
+      ;; Both lists are newest first; state events in the timeline are newer
+      ;; than those in the state.
+      (or (cl-find-if #'match (ematrix-room-timeline room))
+          (cl-find-if #'match (ematrix-room-state room))))))
+
+(defun ematrix--room-replacement (room)
+  "Return the ID of the room that replaced ROOM (by its tombstone), or nil."
+  (when-let* ((event (ematrix--room-state-event room "m.room.tombstone")))
+    (alist-get 'replacement_room (ematrix-event-content event))))
+
+(defun ematrix--check-not-replaced (room)
+  "Signal a `user-error' if ROOM has been replaced by another one."
+  (when-let* ((replacement (ematrix--room-replacement room)))
+    (user-error "This room has been replaced by %s: send there instead (its link is at the end of this room)"
+                replacement)))
+
+(defun ematrix--room-predecessor (room)
+  "Return the ID of the room ROOM replaced (its creation says), or nil."
+  (when-let* ((event (ematrix--room-state-event room "m.room.create")))
+    (map-nested-elt (ematrix-event-content event) '(predecessor room_id))))
+
+(defun ematrix--room-creators (room)
+  "Return the IDs of ROOM's creators if they have unlimited power, else nil.
+That is, in room versions 12 and later (MSC4289): the sender of its
+creation event and its \"additional_creators\"."
+  (when-let* ((event (ematrix--room-state-event room "m.room.create"))
+              (content (ematrix-event-content event))
+              (version (alist-get 'room_version content))
+              ((>= (string-to-number version) 12)))
+    (cons (ematrix-user-id (ematrix-event-sender event))
+          (append (alist-get 'additional_creators content) nil))))
+
+(defconst ematrix--infinite-power-level most-positive-fixnum
+  "The power level of a room's creators, in room versions 12 and later.")
+
+(defun ematrix--room-power-levels (room)
+  "Return the content of ROOM's power levels, or nil if it has none."
+  (when-let* ((event (ematrix--room-state-event room "m.room.power_levels")))
+    (ematrix-event-content event)))
+
+(defun ematrix--user-power-level (room user-id)
+  "Return the power level of USER-ID in ROOM."
+  (let ((levels (ematrix--room-power-levels room)))
+    (cond ((member user-id (ematrix--room-creators room)) ematrix--infinite-power-level)
+          (levels (or (alist-get (intern user-id) (alist-get 'users levels))
+                      (alist-get 'users_default levels)
+                      0))
+          ;; No power levels: the creator has 100.
+          ((when-let* ((create (ematrix--room-state-event room "m.room.create")))
+             (equal user-id (ematrix-user-id (ematrix-event-sender create))))
+           100)
+          (t 0))))
+
+(defun ematrix--required-power-level (room action &optional event-type)
+  "Return the power level ROOM requires for ACTION.
+ACTION is one of `kick', `ban', `redact', `invite', or `state' or
+`event' (sending a state event or another event of EVENT-TYPE)."
+  (let ((levels (ematrix--room-power-levels room)))
+    (pcase action
+      ((or 'kick 'ban 'redact)
+       (or (alist-get action levels) 50))
+      ('invite (or (alist-get 'invite levels) 0))
+      ((or 'state 'event)
+       (or (and event-type (alist-get (intern event-type) (alist-get 'events levels)))
+           (if (eq action 'state)
+               ;; Without power levels, any member may send state.
+               (if levels (or (alist-get 'state_default levels) 50) 0)
+             (or (alist-get 'events_default levels) 0)))))))
+
+(defun ematrix--can-p (room session action &optional event-type)
+  "Return non-nil if SESSION's user may do ACTION in ROOM.
+ACTION and EVENT-TYPE are as for `ematrix--required-power-level'."
+  (>= (ematrix--user-power-level room (ematrix-user-id (ematrix-session-user session)))
+      (ematrix--required-power-level room action event-type)))
+
 (defun ematrix--space-p (room)
   "Return non-nil if ROOM is a space."
   (equal "m.space" (ematrix-room-type room)))
@@ -1211,6 +1294,7 @@ may be a function called with the error if sending fails."
   (declare (indent defun))
   (cl-assert (not (string-empty-p body)))
   (cl-assert (or (not formatted-body) (not (string-empty-p formatted-body))))
+  (ematrix--check-not-replaced room)
   (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
                (txn-id (ematrix--update-transaction-id session))
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)

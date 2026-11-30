@@ -62,6 +62,7 @@
 (require 'ematrix-sss)
 (require 'ematrix-account)
 (require 'ematrix-thread)
+(require 'ematrix-room-overview)
 (require 'ematrix-verify)
 (require 'ematrix-room)
 (require 'ematrix-notifications)

@@ -134,6 +134,7 @@ Used to, e.g. call `ematrix-room-compose-org'.")
 
 (declare-function ematrix-room-list "ematrix-room-list.el")
 (declare-function ematrix-search "ematrix-search")
+(declare-function ematrix-room-overview "ematrix-room-overview")
 (declare-function ematrix-notify-switch-to-mentions-buffer "ematrix-notify")
 (declare-function ematrix-notify-switch-to-notifications-buffer "ematrix-notify")
 
@@ -228,6 +229,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "M-s s") #'ematrix-search)
     (define-key map (kbd "r d") #'ematrix-describe-room)
     (define-key map (kbd "r m") #'ematrix-list-members)
+    (define-key map (kbd "r o") #'ematrix-room-overview)
     (define-key map (kbd "r t") #'ematrix-room-set-topic)
     (define-key map (kbd "^") #'ematrix-room-toggle-pin)
     (define-key map (kbd "=") #'ematrix-room-edit-history)
@@ -2322,6 +2324,8 @@ EVENT should be an `ematrix-event' or `ematrix-room-membership-events' struct."
 (defun ematrix-room-dispatch-new-message ()
   "Write a new message in accordance with `ematrix-room-compose-method'."
   (interactive)
+  (when ematrix-room
+    (ematrix--check-not-replaced ematrix-room))
   (call-interactively
    (cl-case ematrix-room-compose-method
      (compose-buffer 'ematrix-room-compose-message)
@@ -3970,25 +3974,66 @@ function to `ematrix-room-event-fns', which see."
         ;; Not replaced: insert it.
         (ematrix-room--insert-event event)))))
 
+(defun ematrix-room--server-of (user-id)
+  "Return the server name of USER-ID, or nil."
+  (when (and user-id (string-match (rx ":" (group (+ anything)) eos) user-id))
+    (match-string 1 user-id)))
+
+(defun ematrix-room--room-link (room-id session via &optional label)
+  "Return a button showing ROOM-ID (or LABEL) on SESSION, which views or joins it.
+VIA is a list of servers to join it through."
+  (ematrix--button-buttonize
+   (propertize (or label room-id) 'help-echo (format "View or join %s" room-id))
+   (lambda (_)
+     (let ((room (cl-find room-id (ematrix-session-rooms session)
+                          :key #'ematrix-room-id :test #'equal)))
+       (if (and room (eq 'join (ematrix-room-status room)))
+           (ematrix-view-room room session)
+         (ematrix-room-join room-id session :via via))))))
+
 (ematrix-room-defevent "m.room.tombstone"
   (pcase-let* (((cl-struct ematrix-event content) event)
                ((map body ('replacement_room new-room-id)) content)
                (session ematrix-session)
                ;; The server of whoever replaced the room is in the new one.
-               (via (when-let* ((sender (ematrix-event-sender event))
-                                (id (ematrix-user-id sender))
-                                ((string-match (rx ":" (group (+ anything)) eos) id)))
-                      (list (match-string 1 id))))
-               (button (ematrix--button-buttonize
-                        (propertize new-room-id 'help-echo "Join replacement room")
-                        (lambda (_)
-                          (ematrix-room-join new-room-id session :via via))))
+               (via (ensure-list (ematrix-room--server-of
+                                  (ematrix-user-id (ematrix-event-sender event)))))
+               (button (ematrix-room--room-link new-room-id session via))
                (banner (format "This room has been replaced.  Explanation:%S  Replacement room: <%s>" body button)))
     (add-face-text-property 0 (length banner) 'font-lock-warning-face t banner)
     ;; NOTE: We assume that no more typing events will be received,
     ;; which would replace the footer.
     (ematrix-room--insert-event event)
     (ewoc-set-hf ematrix-ewoc banner banner)))
+
+(ematrix-room-defevent "m.room.create"
+  (ematrix-room--insert-event event))
+
+(defun ematrix-room--format-create-event (event room session)
+  "Return the creation EVENT of ROOM on SESSION formatted, linking its predecessor."
+  (pcase-let* (((cl-struct ematrix-event sender content) event)
+               ((map ('predecessor (map ('room_id old-room-id)))) content))
+    (ematrix-room-wrap-prefix
+      (concat (format "%s created the room." (ematrix--user-displayname-in room sender))
+              (when old-room-id
+                (concat "  It continues an older one: "
+                        (ematrix-room--room-link
+                         old-room-id session
+                         (ensure-list (ematrix-room--server-of (ematrix-user-id sender)))))))
+      'face 'ematrix-room-membership)))
+
+(defun ematrix-room--format-tombstone-event (event room session)
+  "Return the tombstone EVENT of ROOM on SESSION formatted, linking its replacement."
+  (pcase-let* (((cl-struct ematrix-event sender content) event)
+               ((map body ('replacement_room new-room-id)) content))
+    (ematrix-room-wrap-prefix
+      (concat (format "%s replaced the room" (ematrix--user-displayname-in room sender))
+              (if (and body (not (string-empty-p body))) (format " (%s)" body) "")
+              ": "
+              (ematrix-room--room-link new-room-id session
+                                       (ensure-list (ematrix-room--server-of
+                                                     (ematrix-user-id sender)))))
+      'face 'font-lock-warning-face)))
 
 ;;;;; Read markers
 
@@ -4735,6 +4780,10 @@ Formats according to `ematrix-room-message-format-spec', which see."
              (ematrix-room--format-power-levels-event event room session))
             ("m.room.canonical_alias"
              (ematrix-room--format-canonical-alias-event event room session))
+            ("m.room.create"
+             (ematrix-room--format-create-event event room session))
+            ("m.room.tombstone"
+             (ematrix-room--format-tombstone-event event room session))
             (_ (ematrix-room-wrap-prefix
                  (format "[sender:%s type:%s]"
                          (ematrix-user-id (ematrix-event-sender event))
@@ -7314,6 +7363,7 @@ For use in `completion-at-point-functions'."
               ("M-s s" "Search all rooms" ematrix-search)
               ("r d" "Describe room" ematrix-describe-room)
               ("r m" "List members" ematrix-list-members)
+              ("r o" "Room page (overview)" ematrix-room-overview)
               ("r t" "Set topic" ematrix-room-set-topic)
               ("r E" "Set name" ematrix-room-set-name)
               ("r A" "Set avatar" ematrix-room-set-avatar)
