@@ -106,6 +106,49 @@ pub async fn handle(state: &AppState, sub: &str, req: Request) -> Result<Respons
             let body = read_json_body(req).await?;
             forget(state, &body).await
         }
+        ("GET", ["recovery"]) => {
+            let (ctx, _) = match verify_target(state, &query).await {
+                Ok(t) => t,
+                Err(response) => return Ok(*response),
+            };
+            Ok(match crate::crypto::recovery::state(&ctx).await {
+                Ok(state) => Json(state).into_response(),
+                Err(e) => json_error(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+            })
+        }
+        ("POST", ["recovery", "enable"]) => {
+            let body = read_json_body(req).await?;
+            let (ctx, _) = match verify_target(state, &json_params(&body)).await {
+                Ok(t) => t,
+                Err(response) => return Ok(*response),
+            };
+            let auth = body.get("auth").cloned().filter(|auth| !auth.is_null());
+            let reset_backup = body.get("reset_backup").and_then(|v| v.as_bool()) == Some(true);
+            use crate::crypto::recovery::Enabled;
+            Ok(
+                match crate::crypto::recovery::enable(&ctx, auth, reset_backup).await {
+                    Ok(Enabled::Done(report)) => Json(report).into_response(),
+                    // The homeserver's own answer: the client authenticates and asks again.
+                    Ok(Enabled::NeedsAuth(answer)) => {
+                        (StatusCode::UNAUTHORIZED, Json(answer)).into_response()
+                    }
+                    Err(e) => json_error(StatusCode::CONFLICT, format!("{e:#}")),
+                },
+            )
+        }
+        ("POST", ["recovery", "disable"]) => {
+            let body = read_json_body(req).await?;
+            let (ctx, _) = match verify_target(state, &json_params(&body)).await {
+                Ok(t) => t,
+                Err(response) => return Ok(*response),
+            };
+            Ok(match crate::crypto::recovery::disable(&ctx).await {
+                Ok(deleted) => {
+                    Json(serde_json::json!({ "deleted_backup": deleted })).into_response()
+                }
+                Err(e) => json_error(StatusCode::CONFLICT, format!("{e:#}")),
+            })
+        }
         ("POST", ["bootstrap"]) => {
             let body = read_json_body(req).await?;
             bootstrap(state, body).await

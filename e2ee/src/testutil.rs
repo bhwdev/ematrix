@@ -112,6 +112,11 @@ pub struct HsState {
     /// user_id -> {master_key, self_signing_key, user_signing_key}
     pub cross_signing: HashMap<String, Value>,
     pub backup: Option<Backup>,
+    /// Backup versions made so far (for the next one's number).
+    backups_made: u64,
+    /// Ask for this password (user-interactive authentication) before taking
+    /// cross-signing keys, as Synapse does for replacing them.
+    pub uia_password: Option<String>,
     pub requests: Vec<Recorded>,
     /// Swallow to-device messages instead of delivering them (lost room keys).
     pub drop_to_device: bool,
@@ -221,9 +226,44 @@ impl HsState {
             ("POST", ["keys", "claim"]) => self.keys_claim(&req.json()),
             ("POST", ["keys", "signatures", "upload"]) => self.signatures_upload(&req.json()),
             ("POST", ["keys", "device_signing", "upload"]) => {
-                self.cross_signing.insert(user.to_owned(), req.json());
+                let body = req.json();
+                if let Some(password) = &self.uia_password
+                    && body["auth"]["password"].as_str() != Some(password.as_str())
+                {
+                    return json_response(
+                        401,
+                        json!({
+                            "flows": [{ "stages": ["m.login.password"] }],
+                            "session": "uia-session",
+                            "params": {},
+                        }),
+                    );
+                }
+                self.cross_signing.insert(user.to_owned(), body);
                 json_response(200, json!({}))
             }
+            ("PUT", ["user", _, "account_data", event_type]) => {
+                self.account_data
+                    .insert((user.to_owned(), (*event_type).to_owned()), req.json());
+                json_response(200, json!({}))
+            }
+            ("POST", ["room_keys", "version"]) => {
+                self.backups_made += 1;
+                let version = format!("{}", 100 + self.backups_made);
+                self.backup = Some(Backup {
+                    version: version.clone(),
+                    auth_data: req.json()["auth_data"].clone(),
+                    rooms: Default::default(),
+                });
+                json_response(200, json!({ "version": version }))
+            }
+            ("DELETE", ["room_keys", "version", version]) => match &self.backup {
+                Some(backup) if backup.version == *version => {
+                    self.backup = None;
+                    json_response(200, json!({}))
+                }
+                _ => matrix_error(404, "M_NOT_FOUND"),
+            },
             ("PUT", ["sendToDevice", event_type, _txn]) => {
                 self.send_to_device(user, device, event_type, &req.json())
             }

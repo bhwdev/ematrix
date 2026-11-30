@@ -284,6 +284,8 @@ impl SessionManager {
                         ),
                     }
                 }
+                // Backing up as before a restart, before keys pile up.
+                crypto::backup::resume(&ctx).await;
                 crypto::machine::pump(&ctx).await;
                 // A backup key another device sent before a restart.
                 crypto::backup::take_up_sent_key(&ctx).await;

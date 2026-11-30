@@ -3622,3 +3622,228 @@ async fn logging_out_deletes_the_device_store() {
     assert!(!bob_store.exists());
     assert!(h.state.sessions.by_token(&bob).await.is_none());
 }
+
+/// Recovery from scratch: an account without cross-signing gets it (after
+/// authenticating, as the homeserver asks), a key backup and secret
+/// storage; the recovery key then lets another device join it all and read
+/// the history its keys were backed up for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_is_set_up_from_scratch() {
+    let hs = FakeHomeserver::start().await;
+    hs.lock().uia_password = Some("secret".to_owned());
+    let room = hs.create_room(&[BOB], true);
+    let one = Harness::builder().homeserver(&hs).start().await;
+    let token_one = one.connect(BOB, "DEVICEONE").await;
+
+    let (status, state) = one
+        .request(Method::GET, "/_ematrix/recovery", None, None)
+        .await;
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["identity"], false);
+    assert_eq!(state["secret_storage"], false);
+    assert_eq!(state["server_backup"], Value::Null);
+
+    // The homeserver asks for the password first: its answer reaches the client.
+    let (status, answer) = one
+        .post(None, "/_ematrix/recovery/enable", &json!({}))
+        .await;
+    assert_eq!(status, 401, "{answer}");
+    assert_eq!(answer["session"], "uia-session");
+    let auth = json!({ "type": "m.login.password", "session": "uia-session",
+                       "identifier": { "type": "m.id.user", "user": BOB },
+                       "password": "secret" });
+    let (status, report) = one
+        .post(None, "/_ematrix/recovery/enable", &json!({ "auth": auth }))
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["created_cross_signing"], true);
+    assert_eq!(report["created_backup"], true);
+    let recovery_key = report["recovery_key"].as_str().unwrap().to_owned();
+    assert!(hs.lock().cross_signing.contains_key(BOB));
+
+    let (_, state) = one
+        .request(Method::GET, "/_ematrix/recovery", None, None)
+        .await;
+    assert_eq!(state["identity"], true);
+    assert_eq!(state["private_keys"], true);
+    assert_eq!(state["secret_storage"], true);
+    assert_eq!(state["backup_key"], true);
+
+    // New room keys are backed up.
+    one.send_text(&token_one, &room, "kept for later").await;
+    wait_until("the room key is backed up", || {
+        hs.lock()
+            .backup
+            .as_ref()
+            .is_some_and(|backup| !backup.rooms.is_empty())
+    })
+    .await;
+
+    // Another device: the recovery key brings it all along.
+    let two = Harness::builder().homeserver(&hs).start().await;
+    let token_two = two.connect(BOB, "DEVICETWO").await;
+    let (status, bootstrap) = two
+        .post(
+            None,
+            "/_ematrix/bootstrap",
+            &json!({ "recovery_key": recovery_key }),
+        )
+        .await;
+    assert_eq!(status, 200, "{bootstrap}");
+    assert_eq!(bootstrap["own_device_signed"], true);
+    assert_eq!(bootstrap["backup"]["imported_keys"], 1);
+    let messages = format!("/_matrix/client/r0/rooms/{}/messages?dir=b", enc(&room));
+    let (_, body) = two.get(&token_two, &messages).await;
+    assert_decrypted_text(&body["chunk"][0], "kept for later");
+}
+
+/// Setting recovery up again replaces the recovery key, keeping the backup;
+/// the old key opens nothing any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_key_is_replaced() {
+    let hs = FakeHomeserver::start().await;
+    let one = Harness::builder().homeserver(&hs).start().await;
+    one.connect(BOB, "DEVICEONE").await;
+    let (status, first) = one
+        .post(None, "/_ematrix/recovery/enable", &json!({}))
+        .await;
+    assert_eq!(status, 200, "{first}");
+    let (status, second) = one
+        .post(None, "/_ematrix/recovery/enable", &json!({}))
+        .await;
+    assert_eq!(status, 200, "{second}");
+    assert_eq!(second["created_cross_signing"], false);
+    assert_eq!(second["created_backup"], false);
+    assert_eq!(second["backup_version"], first["backup_version"]);
+    assert_ne!(second["recovery_key"], first["recovery_key"]);
+
+    let two = Harness::builder().homeserver(&hs).start().await;
+    two.connect(BOB, "DEVICETWO").await;
+    let (status, _) = two
+        .post(
+            None,
+            "/_ematrix/bootstrap",
+            &json!({ "recovery_key": first["recovery_key"] }),
+        )
+        .await;
+    assert_ne!(status, 200, "the old recovery key still works");
+    let (status, report) = two
+        .post(
+            None,
+            "/_ematrix/bootstrap",
+            &json!({ "recovery_key": second["recovery_key"] }),
+        )
+        .await;
+    assert_eq!(status, 200, "{report}");
+}
+
+/// A key backup this device cannot read is replaced only when asked to;
+/// cross-signing keys it does not hold are never replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_leaves_what_it_cannot_hold_alone() {
+    let hs = FakeHomeserver::start().await;
+    let room = hs.create_room(&[BOB], true);
+    let (_element, _ssss) = bob_has_an_identity_elsewhere(&hs, &room).await;
+    let h = Harness::builder().homeserver(&hs).start().await;
+    h.connect(BOB, "DEVICEONE").await;
+    let (status, answer) = h.post(None, "/_ematrix/recovery/enable", &json!({})).await;
+    assert_eq!(status, 409);
+    assert!(
+        answer["error"].as_str().unwrap().contains("does not hold"),
+        "{answer}"
+    );
+    assert!(hs.lock().backup.is_some());
+
+    // An account with its own cross-signing but a backup made elsewhere.
+    let hs = FakeHomeserver::start().await;
+    let h = Harness::builder().homeserver(&hs).start().await;
+    h.connect(BOB, "DEVICEONE").await;
+    let (status, _) = h.post(None, "/_ematrix/recovery/enable", &json!({})).await;
+    assert_eq!(status, 200);
+    hs.lock().backup = Some(Backup {
+        version: "7".to_owned(),
+        auth_data: json!({ "public_key": BackupDecryptionKey::new().megolm_v1_public_key().to_base64(),
+                           "signatures": {} }),
+        rooms: Default::default(),
+    });
+    let (status, answer) = h.post(None, "/_ematrix/recovery/enable", &json!({})).await;
+    assert_eq!(status, 409);
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .contains("reset the backup"),
+        "{answer}"
+    );
+    let (status, report) = h
+        .post(
+            None,
+            "/_ematrix/recovery/enable",
+            &json!({ "reset_backup": true }),
+        )
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["created_backup"], true);
+    assert_ne!(report["backup_version"], "7");
+}
+
+/// Turning recovery off deletes the backup and stops backing up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_is_turned_off() {
+    let hs = FakeHomeserver::start().await;
+    let h = Harness::builder().homeserver(&hs).start().await;
+    let token = h.connect(BOB, "DEVICEONE").await;
+    let (status, report) = h.post(None, "/_ematrix/recovery/enable", &json!({})).await;
+    assert_eq!(status, 200, "{report}");
+    let (status, answer) = h.post(None, "/_ematrix/recovery/disable", &json!({})).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["deleted_backup"], report["backup_version"]);
+    assert!(hs.lock().backup.is_none());
+    let ctx = h.state.sessions.by_token(&token).await.unwrap();
+    assert!(!ctx.olm.backup_machine().enabled().await);
+    let (_, state) = h
+        .request(Method::GET, "/_ematrix/recovery", None, None)
+        .await;
+    assert_eq!(state["secret_storage"], false);
+    // Cross-signing stays.
+    assert_eq!(state["private_keys"], true);
+}
+
+/// After a restart, the proxy backs up to the backup it was backing up to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backing_up_resumes_after_a_restart() {
+    let hs = FakeHomeserver::start().await;
+    let room = hs.create_room(&[BOB], true);
+    let dir = tempfile::tempdir().unwrap();
+    let first = Harness::builder()
+        .homeserver(&hs)
+        .store_dir(dir.path())
+        .start()
+        .await;
+    let token = first.connect(BOB, "DEVICEONE").await;
+    let (status, report) = first
+        .post(None, "/_ematrix/recovery/enable", &json!({}))
+        .await;
+    assert_eq!(status, 200, "{report}");
+    first.shutdown().await;
+
+    let second = Harness::builder()
+        .homeserver(&hs)
+        .store_dir(dir.path())
+        .start()
+        .await;
+    second.get(&token, "/_matrix/client/r0/sync").await;
+    let ctx = second.state.sessions.by_token(&token).await.unwrap();
+    wait_for("backing up resumes", async || {
+        ctx.olm.backup_machine().enabled().await
+    })
+    .await;
+    second.send_text(&token, &room, "after the restart").await;
+    wait_until("the new room key is backed up", || {
+        hs.lock()
+            .backup
+            .as_ref()
+            .is_some_and(|backup| !backup.rooms.is_empty())
+    })
+    .await;
+}

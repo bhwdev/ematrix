@@ -21,14 +21,16 @@ pub struct BackupRestoreReport {
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct BackupVersionInfo {
-    version: String,
+pub(crate) struct BackupVersionInfo {
+    pub version: String,
     algorithm: String,
     auth_data: serde_json::Value,
 }
 
 /// Fetch the current backup version from the server; None if no backup exists.
-async fn current_backup_version(ctx: &AccountContext) -> anyhow::Result<Option<BackupVersionInfo>> {
+pub(crate) async fn current_backup_version(
+    ctx: &AccountContext,
+) -> anyhow::Result<Option<BackupVersionInfo>> {
     let (status, body) = ctx
         .upstream
         .json_request(
@@ -49,7 +51,7 @@ async fn current_backup_version(ctx: &AccountContext) -> anyhow::Result<Option<B
     ))
 }
 
-fn backup_info(version_info: &BackupVersionInfo) -> anyhow::Result<RoomKeyBackupInfo> {
+pub(crate) fn backup_info(version_info: &BackupVersionInfo) -> anyhow::Result<RoomKeyBackupInfo> {
     serde_json::from_value(serde_json::json!({
         "algorithm": version_info.algorithm,
         "auth_data": version_info.auth_data,
@@ -80,6 +82,45 @@ pub async fn restore_from_backup(
         );
     }
     restore_with(ctx, decryption_key, version_info).await
+}
+
+/// Back up to the backup this device was backing up to before the proxy
+/// restarted: matrix-sdk-crypto keeps which one only in memory. Only if it
+/// is still the account's current backup, and the saved key is its key.
+/// Errors are logged.
+pub async fn resume(ctx: &AccountContext) {
+    let resumed = async {
+        let backups = ctx.olm.backup_machine();
+        if backups.enabled().await {
+            return Ok(None);
+        }
+        let stored = backups.get_backup_keys().await?;
+        let (Some(key), Some(version)) = (stored.decryption_key, stored.backup_version) else {
+            return Ok(None);
+        };
+        let _guard = ctx.backup_lock.lock().await;
+        let Some(current) = current_backup_version(ctx).await? else {
+            return Ok(None);
+        };
+        if current.version != version || !key.backup_key_matches(&backup_info(&current)?) {
+            tracing::info!(
+                saved = version,
+                current = current.version,
+                "the saved backup key is not the current backup's: not backing up"
+            );
+            return Ok(None);
+        }
+        let public_key = key.megolm_v1_public_key();
+        public_key.set_version(version.clone());
+        backups.enable_backup_v1(public_key).await?;
+        anyhow::Ok(Some(version))
+    }
+    .await;
+    match resumed {
+        Ok(Some(version)) => tracing::info!(version, "backing up room keys again"),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = ?e, "could not resume backing up room keys"),
+    }
 }
 
 /// Take up a backup key another of the user's devices sent: after an

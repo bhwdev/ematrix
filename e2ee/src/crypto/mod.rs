@@ -5,6 +5,7 @@ pub mod device;
 pub mod encrypt;
 pub mod machine;
 pub mod media;
+pub mod recovery;
 pub mod repair;
 pub mod rooms;
 pub mod sss;

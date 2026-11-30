@@ -89,6 +89,10 @@ pub async fn handle_send(
 
     if encrypted {
         tracing::info!(%room_id, %event_type, %status, "sent encrypted event");
+        // The room key may be new: back it up now (when backing up), not at
+        // the next sync. Not in the way of the answer.
+        let ctx = ctx.clone();
+        tokio::spawn(async move { machine::pump(&ctx).await });
     }
     raw_response(
         status.as_u16(),
