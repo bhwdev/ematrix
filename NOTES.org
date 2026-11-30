@@ -35,15 +35,23 @@ secret storage) set up and turned off.
   and so on), outside the checkout:
 
   #+begin_src sh
-    cd ~/tuwunel
-    # GCC compiles RocksDB; Clang only lends bindgen its libclang (as the
-    # compiler, it chokes on the newer GCC's libstdc++ headers).
-    guix shell rust rust:cargo gcc-toolchain clang pkg-config nss-certs -- \
-      sh -c 'export SSL_CERT_FILE=$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt \
-                    CARGO_HTTP_CAINFO=$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt \
-                    LIBCLANG_PATH=$GUIX_ENVIRONMENT/lib CC=gcc CXX=g++ \
-                    CARGO_TARGET_DIR=$HOME/.cache/ematrix-tuwunel/target
-             cargo build --locked --no-default-features --bin tuwunel'
+    # A clone, patched: Guix's rustc (1.98; Tuwunel pins 1.95) needs a
+    # higher recursion limit for tuwunel_service's join_remote.
+    git clone --local ~/tuwunel ~/.cache/ematrix-tuwunel/tuwunel
+    cd ~/.cache/ematrix-tuwunel/tuwunel
+    sed -i '1i #![recursion_limit = "256"]' src/service/mod.rs
+    # GCC 15 compiles RocksDB: Guix's GCC 16.2 (as of 2026-11) cannot compile
+    # std::strtoull or std::isnan (its libstdc++ lacks its C99 parts), and
+    # Clang chokes on that GCC's headers.  Clang, from its own store item,
+    # only lends bindgen its libclang.
+    clang=$(guix build clang | grep -v -- -lib$ | head -1)
+    guix shell rust rust:cargo gcc-toolchain@15 pkg-config nss-certs -- sh -c '
+      certs=$GUIX_ENVIRONMENT/etc/ssl/certs/ca-certificates.crt
+      export SSL_CERT_FILE=$certs CARGO_HTTP_CAINFO=$certs CC=gcc CXX=g++ \
+             LIBCLANG_PATH='"$clang"'/lib \
+             BINDGEN_EXTRA_CLANG_ARGS="-isystem '"$clang"'/lib/clang/23/include -isystem $GUIX_ENVIRONMENT/include" \
+             CARGO_TARGET_DIR=$HOME/.cache/ematrix-tuwunel/target
+      cargo build --locked --no-default-features --bin tuwunel'
     EMATRIX_LIVE_SERVER=tuwunel scripts/live-test
   #+end_src
 
