@@ -840,6 +840,8 @@ DISPLAY-BUFFER-ACTION is nil, the buffer is not displayed."
               ;; Before this point, no changes have been made to the buffer's contents.
               (delete-all-overlays)
               (erase-buffer)
+              ;; Accounts whose device is not verified.
+              (insert (ematrix-recovery-room-list-rows))
               (save-excursion
                 (taxy-magit-section-insert taxy :items 'first
                   ;; :blank-between-depth bufler-taxy-blank-between-depth
@@ -994,6 +996,7 @@ click moves point; `point': a click moves point (RET opens)."
     ("h" "Connections" ematrix-health)]])
 
 (declare-function ematrix-health "ematrix-account")
+(declare-function ematrix-recovery-room-list-rows "ematrix-recovery")
 
 ;;;; Rail
 

@@ -21,6 +21,7 @@
 (require 'ert)
 (require 'ematrix)
 (require 'ematrix-e2ee)
+(require 'ematrix-recovery)
 
 (defconst ematrix-e2ee-test--directory
   (file-name-directory (or load-file-name buffer-file-name))
@@ -713,6 +714,18 @@ more config."
                   (ematrix-e2ee-binary-version (ematrix-e2ee--binary-version
                                               ematrix-e2ee-test--program)))
              ,@body))))))
+
+(ert-deftest ematrix-e2ee-test-recovery-request ()
+  "The recovery requests reach a real proxy, and its refusals are answers."
+  (ematrix-e2ee-test--with-proxy config port nil
+    (ignore config port)
+    (ematrix-e2ee--ensure)
+    (unwind-protect
+        (pcase-let ((`(,status . ,body) (ematrix-recovery--request 'get "recovery" "@nobody:example.org")))
+          ;; No such session: refused, with why.
+          (should (memq status '(404 409)))
+          (should (stringp (alist-get 'error body))))
+      (ematrix-e2ee-stop))))
 
 (ert-deftest ematrix-e2ee-test-proxy-lifecycle ()
   (ematrix-e2ee-test--with-proxy config port nil

@@ -66,6 +66,7 @@
 (require 'ematrix-mode-line)
 (require 'ematrix-files)
 (require 'ematrix-image)
+(require 'ematrix-recovery)
 (require 'ematrix-link)
 (require 'ematrix-verify)
 (require 'ematrix-room)

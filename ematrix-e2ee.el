@@ -1051,25 +1051,18 @@ homeserver."
       (ematrix-e2ee-stop))))
 
 (defun ematrix-e2ee--bootstrap-hint (session)
-  "Suggest `ematrix-e2ee-bootstrap' once if SESSION's device is not cross-signed."
+  "Check, once, whether SESSION's device is verified (see `ematrix-recovery-check').
+Accounts without cross-signing are offered to set recovery up;
+unverified devices are told how to verify, and listed atop the room
+list."
   (let ((user-id (ematrix-user-id (ematrix-session-user session))))
     (unless (member user-id ematrix-e2ee--hinted)
       (push user-id ematrix-e2ee--hinted)
-      ;; This runs in ematrix's sync callback: never fail there.
-      (with-demoted-errors "Ematrix-e2ee: no bootstrap hint: %S"
-        (ematrix-e2ee--ctl-async
-         '("status")
-         (lambda (status output)
-           (let* ((json (and (eq status 0) (ematrix-e2ee--json output)))
-                  (entry (cl-find user-id (alist-get 'sessions json)
-                                  :key (lambda (entry) (alist-get 'user_id entry))
-                                  :test #'equal)))
-             (when (and entry
-                        (not (alist-get 'has_self_signing (alist-get 'cross_signing entry))))
-               (message "Ematrix-e2ee: %s"
-                        (substitute-command-keys
-                         (format "%s is not cross-signed yet; \\[ematrix-e2ee-bootstrap] \
-joins your encrypted identity" user-id)))))))))))
+      ;; Not in ematrix's sync callback, which this runs in: it asks the
+      ;; proxy, and may ask the user.
+      (run-with-idle-timer 1 nil #'ematrix-recovery-check session))))
+
+(declare-function ematrix-recovery-check "ematrix-recovery")
 
 ;;;; Commands
 
