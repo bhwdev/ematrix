@@ -281,12 +281,14 @@ QUERY is a string used to filter results."
 (defun ematrix-directory-next ()
   "Fetch next batch of results in `ematrix-directory' buffer."
   (interactive)
-  (pcase-let (((map next-batch query limit server session) ematrix-directory-etc))
+  (pcase-let (((map next-batch query limit server session space) ematrix-directory-etc))
     (unless next-batch
       (user-error "No more results"))
-    (if query
-        (ematrix-directory-search query :server server :session session :limit limit :since next-batch)
-      (ematrix-directory :server server :session session :limit limit :since next-batch))))
+    (cond
+     (space (ematrix-view-space space session next-batch))
+     (query
+        (ematrix-directory-search query :server server :session session :limit limit :since next-batch))
+     (t (ematrix-directory :server server :session session :limit limit :since next-batch)))))
 
 (defun ematrix-directory-mouse-1 (event)
   "Call `ematrix-directory-RET' at EVENT."
@@ -309,7 +311,10 @@ QUERY is a string used to filter results."
               ;; because multiple rooms might have the same alias, e.g. when one is
               ;; upgraded or tombstoned.)
               (when (yes-or-no-p (format "Join room \"%s\" <%s>? " name room-id))
-                (ematrix-join-room room-id session)))))
+                ;; Through the servers its space names (in a space's page).
+                (ematrix-join-room room-id session
+                                   :via (alist-get room-id (alist-get 'via ematrix-directory-etc)
+                                                   nil nil #'equal))))))
     (taxy-magit-section (call-interactively #'magit-section-cycle))))
 
 ;;;; Functions
@@ -405,12 +410,23 @@ contents.  To be called by `ematrix-directory-search'."
 ;; Viewing spaces and the rooms in them.
 
 ;;;###autoload
-(defun ematrix-view-space (space session)
+(defun ematrix-directory--children-via (rooms)
+  "Return an alist of child room IDs to the servers their spaces in ROOMS name.
+ROOMS are a space hierarchy's rooms, whose \"children_state\" are
+their m.space.child events."
+  (cl-loop for room across (vconcat rooms)
+           append (cl-loop for child across (vconcat (map-elt room 'children_state))
+                           for via = (append (map-nested-elt child '(content via)) nil)
+                           when via
+                           collect (cons (map-elt child 'state_key) via))))
+
+(defun ematrix-view-space (space session &optional from)
   ;; TODO: Use this for spaces instead of `ematrix-view-room' (or something like that).
   ;; TODO: Display space's topic in the header or something.
   "View child rooms in SPACE on SESSION.
-SPACE may be a room ID or an `ematrix-room' struct."
-  ;; TODO: "from" query parameter.
+SPACE may be a room ID or an `ematrix-room' struct.  With FROM (a
+token), add the next page of them (\\<ematrix-directory-mode-map>\\[ematrix-directory-next] \
+fetches it)."
   (interactive (ematrix-complete-room :predicate #'ematrix--space-p
                  :prompt "Space: "))
   (pcase-let* ((id (cl-typecase space
@@ -421,10 +437,11 @@ SPACE may be a room ID or an `ematrix-room' struct."
                                   (interactive)
                                   (ematrix-view-space space session))))
     (ematrix-api session endpoint :version "v1"
+      :params (when from (list (list "from" from)))
       :then (lambda (results)
               (pcase-let (((map rooms ('next_batch next-batch))
                            results))
-                (ematrix-directory--view rooms ;; :append-p since
+                (ematrix-directory--view rooms :append-p from
                   ;; TODO: Use space's alias where possible.
                   :buffer-name (format "*Ematrix Directory: space %s" (ematrix--format-room space session))
                   :root-section-name (format "*Ematrix Directory: rooms in %s %s"
@@ -435,15 +452,15 @@ SPACE may be a room ID or an `ematrix-room' struct."
                              (setf (alist-get 'session ematrix-directory-etc) session
                                    (alist-get 'next-batch ematrix-directory-etc) next-batch
                                    ;; (alist-get 'limit ematrix-directory-etc) limit
-                                   (alist-get 'space ematrix-directory-etc) space)
+                                   (alist-get 'space ematrix-directory-etc) space
+                                   (alist-get 'via ematrix-directory-etc)
+                                   (append (ematrix-directory--children-via rooms)
+                                           (when from (alist-get 'via ematrix-directory-etc))))
                              (setq-local revert-buffer-function revert-function)
-                             ;; TODO: Handle next batches.
-                             ;; (when remaining
-                             ;;   (message
-                             ;;    (substitute-command-keys
-                             ;;     "%s rooms remaining (use \\[ematrix-directory-next] to fetch more)")
-                             ;;    remaining))
-                             )))))))
+                             (when next-batch
+                               (message
+                                (substitute-command-keys
+                                 "More rooms in this space: \\<ematrix-directory-mode-map>\\[ematrix-directory-next] fetches them"))))))))))
 
 ;;;; Footer
 

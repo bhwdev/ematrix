@@ -13,6 +13,7 @@
 
 (require 'ematrix)
 (require 'ematrix-room-list)
+(require 'ematrix-directory)
 
 (defmacro ematrix-room-list-tests--with-rooms (&rest body)
   "Evaluate BODY with sessions `me' (rooms `general', `dm') and `alt' (room `work')."
@@ -107,6 +108,44 @@
               (should (string-match-p "!w" (buffer-string)))
               (should-not mode-line-process)))
         (when (get-buffer "*Ematrix Room List*") (kill-buffer "*Ematrix Room List*"))))))
+
+(ert-deftest ematrix-space-page-pages-and-via ()
+  (let* ((session (make-ematrix-session :user (make-ematrix-user :id "@me:a")))
+         (space (make-ematrix-room :id "!space:a" :display-name "Space" :type "m.space"))
+         (calls nil)
+         (pages `(((rooms . [((room_id . "!space:a") (name . "Space") (num_joined_members . 3)
+                              (children_state . [((state_key . "!one:b") (content (via . ["b"])))
+                                                 ((state_key . "!two:c") (content (via . ["c" "a"])))]))
+                             ((room_id . "!one:b") (name . "One") (num_joined_members . 1)
+                              (children_state . []))])
+                   (next_batch . "page2"))
+                  ((rooms . [((room_id . "!two:c") (name . "Two") (num_joined_members . 2)
+                              (children_state . []))])))))
+    (should (equal '(("!one:b" "b") ("!two:c" "c" "a"))
+                   (ematrix-directory--children-via (alist-get 'rooms (car pages)))))
+    (cl-letf (((symbol-function 'ematrix-api)
+               (lambda (_session endpoint &rest args)
+                 (push (cons endpoint (plist-get args :params)) calls)
+                 (funcall (plist-get args :then) (pop pages))))
+              ((symbol-function 'display-buffer) #'ignore)
+              (inhibit-message t))
+      (ematrix-view-space space session)
+      (let ((buffer (cl-find-if (lambda (buffer) (string-prefix-p "*Ematrix Directory: space"
+                                                                  (buffer-name buffer)))
+                                (buffer-list))))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (equal "page2" (alist-get 'next-batch ematrix-directory-etc)))
+              (ematrix-directory-next)
+              (should (equal '("rooms/!space:a/hierarchy" ("from" "page2")) (car calls)))
+              (should (string-match-p "Two" (buffer-string)))
+              (should (string-match-p "One" (buffer-string)))
+              ;; Both pages' via kept.
+              (should (equal '("c" "a") (alist-get "!two:c" (alist-get 'via ematrix-directory-etc)
+                                                   nil nil #'equal)))
+              (should-not (alist-get 'next-batch ematrix-directory-etc))
+              (should-error (ematrix-directory-next) :type 'user-error))
+          (kill-buffer buffer))))))
 
 (provide 'ematrix-room-list-tests)
 
