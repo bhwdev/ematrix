@@ -79,6 +79,8 @@
   "A tiny image, of a type Emacs always knows.")
 
 (ert-deftest ematrix-image-viewer ()
+  ;; Not in Emacs built without image support (as on CI).
+  (skip-unless (image-type-available-p 'pbm))
   (let* ((ematrix-room-avatars nil)
          (ematrix-room-images nil)
          (inhibit-message t)

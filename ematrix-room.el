@@ -1911,10 +1911,12 @@ otherwise use current room."
 
 (defun ematrix-room--image-dimensions (file)
   "Return (WIDTH . HEIGHT) of image FILE in pixels, or nil if not known."
-  (ignore-errors
-    (let ((size (image-size (create-image file) t)))
-      (when (and (> (car size) 0) (> (cdr size) 0))
-        (cons (truncate (car size)) (truncate (cdr size)))))))
+  ;; `image-size' is only in Emacs built with image support.
+  (when (fboundp 'image-size)
+    (ignore-errors
+      (let ((size (image-size (create-image file) t)))
+        (when (and (> (car size) 0) (> (cdr size) 0))
+          (cons (truncate (car size)) (truncate (cdr size))))))))
 
 (defcustom ematrix-room-shrink-images nil
   "Largest width or height of images sent, in pixels, or nil to send them as they are.

@@ -45,6 +45,9 @@
 (require 'button)
 (require 'color)
 (require 'ewoc)
+;; Also in Emacs without image support, where it is not preloaded: it
+;; defines `image-property' and its `setf' expander.
+(require 'image)
 (require 'map)
 (require 'seq)
 (require 'xml)
@@ -2111,10 +2114,6 @@ Return nil if not found.  Searches backward from START."
 (defun ematrix--resize-image (image max-width max-height)
   "Return a copy of IMAGE set to MAX-WIDTH and MAX-HEIGHT.
 IMAGE should be one as created by, e.g. `create-image'."
-  (declare
-   ;; This silences a lint warning on our GitHub CI runs, which use a build of Emacs
-   ;; without image support.
-   (function image-property "image"))
   ;; It would be nice if the image library had some simple functions to do this sort of thing.
   (let ((new-image (cl-copy-list image)))
     (when (fboundp 'imagemagick-types)
