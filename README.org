@@ -243,6 +243,11 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :TOC:      :depth 0
 :END:
 
+** Unreleased
+
+*Fixes*
++ ~ematrix-room-report-delete-ban-selected~ (~a C-k~) reports and deletes the selected messages and bans their sender, as its prompts say; it only said it had.
+
 ** 0.2.0
 
 *Additions*

@@ -3357,13 +3357,10 @@ See also `ematrix-room-hide-reported-messages'."
   ;; Do all the things.
   (let ((user-id (ematrix-user-id (ematrix-event-sender (car events))))
         (room-id (ematrix-room-id room)))
-    ;; (ematrix-room-ban-user user-id room-id session reason)
-    (message "Ban user %s from room %s" user-id room-id)
     (dolist (event events)
-      ;; (ematrix-room-report-content event room session reason -100)
-      ;; (ematrix-room-delete-message event room session reason)
-      (message "Report and delete event %s" (ematrix-event-id event))
-      )))
+      (ematrix-room-report-content event room session reason -100)
+      (ematrix-room-delete-message event room session reason))
+    (ematrix-room-ban-user user-id room-id session reason)))
 
 (defun ematrix-room-hide-content (event &optional action)
   "Hide or unhide content of message EVENT.

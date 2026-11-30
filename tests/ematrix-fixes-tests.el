@@ -69,6 +69,32 @@
        :typing nil))
     (should (eq :false (alist-get 'typing (json-parse-string sent :object-type 'alist))))))
 
+(ert-deftest ematrix-room-report-delete-ban-selected-acts ()
+  ;; PR #297 left the calls commented out: the command only said it had acted.
+  (let* ((session (make-ematrix-session))
+         (room (make-ematrix-room :id "!r:example.org"))
+         (sender (make-ematrix-user :id "@spam:example.org"))
+         (events (list (make-ematrix-event :id "$1" :sender sender)
+                       (make-ematrix-event :id "$2" :sender sender)))
+         calls)
+    (cl-letf (((symbol-function 'ematrix-room-report-content)
+               (lambda (event room* session* reason score)
+                 (should (and (eq room* room) (eq session* session)))
+                 (push (list 'report (ematrix-event-id event) reason score) calls)))
+              ((symbol-function 'ematrix-room-delete-message)
+               (lambda (event room* session* reason)
+                 (should (and (eq room* room) (eq session* session)))
+                 (push (list 'delete (ematrix-event-id event) reason) calls)))
+              ((symbol-function 'ematrix-room-ban-user)
+               (lambda (user-id room-id session* reason)
+                 (should (eq session* session))
+                 (push (list 'ban user-id room-id reason) calls))))
+      (ematrix-room-report-delete-ban-selected events room session "spam")
+      (should (equal '((report "$1" "spam" -100) (delete "$1" "spam")
+                       (report "$2" "spam" -100) (delete "$2" "spam")
+                       (ban "@spam:example.org" "!r:example.org" "spam"))
+                     (nreverse calls))))))
+
 (provide 'ematrix-fixes-tests)
 
 ;;; ematrix-fixes-tests.el ends here
