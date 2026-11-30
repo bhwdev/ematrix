@@ -281,6 +281,26 @@ Binds `syncs' to the sessions `ematrix--sync' was called with,
         (ematrix-sss--room-buffer-killed room session)
         (should (null (ematrix-sss-subscriptions state)))))))
 
+(ert-deftest ematrix-sss-room-error-does-not-stop-syncing ()
+  "A room whose events cannot be processed costs only that room's events."
+  (ematrix-sss-tests--with-environment
+    (let* ((session (ematrix-sss-tests--session))
+           (state (ematrix-session-sync-protocol session))
+           (hook-calls nil)
+           (ematrix-sync-callback-hook (list (lambda (s) (push s hook-calls))))
+           (push-room (symbol-function 'ematrix-sss--push-room))
+           (debug-on-error nil))
+      (setf (ematrix-sss-range-end state) 2)
+      (cl-letf (((symbol-function 'ematrix-sss--push-room)
+                 (lambda (session room)
+                   (if (equal (plist-get room :id) "!room:example.org")
+                       (error "Malformed")
+                     (funcall push-room session room)))))
+        (ematrix-sss--callback session (ematrix-sss-tests--read "sss-initial.json")))
+      (should (equal "10" (ematrix-sss-pos state)))
+      (should (ematrix-sss-tests--room session "!dm:example.org"))
+      (should (equal (list session) hook-calls)))))
+
 (provide 'ematrix-sss-tests)
 
 ;;; ematrix-sss-tests.el ends here

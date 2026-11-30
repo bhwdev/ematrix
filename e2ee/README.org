@@ -1,5 +1,4 @@
 #+title: ematrix-e2ee
-#+options: ^:{}
 
 End-to-end encryption for [[file:../README.org][ematrix]], the Emacs Matrix client: a local
 proxy built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]], through which ematrix

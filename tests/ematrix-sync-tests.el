@@ -175,6 +175,90 @@ sessions `ematrix-after-initial-sync-hook' was run with."
       ;; The same room is found again.
       (should (eq room (ematrix--room-for-id session "!r:example.org"))))))
 
+;;;; Robustness
+
+(ert-deftest ematrix-sync-room-error-does-not-stop-syncing ()
+  "A room whose events cannot be processed costs only that room's events."
+  (ematrix-sync-tests--with-environment
+    (let* ((session (ematrix-sync-tests--session))
+           (hook-calls nil)
+           (ematrix-sync-callback-hook (list (lambda (s) (push s hook-calls))))
+           (push-joined (symbol-function 'ematrix--push-joined-room-events))
+           (debug-on-error nil))
+      (cl-letf (((symbol-function 'ematrix--push-joined-room-events)
+                 (lambda (session room &rest args)
+                   (if (eq (car room) '!room:example.org)
+                       (error "Malformed")
+                     (apply push-joined session room args)))))
+        (ematrix--sync-callback session (ematrix-sync-tests--read "sync-v3-initial.json")))
+      ;; The other rooms are processed, the token taken, and the hook run
+      ;; (which is what syncs again).
+      (should (eq 'invite (ematrix-room-status
+                           (ematrix-sync-tests--room session "!invited:example.org"))))
+      (should (eq 'leave (ematrix-room-status
+                          (ematrix-sync-tests--room session "!left:example.org"))))
+      (should (equal "s1_initial" (ematrix-session-next-batch session)))
+      (should (equal (list session) hook-calls)))))
+
+(ert-deftest ematrix-sync-forced-disarms-the-old-request ()
+  "A forced sync keeps the request it replaces from calling back."
+  (let* ((session (ematrix-sync-tests--session))
+         (process (make-process :name "ematrix-sync-test" :command '("sleep" "30")
+                                :noquery t))
+         (ematrix-syncs (list (cons session process)))
+         (synced nil))
+    (setf (ematrix-session-sync-protocol session) 'v3)
+    (process-put process :plz-then #'error)
+    (process-put process :plz-else #'error)
+    (unwind-protect
+        (cl-letf (((symbol-function 'ematrix--sync-v3)
+                   (lambda (s &rest _) (push s synced))))
+          (ematrix--sync session :force t :quiet t)
+          (should (eq #'ignore (process-get process :plz-then)))
+          (should (eq #'ignore (process-get process :plz-else)))
+          (should-not (process-live-p process))
+          (should (equal (list session) synced)))
+      (delete-process process))))
+
+(ert-deftest ematrix-disconnect-forgets-the-sync ()
+  "Disconnecting leaves no entry in `ematrix-syncs' holding the session."
+  (let* ((session (ematrix-sync-tests--session))
+         (other (ematrix-sync-tests--session))
+         (ematrix-sessions (list (cons "@me:example.org" session)))
+         (ematrix-syncs (list (cons session nil) (cons other nil)))
+         (ematrix--saved-sessions nil)
+         (ematrix-save-sessions nil)
+         (ematrix-disconnect-hook nil)
+         (ematrix-users (make-hash-table :test #'equal))
+         (inhibit-message t))
+    (cl-letf (((symbol-function 'ematrix-e2ee--on-disconnect) #'ignore))
+      (ematrix-disconnect (list session)))
+    (should-not (assq session ematrix-syncs))
+    (should (assq other ematrix-syncs))))
+
+(ert-deftest ematrix-reconnect-connects-a-fresh-copy ()
+  "Reconnecting connects an emptied copy of the session, not the session."
+  (let* ((session (ematrix-sync-tests--session))
+         (ematrix-sessions (list (cons "@me:example.org" session)))
+         (ematrix-syncs nil)
+         (ematrix--saved-sessions nil)
+         (ematrix-save-sessions nil)
+         (ematrix-disconnect-hook nil)
+         (ematrix-users (make-hash-table :test #'equal))
+         (inhibit-message t)
+         connected)
+    (setf (ematrix-session-token session) "token")
+    (puthash "$e" 'event (ematrix-session-events session))
+    (cl-letf (((symbol-function 'ematrix-e2ee--on-disconnect) #'ignore)
+              ((symbol-function 'ematrix-connect)
+               (lambda (&rest args) (push (plist-get args :session) connected))))
+      (ematrix-reconnect (list session)))
+    (should (= 1 (length connected)))
+    (should-not (eq session (car connected)))
+    (should (equal "token" (ematrix-session-token (car connected))))
+    (should (equal "@me:example.org" (ematrix-user-id (ematrix-session-user (car connected)))))
+    (should-not (ematrix-session-events (car connected)))))
+
 (provide 'ematrix-sync-tests)
 
 ;;; ematrix-sync-tests.el ends here

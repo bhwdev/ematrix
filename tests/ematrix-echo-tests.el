@@ -115,6 +115,24 @@
               (ematrix-room-update-read-receipt (selected-window))
               (should (equal (car marked) "$e60")))))))))
 
+(ert-deftest ematrix-room-nodeless-batch-places-no-timestamp-headers ()
+  "Typing and receipts alone do not walk the buffer to place timestamp headers."
+  (ematrix-echo-tests--with-room
+    (let ((walks 0)
+          (them (make-ematrix-user :id "@them:example.org")))
+      (cl-letf (((symbol-function 'ematrix-room--insert-ts-headers)
+                 (lambda (&rest _) (cl-incf walks))))
+        (ematrix-room--process-events
+         (list (make-ematrix-event :type "m.typing" :content '((user_ids . ["@them:example.org"])))
+               (make-ematrix-event :type "m.receipt" :content nil)))
+        (should (= 0 walks))
+        (ematrix-room--process-events
+         (vector (make-ematrix-event :type "m.typing" :content '((user_ids . [])))
+                 (make-ematrix-event :id "$m" :type "m.room.message" :sender them
+                                     :origin-server-ts 1
+                                     :content '((msgtype . "m.text") (body . "hi")))))
+        (should (= 1 walks))))))
+
 (provide 'ematrix-echo-tests)
 
 ;;; ematrix-echo-tests.el ends here

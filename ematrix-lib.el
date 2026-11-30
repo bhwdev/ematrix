@@ -44,6 +44,7 @@
 
 (require 'button)
 (require 'color)
+(require 'ewoc)
 (require 'map)
 (require 'seq)
 (require 'xml)
@@ -1250,26 +1251,147 @@ in a room list buffer) as initial input (i.e. it should be set to
 nil when switching from one room buffer to another).  PROMPT may
 override the default prompt.  PREDICATE may be a function to
 select which rooms are offered; it is also applied to the
-suggested room."
+suggested room.
+
+Rooms are offered by name, a bridged room's followed by its network
+\(see `ematrix-bridge-tags'), and by ID too where names are the same;
+the most recently active first, with how long ago that was and how
+many unread notifications they have."
   (declare (indent defun))
   (pcase-let* ((sessions (if session
                              (list session)
                            (mapcar #'cdr ematrix-sessions)))
-               (name-to-room-session
-                (cl-loop for session in sessions
-                         append (cl-loop for room in (ematrix-session-rooms session)
-                                         when (funcall predicate room)
-                                         collect (cons (ematrix--format-room room 'topic)
-                                                       (list room session)))))
-               (names (mapcar #'car name-to-room-session))
+               (pairs (cl-loop for session in sessions
+                               append (cl-loop for room in (ematrix-session-rooms session)
+                                               when (funcall predicate room)
+                                               collect (list room session))))
+               (candidates (ematrix--room-candidates pairs))
                (selected-name (completing-read
-                               prompt names nil t
+                               prompt (ematrix--room-completion-table candidates) nil t
                                (when suggest
                                  (when-let* ((suggestion (ematrix--room-at-point)))
                                    (when (or (not predicate)
                                              (funcall predicate suggestion))
-                                     (ematrix--format-room suggestion 'topic)))))))
-    (alist-get selected-name name-to-room-session nil nil #'string=)))
+                                     (car (cl-find suggestion candidates :key #'cadr))))))))
+    (alist-get selected-name candidates nil nil #'string=)))
+
+(defcustom ematrix-bridge-tags
+  '(("gvoice" . "GV") ("whatsapp" . "WA") ("slackgo" . "Slack") ("facebookgo" . "FB")
+    ("discordgo" . "DC") ("gmessages-sms" . "SMS") ("signal" . "SG") ("telegram" . "TG")
+    ("instagram" . "IG"))
+  "Short names of bridges' protocols, by their IDs in \"m.bridge\" state.
+A bridged room is offered by `ematrix-complete-room' with the name
+of the network it is bridged to: the one its bridge gives (Slack's
+workspace, say), or else the one here for its protocol, or else its
+protocol's ID."
+  :type '(alist :key-type (string :tag "Protocol ID") :value-type (string :tag "Name"))
+  :group 'ematrix)
+
+(defun ematrix--room-bridge (room)
+  "Return the content of ROOM's newest \"m.bridge\" state event, or nil.
+\(MSC2346.)  It may be in ROOM's timeline, state, or invite state."
+  (cl-loop for events in (list (ematrix-room-timeline room) (ematrix-room-state room)
+                               (ematrix-room-invite-state room))
+           for event = (cl-find "m.bridge" events :key #'ematrix-event-type :test #'equal)
+           when event return (ematrix-event-content event)))
+
+(defun ematrix--room-network (room)
+  "Return the name of the network ROOM is bridged to, or nil.
+See `ematrix-bridge-tags'."
+  (when-let* ((bridge (ematrix--room-bridge room))
+              (protocol (map-nested-elt bridge '(protocol id))))
+    (or (map-nested-elt bridge '(network displayname))
+        (alist-get protocol ematrix-bridge-tags nil nil #'equal)
+        protocol)))
+
+(defun ematrix--room-label (room)
+  "Return ROOM's name, followed by the network it is bridged to, if any.
+A name that has the network in it already (some bridges put it there,
+after each member of a group's name) has it once, at the end."
+  (let ((name (or (ematrix-room-display-name room)
+                  (setf (ematrix-room-display-name room)
+                        (ematrix--room-display-name room))
+                  "[unnamed]"))
+        (network (ematrix--room-network room)))
+    (if (or (null network) (equal name network))
+        name
+      (let ((base (string-trim
+                   (replace-regexp-in-string
+                    (concat "[ \t]*(" (regexp-quote network) ")") "" name))))
+        (if (string-empty-p base) name (format "%s (%s)" base network))))))
+
+(defun ematrix--room-candidates (pairs)
+  "Return completion candidates for PAIRS, as (STRING ROOM SESSION) lists.
+PAIRS are (ROOM SESSION) lists.  Each STRING is ROOM's label (see
+`ematrix--room-label'), with ROOM's ID added where labels are the
+same, and the session's user where rooms are."
+  (let ((counts (make-hash-table :test #'equal))
+        (labels (mapcar (lambda (pair) (ematrix--room-label (car pair))) pairs)))
+    (dolist (label labels)
+      (cl-incf (gethash label counts 0)))
+    (let ((candidates
+           (cl-mapcar (lambda (label pair)
+                        (cons (if (> (gethash label counts) 1)
+                                  (format "%s <%s>" label (ematrix-room-id (car pair)))
+                                label)
+                              pair))
+                      labels pairs)))
+      (clrhash counts)
+      (dolist (candidate candidates)
+        (cl-incf (gethash (car candidate) counts 0)))
+      (mapcar (pcase-lambda (`(,string ,room ,session))
+                (list (if (> (gethash string counts) 1)
+                          (format "%s (%s)" string (ematrix-user-id (ematrix-session-user session)))
+                        string)
+                      room session))
+              candidates))))
+
+(defun ematrix--room-age (room)
+  "Return how long ago ROOM's latest event was, briefly: \"5h\", \"3d\"."
+  (if-let* ((ts (ematrix-room-latest-ts room)))
+      (let ((days (/ (- (float-time) (/ ts 1000.0)) 86400)))
+        (cond ((< days 1) (format "%dh" (max 1 (truncate (* days 24)))))
+              ((< days 7) (format "%dd" (truncate days)))
+              ((< days 365) (format "%dw" (truncate (/ days 7))))
+              (t (format "%dy" (truncate (/ days 365))))))
+    "-"))
+
+(defun ematrix--room-completion-table (candidates)
+  "Return a completion table of CANDIDATES, (STRING ROOM SESSION) lists.
+Sorted by the rooms' latest activity, newest first, and annotated
+with how long ago it was and the rooms' unread notifications."
+  (let ((rooms (make-hash-table :test #'equal))
+        (column (+ 2 (min 60 (or (cl-loop for (string) in candidates
+                                          maximize (string-width string))
+                                 0)))))
+    (pcase-dolist (`(,string ,room) candidates)
+      (puthash string room rooms))
+    (cl-flet ((latest (string)
+                (or (when-let* ((room (gethash string rooms)))
+                      (ematrix-room-latest-ts room))
+                    0)))
+      (lambda (string predicate action)
+        (if (eq action 'metadata)
+            `(metadata
+              (category . ematrix-room)
+              (annotation-function
+               . ,(lambda (string)
+                    (if-let* ((room (gethash string rooms)))
+                        (let ((unread (alist-get 'notification_count
+                                                 (ematrix-room-unread-notifications room))))
+                          (concat (propertize " " 'display `(space :align-to ,column))
+                                  (propertize (format "%-5s" (ematrix--room-age room))
+                                              'face 'font-lock-comment-face)
+                                  (if (and (numberp unread) (> unread 0))
+                                      (propertize (format "%d unread" unread)
+                                                  'face 'font-lock-keyword-face)
+                                    "")))
+                      "")))
+              (display-sort-function
+               . ,(lambda (strings)
+                    (sort strings (lambda (a b) (> (latest a) (latest b))))))
+              (cycle-sort-function . identity))
+          (complete-with-action action (mapcar #'car candidates) string predicate))))))
 
 (defun ematrix--message-content (room body &optional formatted-body filter)
   "Return the content of a text message in ROOM with BODY and FORMATTED-BODY.
@@ -1300,6 +1422,22 @@ networks in `ematrix-plain-bridges', its formatting removed."
                     content)
     content))
 
+(defun ematrix--outgoing-message-content
+    (room session body formatted-body replying-to-event filter thread)
+  "Return the content of a message to ROOM on SESSION, ready to send.
+See `ematrix-send-message' for BODY, FORMATTED-BODY,
+REPLYING-TO-EVENT, FILTER and THREAD."
+  (let ((content (ematrix--message-content room body formatted-body filter)))
+    (when replying-to-event
+      (setf replying-to-event (ematrix--original-event-for replying-to-event session)
+            content (ematrix--add-reply content replying-to-event room session)))
+    (when thread
+      (setf (alist-get "m.relates_to" content nil nil #'equal)
+            (ematrix-thread-relation (car thread) (cdr thread)
+                                     (when replying-to-event
+                                       (ematrix-event-id replying-to-event)))))
+    (ematrix--finish-content content room)))
+
 (cl-defun ematrix-send-message (room session
                                    &key body formatted-body replying-to-event filter then
                                    thread echo else)
@@ -1329,17 +1467,9 @@ may be a function called with the error if sending fails."
                (txn-id (ematrix--update-transaction-id session))
                (endpoint (format "rooms/%s/send/m.room.message/%s" (url-hexify-string room-id)
                                  txn-id))
-               (content (ematrix--message-content room body formatted-body filter))
+               (content (ematrix--outgoing-message-content
+                         room session body formatted-body replying-to-event filter thread))
                (then (or then #'ignore)))
-    (when replying-to-event
-      (setf replying-to-event (ematrix--original-event-for replying-to-event session)
-            content (ematrix--add-reply content replying-to-event room session)))
-    (when thread
-      (setf (alist-get "m.relates_to" content nil nil #'equal)
-            (ematrix-thread-relation (car thread) (cdr thread)
-                                     (when replying-to-event
-                                       (ematrix-event-id replying-to-event)))))
-    (setf content (ematrix--finish-content content room))
     (when echo
       (funcall echo content txn-id))
     (ematrix-api session endpoint :method 'put :data (json-encode content)
@@ -2240,17 +2370,138 @@ name if available."
         ;; Search timeline events before state events, because IIUC they should be more
         ;; recent.  Also, we assume that the timeline and state events are sorted
         ;; most-recent-first, so the first such event found is the one to use.
-        (puthash user (or (cl-loop for event in (ematrix-room-timeline room)
-                                   when (event-sets-displayname event)
-                                   return it)
-                          (cl-loop for event in (ematrix-room-state room)
-                                   when (event-sets-displayname event)
-                                   return it)
-                          ;; FIXME: Add step 3 of the spec.  For now we skip to step 4.
-                          ;; No membership state event: use pre-calculated displayname or ID.
-                          (ematrix-user-displayname user)
-                          (ematrix-user-id user))
-                 (ematrix-room-displaynames room)))))
+        (if-let* ((name (or (cl-loop for event in (ematrix-room-timeline room)
+                                     when (event-sets-displayname event)
+                                     return it)
+                            (cl-loop for event in (ematrix-room-state room)
+                                     when (event-sets-displayname event)
+                                     return it))))
+            (puthash user name (ematrix-room-displaynames room))
+          ;; FIXME: Add step 3 of the spec.  For now we skip to step 4.
+          ;; No membership state event: use pre-calculated displayname or ID.
+          ;; Rather than the ID, the name in the event, once it is fetched.
+          (let ((name (ematrix-user-displayname user)))
+            (if (or name (not (ematrix--fetch-member room user)))
+                (puthash user (or name (ematrix-user-id user)) (ematrix-room-displaynames room))
+              (ematrix-user-id user)))))))
+
+(defvar ematrix--member-fetches (make-hash-table :test #'eq :weakness 'key)
+  "Users whose membership events have been fetched, by room.
+Each value is an alist of user IDs to `pending' or `done'.")
+
+(defvar ematrix--member-queue (make-plz-queue :limit 5)
+  "`plz' queue of `ematrix--fetch-member''s requests.
+A buffer of search results may name many members not loaded.")
+
+(defun ematrix--fetch-member (room user)
+  "Fetch USER's membership event in ROOM, unless it has been already.
+Return non-nil if it is being fetched.  For a user with no name at
+all, to be shown by ID meanwhile.  With lazy-loaded members, a
+sync only brings those of the senders of the events it brings: not
+of others' events, such as those of the notifications endpoint,
+replies' parents, threads and search results.  Once it arrives, the
+user's name in ROOM is that event's, and ROOM's events from USER are
+shown again (see `ematrix--user-name-changed')."
+  (let* ((user-id (ematrix-user-id user))
+         (fetches (gethash room ematrix--member-fetches))
+         (state (alist-get user-id fetches nil nil #'equal))
+         (session (and (not state)
+                       (cl-loop for (_ . session) in ematrix-sessions
+                                when (memq room (ematrix-session-rooms session))
+                                return session))))
+    (cond ((eq state 'pending))
+          ((or state (not session)) nil)
+          (t
+           (cl-flet ((done (name)
+                       (setf (alist-get user-id (gethash room ematrix--member-fetches)
+                                        nil nil #'equal)
+                             'done)
+                       (puthash user (or name (ematrix-user-displayname user) user-id)
+                                (ematrix-room-displaynames room))
+                       (when name
+                         (ematrix--user-name-changed room session user))))
+             (puthash room (cons (cons user-id 'pending) fetches) ematrix--member-fetches)
+             (condition-case nil
+                 (progn
+                   (ematrix-api session (format "rooms/%s/state/m.room.member/%s"
+                                                (url-hexify-string (ematrix-room-id room))
+                                                (url-hexify-string user-id))
+                     :version "v3" :queue ematrix--member-queue
+                     :then (lambda (content)
+                             (when (equal "join" (alist-get 'membership content))
+                               (puthash user-id user (ematrix-room-members room)))
+                             (done (alist-get 'displayname content)))
+                     ;; Not a member, or not one whose events we may see.
+                     :else (lambda (_) (done nil)))
+                   t)
+               ;; Called from display code: never signal (the proxy may
+               ;; not be running, say).
+               (error (done nil) nil)))))))
+
+(defun ematrix--user-name-changed (room session user)
+  "Show again ROOM's events from USER on SESSION, and replies to them.
+In the buffers of ROOM and its threads; in notifications and search
+buffers, events from USER are logged again."
+  (declare (function ematrix-notifications-log-event-to-buffer "ematrix-notifications"))
+  (cl-labels ((nodes (predicate)
+                (cl-loop for node = (ewoc-nth ematrix-ewoc 0) then (ewoc-next ematrix-ewoc node)
+                         while node
+                         when (funcall predicate node) collect node))
+              (from-user-p (event)
+                (and (ematrix-event-p event) (eq user (ematrix-event-sender event))))
+              (shown-p (event)
+                (or (from-user-p event)
+                    (when-let* ((parent-id (and (ematrix-event-p event)
+                                                (map-nested-elt (ematrix-event-content event)
+                                                                '(m.relates_to m.in_reply_to event_id)))))
+                      (from-user-p (gethash parent-id (ematrix-session-events session)))))))
+    (dolist (buffer (buffer-list))
+      (with-current-buffer buffer
+        (when (and (derived-mode-p 'ematrix-room-mode) ematrix-ewoc)
+          (if (derived-mode-p 'ematrix-notifications-mode)
+              (let ((inhibit-read-only t))
+                (dolist (node (nodes (lambda (node)
+                                       (and (from-user-p (ewoc-data node))
+                                            (eq room (get-text-property (ewoc-location node)
+                                                                        'room))))))
+                  (let ((event (ewoc-data node)))
+                    (ewoc-delete ematrix-ewoc node)
+                    (ematrix-notifications-log-event-to-buffer
+                     session (ematrix-room-id room) event :buffer-name (buffer-name)))))
+            (when (eq room ematrix-room)
+              (dolist (node (nodes (lambda (node) (shown-p (ewoc-data node)))))
+                (ewoc-invalidate ematrix-ewoc node)))))))))
+
+(defvar ematrix--avif-conversions (make-hash-table :test #'eq :weakness 'key)
+  "PNG data converted from AVIF data by `ematrix--image-data', by the AVIF data.")
+
+(defun ematrix--image-data (data)
+  "Return image DATA, a unibyte string, in a format Emacs can show.
+That is, DATA itself, unless it is AVIF and Emacs decodes no AVIF:
+then its first frame as PNG, converted by ffmpeg once per DATA (if
+ffmpeg is installed).  Meta's CDN serves some profile pictures as
+AVIF, which bridges upload as they come, as room and user avatars."
+  (if (and (stringp data)
+           (not (multibyte-string-p data))
+           (string-match-p (rx bos (= 4 anychar) "ftypavi" (any "fs")) data)
+           (not (image-type-available-p 'avif)))
+      (with-memoization (gethash data ematrix--avif-conversions)
+        (or (ematrix--avif-to-png data) data))
+    data))
+
+(defun ematrix--avif-to-png (data)
+  "Return AVIF DATA's first frame as PNG data, or nil if ffmpeg cannot."
+  (when-let* ((ffmpeg (executable-find "ffmpeg")))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert data)
+      (let ((coding-system-for-read 'no-conversion)
+            (coding-system-for-write 'no-conversion))
+        (and (eql 0 (call-process-region (point-min) (point-max) ffmpeg t '(t nil) nil
+                                         "-v" "error" "-i" "-" "-frames:v" "1"
+                                         "-c:v" "png" "-f" "image2pipe" "-"))
+             (> (buffer-size) 0)
+             (buffer-string))))))
 
 (defun ematrix--xml-escape-string (string)
   "Return STRING having been escaped with `xml-escape-string'.

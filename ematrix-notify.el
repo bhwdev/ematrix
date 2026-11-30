@@ -338,10 +338,12 @@ If ROOM has no existing buffer, do nothing."
 (cl-defun ematrix-notify--log-to-buffer (event room session &key (buffer-name "*Ematrix Notifications*"))
   "Log EVENT in ROOM on SESSION to \"*Ematrix Notifications*\" buffer."
   (declare (function ematrix-notifications-log-to-buffer "ematrix-notifications")
+           (function ematrix-notifications--trim "ematrix-notifications")
            (function make-ematrix-notification "ematrix-notifications"))
   (pcase-let* (((cl-struct ematrix-room (id room-id)) room)
                (notification (make-ematrix-notification :room-id room-id :event event)))
-    (ematrix-notifications-log-to-buffer session notification :buffer-name buffer-name)))
+    (ematrix-notifications-log-to-buffer session notification :buffer-name buffer-name)
+    (ematrix-notifications--trim :buffer-name buffer-name)))
 
 ;;;;; Predicates
 

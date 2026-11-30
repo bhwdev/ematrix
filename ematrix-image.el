@@ -141,7 +141,7 @@
         (insert (propertize "Fetching the image..." 'face 'shadow))
       (let* ((width (if window (window-body-width window t) 800))
              (height (if window (window-body-height window t) 600))
-             (image (create-image ematrix-image--data nil t
+             (image (create-image (ematrix--image-data ematrix-image--data) nil t
                                   :max-width (round (* width ematrix-image--scale))
                                   :max-height (round (* height ematrix-image--scale)))))
         (if image

@@ -147,6 +147,45 @@
               (should-error (ematrix-directory-next) :type 'user-error))
           (kill-buffer buffer))))))
 
+;;;; Room completion
+
+(defun ematrix-room-list-tests--bridged (id name &optional protocol network ts)
+  "Return a room ID named NAME, bridged to PROTOCOL (NETWORK), active at TS."
+  (make-ematrix-room
+   :id id :display-name name :latest-ts ts
+   :state (when protocol
+            (list (make-ematrix-event
+                   :type "m.bridge" :state-key "bridge"
+                   :content `((protocol (id . ,protocol))
+                              ,@(when network `((network (displayname . ,network))))))))))
+
+(ert-deftest ematrix-complete-room-labels-sorts-and-annotates ()
+  (let* ((now (* 1000 (float-time)))
+         (rooms (list (ematrix-room-list-tests--bridged "!1" "Jane" "gvoice" nil (- now (* 3 86400000)))
+                      (ematrix-room-list-tests--bridged "!2" "Jane" "whatsapp" nil (- now 3600000))
+                      (ematrix-room-list-tests--bridged "!3" "Sam" "whatsapp" nil now)
+                      (ematrix-room-list-tests--bridged "!4" "Sam" "whatsapp" nil 1)
+                      (ematrix-room-list-tests--bridged "!5" "Ann (Acme), Bo (Acme)" "slackgo" "Acme" 2)
+                      (ematrix-room-list-tests--bridged "!6" "Plain")))
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:x") :rooms rooms))
+         (ematrix-sessions (list (cons "@me:x" session)))
+         seen)
+    (setf (ematrix-room-unread-notifications (nth 1 rooms)) '((notification_count . 2)))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (let* ((metadata (funcall table "" nil 'metadata))
+                        (sort (alist-get 'display-sort-function (cdr metadata)))
+                        (annotate (alist-get 'annotation-function (cdr metadata))))
+                   (setf seen (list (funcall sort (all-completions "" table))
+                                    (substring-no-properties (funcall annotate "Jane (WA)")))))
+                 "Jane (WA)")))
+      (should (equal (list (nth 1 rooms) session)
+                     (ematrix-complete-room :suggest nil))))
+    (should (equal '("Sam (WA) <!3>" "Jane (WA)" "Jane (GV)" "Ann, Bo (Acme)"
+                     "Sam (WA) <!4>" "Plain")
+                   (car seen)))
+    (should (string-match-p (rx " 1h" (+ space) "2 unread") (cadr seen)))))
+
 (provide 'ematrix-room-list-tests)
 
 ;;; ematrix-room-list-tests.el ends here

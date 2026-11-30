@@ -58,6 +58,38 @@ is passed through `ematrix--make-event'."
     (make-ematrix-notification :room-id room_id :readp read
                              :event (ematrix--make-event event))))
 
+;;;; Customization
+
+(defgroup ematrix-notifications nil
+  "The notifications buffer: notifications from the homeserver."
+  :group 'ematrix)
+
+(defcustom ematrix-notifications-unread-only t
+  "Whether `ematrix-notifications' shows only unread notifications.
+The homeserver's notifications are a history, newest first, a page
+at a time, read ones and unread ones alike.  When non-nil, read ones
+are left out, and pages are fetched until every room the sync counts
+unread notifications in is accounted for, or
+`ematrix-notifications-max-pages' have been."
+  :type 'boolean)
+
+(defcustom ematrix-notifications-max-pages 10
+  "Most pages `ematrix-notifications' fetches looking for unread notifications.
+Each holds up to `ematrix-notifications-page-size' notifications.  See
+`ematrix-notifications-unread-only'."
+  :type 'natnum)
+
+(defcustom ematrix-notifications-max-entries nil
+  "Most entries a notifications buffer keeps, or nil for no limit.
+When an event logged as it arrives (by `ematrix-notify') takes a
+buffer past this, its oldest entries are deleted.  Entries loaded
+by `ematrix-notifications-retro' count as well."
+  :type '(choice (const :tag "No limit" nil) natnum))
+
+(defvar ematrix-notifications-page-size 100
+  "Notifications per request of `ematrix-notifications'.
+Tuwunel serves at most 100.")
+
 ;;;; Variables
 
 (declare-function ematrix-room-list "ematrix-room-list")
@@ -106,6 +138,12 @@ Used to avoid overlapping requests.")
 (defvar-local ematrix-notifications-metadata nil
   "Metadata for `ematrix-notifications' buffers.")
 
+(defvar-local ematrix-notifications--fetched nil
+  "Non-nil once this buffer holds the homeserver's notifications.
+`ematrix-notifications' fetches them once per buffer: `ematrix-notify'
+may have made the buffer, logging events as they arrive, before it
+was ever called.")
+
 ;; Variables from other files.
 (defvar ematrix-ewoc)
 (defvar ematrix-session)
@@ -116,39 +154,138 @@ Used to avoid overlapping requests.")
 ;;;; Commands
 
 ;;;###autoload
-(cl-defun ematrix-notifications
-    (session &key from limit only
-             (then (apply-partially #'ematrix-notifications-callback session)) else)
+(cl-defun ematrix-notifications (session &key from limit only then else)
   "Show the notifications buffer for SESSION.
-FROM may be a \"next_token\" token from a previous request.
-LIMIT may be a maximum number of events to return.  ONLY may be
-the string \"highlight\" to only return notifications that have
-the highlight tweak set.  THEN and ELSE may be callbacks passed
-to `ematrix-api', which see."
+Its notifications are fetched from the homeserver the first time:
+only unread ones, if `ematrix-notifications-unread-only' (which see).
+ONLY may be the string \"highlight\" to only fetch notifications that
+have the highlight tweak set (interactively, with a prefix argument).
+
+Given THEN, just make one request instead: FROM may be a
+\"next_token\" token from a previous request, and LIMIT a maximum
+number of notifications to return.  THEN and ELSE are callbacks
+passed to `ematrix-api', which see."
   (interactive (list (ematrix-complete-session)
                      :only (when current-prefix-arg
                              "highlight")))
-  (if-let* ((buffer (get-buffer "*Ematrix Notifications*")))
-      (switch-to-buffer buffer)
-    (let ((endpoint "notifications")
-          (params (remq nil
-                        (list (when from
-                                (list "from" from))
-                              (when limit
-                                (list "limit" (number-to-string limit)))
-                              (when only
-                                (list "only" only))))))
-      (ematrix-api session endpoint :params params :then then :else else)
-      (ematrix-message "Fetching notifications for <%s>..." (ematrix-user-id (ematrix-session-user session))))))
+  (let ((buffer (get-buffer "*Ematrix Notifications*")))
+    (cond (then
+           (ematrix-api session "notifications" :then then :else else
+             :params (ematrix-notifications--params from limit only)))
+          ((and buffer (buffer-local-value 'ematrix-notifications--fetched buffer))
+           (switch-to-buffer buffer))
+          (t
+           (ematrix-message "Fetching notifications for <%s>..."
+                            (ematrix-user-id (ematrix-session-user session)))
+           (ematrix-notifications--fetch
+            session (ematrix-notifications--log-buffer) :only only
+            :pending (when ematrix-notifications-unread-only
+                       (ematrix-notifications--pending session only)))))))
+
+(defun ematrix-notifications--params (from limit only)
+  "Return the query parameters of a request for notifications.
+See `ematrix-notifications' for FROM, LIMIT and ONLY."
+  (remq nil (list (when from
+                    (list "from" from))
+                  (when limit
+                    (list "limit" (number-to-string limit)))
+                  (when only
+                    (list "only" only)))))
+
+(cl-defun ematrix-notifications--fetch
+    (session buffer &key only from pending (page 1) (found 0))
+  "Fetch SESSION's notifications into BUFFER, a page at a time.
+Pages are fetched from FROM while rooms remain in PENDING (see
+`ematrix-notifications--pending'), for at most
+`ematrix-notifications-max-pages' pages; without PENDING, one only.
+ONLY is as in `ematrix-notifications'.  PAGE numbers this request, and
+FOUND counts the notifications logged so far."
+  (ematrix-api session "notifications"
+    :params (ematrix-notifications--params from ematrix-notifications-page-size only)
+    :then (lambda (data)
+            (when (buffer-live-p buffer)
+              (pcase-let* (((map notifications next_token) data)
+                           (found (+ found (ematrix-notifications--log
+                                            session buffer notifications pending))))
+                (with-current-buffer buffer
+                  (setf (map-elt ematrix-notifications-metadata :next-token) next_token))
+                (if (and next_token pending (> (hash-table-count pending) 0)
+                         (< page ematrix-notifications-max-pages))
+                    (ematrix-notifications--fetch
+                     session buffer :only only :from next_token :pending pending
+                     :page (1+ page) :found found)
+                  (with-current-buffer buffer
+                    (setf ematrix-notifications--fetched t)
+                    ;; TODO: Pass start/end nodes to `ematrix-room--insert-ts-headers' if possible.
+                    (ematrix-room--insert-ts-headers))
+                  (switch-to-buffer buffer)
+                  (message "Ematrix: %s%s notification%s"
+                           (if (zerop found) "No" found)
+                           (if ematrix-notifications-unread-only " unread" "")
+                           (if (= found 1) "" "s"))))))
+    :else #'ematrix-api-error))
+
+(defun ematrix-notifications--read-p (notification)
+  "Return non-nil if the homeserver flagged NOTIFICATION as read."
+  ;; `json-read' reads false as `:json-false', which is non-nil.
+  (eq t (ematrix-notification-readp notification)))
+
+(defun ematrix-notifications--pending (session only)
+  "Return a table of SESSION's rooms to their unread notification counts.
+Rooms with none are left out.  The counts are the sync's; with ONLY
+\"highlight\", of highlights."
+  (let ((pending (make-hash-table :test #'equal)))
+    (dolist (room (ematrix-session-rooms session) pending)
+      (pcase-let* (((map notification_count highlight_count)
+                    (ematrix-room-unread-notifications room))
+                   (count (if only
+                              (or highlight_count 0)
+                            (max (or notification_count 0) (or highlight_count 0)))))
+        (when (> count 0)
+          (puthash (ematrix-room-id room) count pending))))))
+
+(defun ematrix-notifications--log (session buffer notifications &optional pending)
+  "Log NOTIFICATIONS on SESSION in BUFFER, and return how many were.
+NOTIFICATIONS is a vector of notifications from the homeserver,
+newest first.  Those already in BUFFER are left out, and read ones
+if `ematrix-notifications-unread-only'.  PENDING, if non-nil, is
+updated: a homeserver marks a room read up to a point, so a room's
+first read notification means the rest of it are read, and each
+unread one counts down the room's unread notifications."
+  (let ((logged 0))
+    (cl-loop for raw across notifications
+             for notification = (ematrix-notifications--make raw)
+             for room-id = (ematrix-notification-room-id notification)
+             for readp = (ematrix-notifications--read-p notification)
+             do (when pending
+                  (let ((left (gethash room-id pending)))
+                    (cond (readp (remhash room-id pending))
+                          ((not left))
+                          ((> left 1) (puthash room-id (1- left) pending))
+                          (t (remhash room-id pending)))))
+             unless (or (and readp ematrix-notifications-unread-only)
+                        (ematrix-notifications--logged-p
+                         (ematrix-notification-event notification) buffer))
+             do (with-current-buffer buffer
+                  (run-hook-with-args 'ematrix-notifications-hook session notification)
+                  (cl-incf logged)))
+    logged))
+
+(defun ematrix-notifications--logged-p (event buffer)
+  "Return non-nil if EVENT has an entry in BUFFER."
+  (let ((id (ematrix-event-id event)))
+    (with-current-buffer buffer
+      (ewoc-collect ematrix-ewoc (lambda (data)
+                                   (and (ematrix-event-p data)
+                                        (equal id (ematrix-event-id data))))))))
 
 (cl-defun ematrix-notifications-callback (session data &key (buffer (ematrix-notifications--log-buffer)))
-  "Callback for `ematrix-notifications' on SESSION which receives DATA."
+  "Callback for `ematrix-notifications' on SESSION which receives DATA.
+Logs its notifications in BUFFER, as `ematrix-notifications--log' does."
   (pcase-let (((map notifications next_token) data))
     (with-current-buffer buffer
       (setf (map-elt ematrix-notifications-metadata :next-token) next_token)
-      (cl-loop for notification across notifications
-               do (run-hook-with-args 'ematrix-notifications-hook
-                                      session (ematrix-notifications--make notification)))
+      (ematrix-notifications--log session buffer notifications)
       ;; TODO: Pass start/end nodes to `ematrix-room--insert-ts-headers' if possible.
       (ematrix-room--insert-ts-headers)
       (switch-to-buffer (current-buffer)))))
@@ -230,19 +367,23 @@ and event applied as text properties, so commands like
                        (inhibit-read-only t)
                        (start) (end))
             (ewoc-goto-node ematrix-ewoc new-node)
-            ;; Apply the button properties only to the room and sender names,
-            ;; allowing buttons in the rest of the message to remain separate.
             (setf start (point)
                   end (save-excursion
-                        (re-search-forward (rx "> "))))
-            (add-text-properties start end '( button (t)
-                                              category default-button
-                                              action ematrix-notify-button-action))
-            ;; Apply the session, room, and event properties to the whole event.
-            (setf end (save-excursion
                         (if-let* ((next-node (ewoc-next ematrix-ewoc new-node)))
                             (ewoc-location next-node)
                           (point-max))))
+            ;; Apply the button properties only to the room and sender names,
+            ;; allowing buttons in the rest of the message to remain separate.
+            ;; Only messages are shown with that "SENDER> " prefix: membership
+            ;; changes, reactions, room name and avatar changes and the like
+            ;; have formatters of their own.
+            (when-let* ((prefix-end (save-excursion
+                                      (re-search-forward (rx "> ") end t))))
+              (add-text-properties start prefix-end
+                                   '( button (t)
+                                      category default-button
+                                      action ematrix-notify-button-action)))
+            ;; Apply the session, room, and event properties to the whole event.
             (add-text-properties start end
                                  (list 'session session
                                        'room ematrix-room
@@ -257,6 +398,20 @@ and event applied as text properties, so commands like
             (when ematrix-notify-prism-background
               (add-face-text-property start end (list :background (ematrix-notifications--room-background-color ematrix-room)
                                                       :extend t)))))))))
+
+(cl-defun ematrix-notifications--trim (&key (buffer-name "*Ematrix Notifications*"))
+  "Delete the oldest entries of buffer BUFFER-NAME over its limit.
+That is, `ematrix-notifications-max-entries'."
+  (when-let* ((limit ematrix-notifications-max-entries)
+              (buffer (get-buffer buffer-name)))
+    (with-current-buffer buffer
+      (when (ewoc-nth ematrix-ewoc limit)
+        (let ((inhibit-read-only t)
+              (excess (- (length (ewoc-collect ematrix-ewoc #'always)) limit)))
+          ;; The oldest entries are at the top.
+          (while (> excess 0)
+            (ewoc-delete ematrix-ewoc (ewoc-nth ematrix-ewoc 0))
+            (cl-decf excess)))))))
 
 (defun ematrix-notifications--room-background-color (room)
   "Return a background color on which to display ROOM's messages."

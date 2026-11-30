@@ -2,12 +2,11 @@
 
 Ematrix is a [[http://www.matrix.org/][Matrix]] client for [[https://www.gnu.org/software/emacs/][GNU Emacs]].
 
-Ematrix is a hard fork of [[https://github.com/alphapapa/ement.el][Ement.el]] by Adam Porter. It adds:
-
+Ematrix is a fork of [[https://github.com/alphapapa/ement.el][Ement.el]] (since commit 790aee7) by Adam Porter. It adds:
 - fixes from pull requests that were open upstream
 - end-to-end encryption, through a bundled local proxy built on the official [[https://github.com/matrix-org/matrix-rust-sdk][matrix-sdk-crypto]]
 - Simplified Sliding Sync ([[https://github.com/matrix-org/matrix-spec-proposals/pull/4186][MSC4186]])
-- features found in [[https://github.com/aard-fi/elneo][elneo]].
+- features found in [[https://github.com/aard-fi/elneo][elneo]]
 
 * Installation
 :PROPERTIES:
@@ -120,6 +119,7 @@ Note that if global minor mode ~ematrix-room-self-insert-mode~ is enabled (by de
 + Send file: ~s f~
 + Send image: ~s i~
 + Send poll: ~s p~
++ Send later: ~s l~ (in compose buffers: ~C-c C-s~); list and cancel: ~ematrix-schedule-list~.  Turn on ~ematrix-schedule-mode~ in your init file to send what is due after a restart.
 + Edit your last message: ~E~
 + Forward message: ~f~
 + Pin/unpin message: ~^~
@@ -131,7 +131,7 @@ Note that if global minor mode ~ematrix-room-self-insert-mode~ is enabled (by de
 + Open media with another program: ~o~
 + View event source: ~v~
 + Complete members and rooms at point: ~C-M-i~ (standard ~completion-at-point~ command).  (Type an ~@~ prefix for a member mention, a ~#~ prefix for a room alias, or a ~!~ prefix for a room ID.)  Typing ~@~ at the start of a word offers mentions by itself.
-+ In compose buffers: preview ~C-c C-p~, attach a file ~C-c C-a~, attach files picked in dired ~C-c C-d~.
++ In compose buffers: preview ~C-c C-p~, attach a file ~C-c C-a~, attach files picked in dired ~C-c C-d~, send later ~C-c C-s~.
 
 *Images*
 
@@ -241,6 +241,23 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :PROPERTIES:
 :TOC:      :depth 0
 :END:
+
+** Unreleased
+
+*Additions*
++ Messages sent later: ~ematrix-room-schedule-message~ (~s l~, ~C-c C-s~ in compose buffers) queues one, with its formatting, reply and thread, in ~ematrix-schedule-file~; ~ematrix-schedule-mode~, turned on in an init file, sends each when it is due, connected or not (with the saved session, through the E2EE proxy, which it starts), and what fell due while Emacs was not running shortly after it starts; ~ematrix-schedule-list~ lists and cancels them.
++ The notifications buffer shows unread notifications only (option ~ematrix-notifications-unread-only~): the homeserver's notifications are a history, read ones too, so pages are fetched until every room with unread notifications is accounted for (at most ~ematrix-notifications-max-pages~).
++ Option ~ematrix-notifications-max-entries~: notifications buffers keep at most so many entries.
++ The room picker (~ematrix-complete-room~) offers a bridged room with the network it is bridged to (its bridge's name for it, or option ~ematrix-bridge-tags~), and its ID only where names repeat; the most recently active first, with how long ago and unread counts.
++ Command ~ematrix-reconnect~: reconnect from scratch, freeing all a session holds.
++ AVIF images (some bridged avatars) are shown, converted by ffmpeg, where Emacs cannot decode AVIF.
+
+*Fixes*
++ Members are named in rooms whose membership events the sync did not bring (lazy-loading members): senders of notifications, replies' parents, threads and search results showed as user IDs, bridged users especially.  Their membership event is fetched, and they are shown again by name.
++ An edited reply keeps its quote, and editing a reply offers its own text, not the message replied to.  Ement.el's reply fallbacks, which quoted multi-line messages without "> " on their later lines, are stripped whole.
++ The notifications buffer is fetched even when ~ematrix-notify~ made it first, logging events as they arrived; ~ematrix-notifications-retro~ loads earlier notifications again; events without a "SENDER>" prefix (membership, reactions, room name changes) no longer lose their entry's properties (and with them ~RET~).
++ A room whose events fail to be processed no longer stops syncing; a forced sync no longer counts the request it replaces as failed, nor forgets the new one; disconnecting no longer keeps the session's data from being garbage-collected.
++ A sync of only typing notifications and receipts no longer walks the whole buffer of each open room.
 
 ** 0.1.0
 

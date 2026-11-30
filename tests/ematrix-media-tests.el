@@ -132,6 +132,45 @@
       (kill-buffer buffer)
       (when (get-buffer "*Ematrix image*") (kill-buffer "*Ematrix image*")))))
 
+(ert-deftest ematrix-media-avif-is-converted-once ()
+  "AVIF data is shown as PNG where Emacs decodes no AVIF; other data as is."
+  (let ((ematrix--avif-conversions (make-hash-table :test #'eq :weakness 'key))
+        (avif (concat "\0\0\0\34ftypavif" (make-string 20 ?x)))
+        (png "\211PNG\r\n\32\n")
+        (conversions 0))
+    (cl-letf (((symbol-function 'image-type-available-p)
+               (lambda (type) (not (eq type 'avif))))
+              ((symbol-function 'ematrix--avif-to-png)
+               (lambda (_) (cl-incf conversions) "PNG")))
+      (should (equal "PNG" (ematrix--image-data avif)))
+      (should (equal "PNG" (ematrix--image-data avif)))
+      (should (= 1 conversions))
+      (should (eq png (ematrix--image-data png))))
+    ;; An Emacs that decodes AVIF shows it as it is.
+    (cl-letf (((symbol-function 'image-type-available-p) #'always))
+      (should (eq avif (ematrix--image-data avif))))))
+
+(ert-deftest ematrix-media-avif-to-png-with-ffmpeg ()
+  "ffmpeg turns real AVIF data into PNG data."
+  (skip-unless (and (executable-find "ffmpeg")
+                    (string-match-p "libaom-av1\\|libsvtav1\\|librav1e"
+                                    (shell-command-to-string "ffmpeg -hide_banner -encoders 2>/dev/null"))))
+  (let ((file (make-temp-file "ematrix-test" nil ".avif")))
+    (unwind-protect
+        (progn
+          (should (eql 0 (call-process "ffmpeg" nil nil nil "-v" "error" "-y"
+                                       "-f" "lavfi" "-i" "color=c=red:s=16x16:d=1"
+                                       "-frames:v" "1" file)))
+          (let ((ematrix--avif-conversions (make-hash-table :test #'eq :weakness 'key))
+                (avif (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert-file-contents-literally file)
+                        (buffer-string))))
+            (cl-letf (((symbol-function 'image-type-available-p)
+                       (lambda (type) (not (eq type 'avif)))))
+              (should (string-prefix-p "\211PNG" (ematrix--image-data avif))))))
+      (delete-file file))))
+
 (provide 'ematrix-media-tests)
 
 ;;; ematrix-media-tests.el ends here

@@ -141,6 +141,7 @@ Should be used to, e.g. propagate variables to the minibuffer.")
   "Hook run in compose buffers when created.
 Used to, e.g. call `ematrix-room-compose-org'.")
 
+(declare-function ematrix-room-schedule-message "ematrix-schedule" (time body))
 (declare-function ematrix-room-list "ematrix-room-list.el")
 (declare-function ematrix-search "ematrix-search")
 (declare-function ematrix-room-overview "ematrix-room-overview")
@@ -223,6 +224,7 @@ keymap directly the issue may be visible.")
     (define-key map (kbd "s f") #'ematrix-room-send-file)
     (define-key map (kbd "s i") #'ematrix-room-send-image)
     (define-key map (kbd "s p") #'ematrix-poll-create)
+    (define-key map (kbd "s l") #'ematrix-room-schedule-message)
     (define-key map (kbd "v") #'ematrix-room-view-event)
     (define-key map (kbd "D") #'ematrix-room-download-file)
 
@@ -2666,13 +2668,29 @@ mentioning the ROOM and CONTENT."
   ;; Bindings for... `event' (from ewoc).
   (pcase-let* ((event (ewoc-data (ewoc-locate ematrix-ewoc)))
                ;; `user' (from ematrix-session).
-               ((cl-struct ematrix-session user) ematrix-session)
+               ((cl-struct ematrix-session user events) ematrix-session)
                ;; `sender', `body' (from event).
-               ((cl-struct ematrix-event sender (content (map body))) event))
+               ((cl-struct ematrix-event sender
+                           (content (map body ('formatted_body formatted-body)
+                                         ('m.new_content new-content)
+                                         ('m.relates_to (map ('rel_type rel-type))))))
+                event)
+               (in-reply-to (ematrix-room--in-reply-to event ematrix-session)))
     (unless (equal (ematrix-user-id sender) (ematrix-user-id user))
       (user-error "You may only edit your own messages"))
-    ;; Remove any leading asterisk from the plain-text body.
-    (setf body (replace-regexp-in-string (rx bos "*" (1+ space)) "" body t t))
+    (cond (new-content
+           ;; An edit: its new content, not its fallback (\"* TEXT\").
+           (setf body (alist-get 'body new-content)
+                 formatted-body (alist-get 'formatted_body new-content)))
+          ((equal "m.replace" rel-type)
+           ;; Remove the leading asterisk of an edit's fallback.
+           (setf body (replace-regexp-in-string (rx bos "*" (1+ space)) "" body t t))))
+    (when in-reply-to
+      ;; Only the reply's own text: not the message it replies to.
+      (setf body (car (ematrix-room--strip-reply-fallback
+                       body formatted-body
+                       (and (hash-table-p events)
+                            (gethash (alist-get 'event_id in-reply-to) events))))))
     (list event body)))
 
 (defun ematrix-room-edit-message (event room session body)
@@ -3946,6 +3964,12 @@ arguments."
 ;; otherwise the events may be inserted at the wrong place.  (I'm not
 ;; sure if this is a bug in EWOC or in my code, but doing this fixes it.)
 
+(defconst ematrix-room--nodeless-event-types '("m.typing" "m.receipt")
+  "Types of events that add no node to a room buffer's EWOC.
+The handler of \"m.typing\" sets the footer; that of \"m.receipt\"
+redisplays nodes.  (Those of \"m.read\" and \"m.fully_read\" move the
+read markers, which `ematrix-room--insert-ts-headers' consults.)")
+
 (defun ematrix-room--process-events (events)
   "Process EVENTS in current buffer.
 Calls `ematrix-progress-update' for each event.  Calls
@@ -3960,7 +3984,13 @@ buffer."
            when handler
            do (funcall handler event)
            do (ematrix-progress-update))
-  (ematrix-room--insert-ts-headers))
+  ;; The headers are placed by walking the whole buffer, so not after a
+  ;; batch of events that add no node (as most batches of ephemeral
+  ;; events, which come with every sync of an open room).
+  (unless (cl-loop for event being the elements of events
+                   always (member (ematrix-event-type event)
+                                  ematrix-room--nodeless-event-types))
+    (ematrix-room--insert-ts-headers)))
 
 (defun ematrix-room--process-event (event)
   "Process EVENT in current buffer.
@@ -5452,20 +5482,57 @@ With prefix argument GLOBALLY, toggle the default for all rooms."
   (interactive "P")
   (ematrix-room--toggle 'ematrix-room-avatars globally))
 
-(defun ematrix-room--strip-reply-fallback (body formatted-body)
+(defun ematrix-room--strip-reply-fallback (body formatted-body &optional parent)
   "Return (BODY . FORMATTED-BODY) of a reply without its fallback.
 Replies used to repeat the message replied to: as \"> \" lines
 at the beginning of BODY, and in an <mx-reply> element of
 FORMATTED-BODY.  The spec has dropped these fallbacks (MSC2781);
 the reply's quote is made from the message itself instead (see
-`ematrix-room--reply-quote')."
-  (cons (when body
-          (if (string-match (rx bos (+ "> " (* nonl) "\n") (* "\n")) body)
-              (substring body (match-end 0))
-            body))
-        (when formatted-body
-          (replace-regexp-in-string (rx "<mx-reply>" (*? anything) "</mx-reply>") ""
-                                    formatted-body))))
+`ematrix-room--reply-quote').
+
+Ement.el quoted the message replied to whole, its lines after the
+first without \"> \".  Such a quote is stripped whole when PARENT,
+the message replied to, is given, or when FORMATTED-BODY ends with
+BODY's own text after its <mx-reply>.  A FORMATTED-BODY whose BODY
+had a fallback but which has no <mx-reply> (an edit's Org export
+of the fallback, say) is dropped: its quote cannot be told apart."
+  (let* ((parent-body (and parent (alist-get 'body (ematrix-event-content parent))))
+         (mx-reply-end (and (stringp formatted-body)
+                            (cl-search "</mx-reply>" formatted-body :from-end t)))
+         (stripped
+          (cond ((not (and (stringp body) (string-prefix-p "> " body))) body)
+                ((and (stringp parent-body)
+                      (string-match (concat "\\`> <[^\n]*?> " (regexp-quote parent-body) "\n\n")
+                                    body))
+                 (substring body (match-end 0)))
+                ((when-let* ((mx-reply-end)
+                             (tail (string-remove-prefix
+                                    "\n" (substring formatted-body
+                                                    (+ mx-reply-end (length "</mx-reply>")))))
+                             ((not (string-empty-p tail)))
+                             ((string-suffix-p tail body)))
+                   tail))
+                ((string-match (rx bos (+ "> " (* nonl) "\n") (* "\n")) body)
+                 (substring body (match-end 0)))
+                (t body))))
+    (cons stripped
+          (cond ((not formatted-body) nil)
+                (mx-reply-end
+                 (replace-regexp-in-string (rx "<mx-reply>" (*? anything) "</mx-reply>" (? "\n"))
+                                           "" formatted-body))
+                ((equal stripped body) formatted-body)))))
+
+(defun ematrix-room--in-reply-to (event session)
+  "Return the \"m.in_reply_to\" of EVENT on SESSION, if it is a reply.
+An edit of a reply has none of its own: the original's relation
+holds, and the edit takes the original's place in the buffer."
+  (let ((relates-to (alist-get 'm.relates_to (ematrix-event-content event))))
+    (or (alist-get 'm.in_reply_to relates-to)
+        (when-let* (((equal "m.replace" (alist-get 'rel_type relates-to)))
+                    (events (and session (ematrix-session-events session)))
+                    ((hash-table-p events))
+                    (original (gethash (alist-get 'event_id relates-to) events)))
+          (map-nested-elt (ematrix-event-content original) '(m.relates_to m.in_reply_to))))))
 
 (defvar ematrix-room--fetching-events nil
   "IDs of events being fetched for reply quotes.")
@@ -5474,8 +5541,7 @@ the reply's quote is made from the message itself instead (see
   "Return a quote of the message EVENT in ROOM on SESSION replies to, or nil.
 The quote is made from the message replied to, which is fetched
 when not seen yet (the reply's node is then redisplayed)."
-  (when-let* ((parent-id (map-nested-elt (ematrix-event-content event)
-                                         '(m.relates_to m.in_reply_to event_id))))
+  (when-let* ((parent-id (alist-get 'event_id (ematrix-room--in-reply-to event session))))
     (let ((parent (gethash parent-id (ematrix-session-events session))))
       (unless (or parent (not room) (member parent-id ematrix-room--fetching-events))
         (push parent-id ematrix-room--fetching-events)
@@ -5552,10 +5618,14 @@ If FORMATTED-P, return the formatted body content, when available."
                      ('m.new_content (map ('body new-body) ('formatted_body new-formatted-body)
                                           ('format new-content-format))))
                 content)
+               (in-reply-to (ematrix-room--in-reply-to event session))
                (`(,body . ,formatted-body)
-                (if (map-nested-elt content '(m.relates_to m.in_reply_to))
-                    (ematrix-room--strip-reply-fallback (or new-body main-body)
-                                                        (or new-formatted-body formatted-body))
+                (if in-reply-to
+                    (ematrix-room--strip-reply-fallback
+                     (or new-body main-body) (or new-formatted-body formatted-body)
+                     (when-let* ((events (and session (ematrix-session-events session)))
+                                 ((hash-table-p events)))
+                       (gethash (alist-get 'event_id in-reply-to) events)))
                   (cons (or new-body main-body) (or new-formatted-body formatted-body))))
                (body (if (or (not formatted-p) (not formatted-body))
                          ;; Copy the string so as not to add face properties to the one in the struct.
@@ -5875,7 +5945,7 @@ description is shown."
   (ematrix--media-request src session
     :queue ematrix-images-queue
     :then (lambda (data)
-            (puthash src (or (ignore-errors (create-image data nil t)) 'failed)
+            (puthash src (or (ignore-errors (create-image (ematrix--image-data data) nil t)) 'failed)
                      ematrix-room--html-images)
             (ematrix-room--html-image-refresh src))
     :else (lambda (_) (puthash src 'failed ematrix-room--html-images))))
@@ -6470,6 +6540,8 @@ a copy of the local keymap, and sets `header-line-format'."
   (local-set-key (kbd "C-c C-p") #'ematrix-room-compose-preview)
   (local-set-key (kbd "C-c C-a") #'ematrix-room-attach)
   (local-set-key (kbd "C-c C-d") #'ematrix-room-attach-dired)
+  ;; Send later.  (Org's own is `org-schedule'.)
+  (local-set-key (kbd "C-c C-s") #'ematrix-room-schedule-message)
   (setq-local dnd-protocol-alist (cons '("^file:" . ematrix-room--dnd-attach) dnd-protocol-alist))
   (local-set-key (kbd "M-p") #'ematrix-room-compose-history-prev-message)
   (local-set-key (kbd "M-n") #'ematrix-room-compose-history-next-message)
@@ -7343,7 +7415,7 @@ show it in the buffer."
         ;; Images enabled and image downloaded: create image and
         ;; return it in a string.
         (condition-case err
-            (let ((image (create-image image nil 'data-p :ascent 'center))
+            (let ((image (create-image (ematrix--image-data image) nil 'data-p :ascent 'center))
                   (buffer-window (when buffer
                                    (get-buffer-window buffer)))
                   max-height max-width)
@@ -7498,7 +7570,7 @@ SESSION, downloading it first)."
                 (when (and ematrix-room-images thumbnail session (bound-and-true-p ematrix-room))
                   (if image
                       (when-let* ((created (ignore-errors
-                                             (create-image image nil 'data-p :ascent 'center
+                                             (create-image (ematrix--image-data image) nil 'data-p :ascent 'center
                                                            :max-height 240 :max-width 480))))
                         (concat "\n" (propertize " " 'display created) "\n"))
                     (unless (alist-get 'thumbnail-requested (ematrix-event-local event))
@@ -7985,6 +8057,7 @@ For use in `completion-at-point-functions'."
               ("s f" "Send file" ematrix-room-send-file)
               ("s i" "Send image" ematrix-room-send-image)
               ("s p" "Send poll" ematrix-poll-create)
+              ("s l" "Send later" ematrix-room-schedule-message)
               ("D" "Download event media" ematrix-room-download-file)]
              ["Users"
               ("u RET" "Send direct message" ematrix-send-direct-message)

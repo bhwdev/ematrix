@@ -139,6 +139,20 @@ In FORM, `it' is bound to the element being tested."
      ,@body
      it))
 
+(defmacro ematrix-with-room-errors-demoted (room-id &rest body)
+  "Evaluate BODY, showing an error it signals as a message naming ROOM-ID.
+For each room of a sync response: one room whose events cannot be
+processed must not keep the others' from being, nor stop the session's
+syncing, which `ematrix--auto-sync' starts again after them.  As with
+`with-demoted-errors', the error is raised when `debug-on-error' is on."
+  (declare (indent 1) (debug (form body)))
+  (let ((err (make-symbol "err")))
+    `(condition-case-unless-debug ,err
+         (progn ,@body)
+       (error (message "Ematrix: Error processing room <%s>, whose events may be missing: %S"
+                       ,room-id ,err)
+              nil))))
+
 (defmacro ematrix-singly (place-form &rest body)
   "If PLACE-FORM is nil, set it non-nil and eval BODY.
 BODY should set PLACE-FORM to nil when BODY is eligible to run

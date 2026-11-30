@@ -73,6 +73,7 @@
 (require 'ematrix-notifications)
 (require 'ematrix-notify)
 (require 'ematrix-search)
+(require 'ematrix-schedule)
 
 ;; Named by the hooks' defaults: defined even when ematrix is loaded from
 ;; a source tree without generated autoloads.
@@ -405,7 +406,9 @@ in them won't work."
         (delete-process process))
       ;; NOTE: I'd like to use `map-elt' here, but not until
       ;; <https://debbugs.gnu.org/cgi/bugreport.cgi?bug=47368> is fixed, I guess.
-      (setf (alist-get session ematrix-syncs nil nil #'equal) nil
+      ;; Removed, not set to nil: an entry would keep the whole session,
+      ;; rooms and events, from being garbage-collected.
+      (setf (alist-get session ematrix-syncs nil 'remove #'eq) nil
             (alist-get user-id ematrix-sessions nil 'remove #'equal) nil
             ;; Keep only what is needed to reconnect, so the rest can be
             ;; garbage-collected, and so it is still saved below.
@@ -423,6 +426,26 @@ in them won't work."
            (string-join (cl-loop for session in sessions
                                  collect (ematrix-user-id (ematrix-session-user session)))
                         ", ")))
+
+(defun ematrix-reconnect (sessions)
+  "Disconnect SESSIONS and connect them again, from scratch.
+All Ematrix holds of them, rooms, events and (as
+`ematrix-disconnect-hook' has it by default) buffers, is let go of,
+and the sync brings it again.  That is the only way to free the
+events a session has accumulated, which are never pruned.  With
+sliding sync, reconnecting is quick.  Interactively, with prefix,
+reconnect all sessions."
+  (interactive (list (if current-prefix-arg
+                         (mapcar #'cdr ematrix-sessions)
+                       (list (ematrix-complete-session)))))
+  (let ((user-ids (mapcar (lambda (session) (ematrix-user-id (ematrix-session-user session)))
+                          sessions)))
+    (ematrix-disconnect sessions)
+    ;; Each with the emptied copy `ematrix-disconnect' keeps: the session
+    ;; itself would keep all it holds.
+    (dolist (user-id user-ids)
+      (when-let* ((session (alist-get user-id ematrix--saved-sessions nil nil #'equal)))
+        (ematrix-connect :session session)))))
 
 (defun ematrix-kill-buffers ()
   "Kill all Ematrix buffers.
@@ -561,13 +584,19 @@ a filter ID).  When unspecified, the value of
   ;; TODO: Use a filter ID for default filter.
   ;; TODO: Optionally, automatically sync again when HTTP request fails.
   ;; TODO: Ensure that the process in (map-elt ematrix-syncs session) is live.
-  (when (map-elt ematrix-syncs session)
+  (when-let* ((process (map-elt ematrix-syncs session)))
     (if force
-        (condition-case err
-            (delete-process (map-elt ematrix-syncs session))
-          ;; Ensure the only error is the expected one from deleting the process.
-          (ematrix-api-error (cl-assert (equal "curl process killed" (plz-error-message (cl-third err))))
-                           (message "Ematrix: Forcing new sync")))
+        (progn
+          ;; Its callbacks may run after the new sync has started (plz calls
+          ;; them from a timer): its ELSE would take the new sync out of
+          ;; `ematrix-syncs' and count the killing as a failure.
+          (setf (process-get process :plz-then) #'ignore
+                (process-get process :plz-else) #'ignore)
+          (condition-case err
+              (delete-process process)
+            ;; Ensure the only error is the expected one from deleting the process.
+            (ematrix-api-error (cl-assert (equal "curl process killed" (plz-error-message (cl-third err))))
+                               (message "Ematrix: Forcing new sync"))))
       (user-error "Ematrix: Already syncing this session")))
   (pcase (ematrix-session-sync-protocol session)
     ('nil
@@ -727,12 +756,16 @@ Runs `ematrix-sync-callback-hook' with SESSION."
     ;; Process invited and joined rooms.
     (ematrix-with-progress-reporter (:when (ematrix--sync-messages-p session)
                                          :reporter ("Ematrix: Reading events..." 0 num-events))
-      ;; Left rooms.
-      (mapc (apply-partially #'ematrix--push-left-room-events session) left-rooms)
-      ;; Invited rooms.
-      (mapc (apply-partially #'ematrix--push-invite-room-events session) invited-rooms)
-      ;; Joined rooms.
-      (mapc (apply-partially #'ematrix--push-joined-room-events session) joined-rooms))
+      (cl-flet ((push-each (push rooms)
+                  (dolist (room rooms)
+                    (ematrix-with-room-errors-demoted (car room)
+                      (funcall push session room)))))
+        ;; Left rooms.
+        (push-each #'ematrix--push-left-room-events left-rooms)
+        ;; Invited rooms.
+        (push-each #'ematrix--push-invite-room-events invited-rooms)
+        ;; Joined rooms.
+        (push-each #'ematrix--push-joined-room-events joined-rooms)))
     ;; TODO: Process "left" rooms (remove room structs, etc).
     ;; NOTE: We update the next-batch token before updating any room buffers.  This means
     ;; that any errors in updating room buffers (like for unexpected event formats that
@@ -1155,7 +1188,7 @@ and `session' to the session.  Adds function to
            :then (lambda (data)
                    (when ematrix-room-avatars
                      ;; MAYBE: Store the raw image data instead of using create-image here.
-                     (let ((image (create-image data nil 'data-p
+                     (let ((image (create-image (ematrix--image-data data) nil 'data-p
                                                 :ascent 'center
                                                 :max-width ematrix-room-avatar-max-width
                                                 :max-height ematrix-room-avatar-max-height)))

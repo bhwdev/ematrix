@@ -280,6 +280,69 @@
               "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")))
     (should (eq png (ematrix-room--displayable-image png)))))
 
+(ert-deftest ematrix-format-ement-reply-fallbacks-are-stripped-whole ()
+  "Ement.el's fallback quoted a multi-line parent without \"> \" on later lines."
+  (let ((body "> <@me:x> line one\nline two\n\nmy reply")
+        (parent (make-ematrix-event :id "$p" :content '((body . "line one\nline two")))))
+    ;; With the parent loaded: exactly.
+    (should (equal '("my reply" . nil)
+                   (ematrix-room--strip-reply-fallback body nil parent)))
+    ;; Without it, from the HTML: what follows its <mx-reply>.
+    (should (equal '("my reply" . "my reply")
+                   (ematrix-room--strip-reply-fallback
+                    body "<mx-reply><blockquote>line one<br>line two</blockquote></mx-reply>\nmy reply")))
+    ;; An Org export of the fallback's lines cannot be stripped: plain body.
+    (should (equal '("my reply" . nil)
+                   (ematrix-room--strip-reply-fallback
+                    "> <@me:x> line one\n\nmy reply"
+                    "<blockquote>\n<p>&lt;@me:x&gt; line one</p>\n</blockquote>\n<p>my reply</p>")))))
+
+(defun ematrix-format-tests--edited-reply (session)
+  "Put a reply and its parent in SESSION; return an edit of the reply.
+The reply has Ement.el's fallback; the edit, sent before it was
+stripped when editing, carries it in its new content."
+  (let ((me (make-ematrix-user :id "@me:example.org" :displayname "Me"))
+        (bob (make-ematrix-user :id "@bob:example.org" :displayname "Bob")))
+    (puthash "$parent" (make-ematrix-event
+                        :id "$parent" :type "m.room.message" :sender bob :origin-server-ts 1
+                        :content '((msgtype . "m.text") (body . "the question\nin two lines")))
+             (ematrix-session-events session))
+    (puthash "$reply" (make-ematrix-event
+                       :id "$reply" :type "m.room.message" :sender me :origin-server-ts 2
+                       :content '((msgtype . "m.text")
+                                  (body . "> <@bob:example.org> the question\nin two lines\n\nthe answr")
+                                  (m.relates_to (m.in_reply_to (event_id . "$parent")))))
+             (ematrix-session-events session))
+    (make-ematrix-event
+     :id "$edit" :type "m.room.message" :sender me :origin-server-ts 3
+     :content '((msgtype . "m.text")
+                (body . "* > <@bob:example.org> the question\nin two lines\n\nthe answer")
+                (m.new_content (msgtype . "m.text")
+                               (body . "> <@bob:example.org> the question\nin two lines\n\nthe answer"))
+                (m.relates_to (rel_type . "m.replace") (event_id . "$reply"))))))
+
+(ert-deftest ematrix-format-edited-reply-keeps-its-quote ()
+  "An edit of a reply is shown as a reply: the quote, then the new text."
+  (let* ((session (ematrix-format-tests--session))
+         (edit (ematrix-format-tests--edited-reply session))
+         (ematrix-room (make-ematrix-room :id "!r:example.org")))
+    (should (equal "↪ Bob: the question in two lines\nthe answer [edited]"
+                   (substring-no-properties (ematrix-room--format-message-body edit session))))))
+
+(ert-deftest ematrix-format-editing-a-reply-offers-its-own-text ()
+  "Editing a reply, or an edit of one, offers the reply's text alone."
+  (let* ((session (ematrix-format-tests--session))
+         (edit (ematrix-format-tests--edited-reply session))
+         (reply (gethash "$reply" (ematrix-session-events session)))
+         (ematrix-session session))
+    (dolist (event (list reply edit))
+      (with-temp-buffer
+        (let ((ematrix-ewoc (ewoc-create #'ignore)))
+          (ewoc-enter-last ematrix-ewoc event)
+          (goto-char (point-min))
+          (should (equal (list event (if (eq event reply) "the answr" "the answer"))
+                         (ematrix-room-edit-message-prepare))))))))
+
 (provide 'ematrix-format-tests)
 
 ;;; ematrix-format-tests.el ends here
