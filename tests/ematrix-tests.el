@@ -407,6 +407,38 @@
       (when (file-exists-p ematrix-room-drafts-file)
         (delete-file ematrix-room-drafts-file)))))
 
+(ert-deftest ematrix-room-list-preview-and-mark-read ()
+  (let* ((ematrix-sessions nil)
+         (inhibit-message t)
+         (bob (make-ematrix-user :id "@bob:example.org" :displayname "Bob"))
+         (message (make-ematrix-event :id "$m" :type "m.room.message" :sender bob
+                                      :origin-server-ts 1000
+                                      :content '((msgtype . "m.text") (body . "see you\nsoon"))))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room" :status 'join
+                                  :latest-ts 1000 :timeline (list message)
+                                  :unread-notifications '((notification_count . 3)
+                                                          (highlight_count . 1))))
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")
+                                        :rooms (list room)
+                                        :events (make-hash-table :test #'equal)))
+         (buffer-name "*Ematrix Room List preview test*")
+         marked)
+    (setf ematrix-sessions (list (cons "@me:example.org" session)))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (ematrix-room-list :buffer-name buffer-name
+                               :display-buffer-action '(display-buffer-same-window))
+            (should (string-match-p "Bob: see you soon" (buffer-string)))
+            (goto-char (point-min))
+            (search-forward "Bob: see you")
+            (cl-letf (((symbol-function 'ematrix-room-mark-read)
+                       (lambda (_room _session &rest args) (setf marked args))))
+              (ematrix-room-list-mark-read))
+            (should (eq message (plist-get marked :read-event)))
+            (should (equal 0 (alist-get 'highlight_count (ematrix-room-unread-notifications room)))))
+        (kill-buffer buffer-name)))))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here

@@ -93,6 +93,11 @@ Used for caching section visibility."
     (define-key map [mouse-1] (ematrix-room-list-define-mouse-command ematrix-room-list-RET))
     (define-key map [mouse-2] (ematrix-room-list-define-mouse-command ematrix-room-list-kill-buffer))
     (define-key map (kbd "k") #'ematrix-room-list-kill-buffer)
+    (define-key map (kbd "r") #'ematrix-room-list-mark-read)
+    (define-key map (kbd "@") #'ematrix-room-list-next-highlight)
+    (define-key map (kbd "J") #'ematrix-room-list-join)
+    (define-key map (kbd "K") #'ematrix-room-list-leave)
+    (define-key map (kbd "N") #'ematrix-create-room)
     (define-key map (kbd "s") #'ematrix-room-toggle-space)
     map)
   "Keymap for `ematrix-room-list' buffers.
@@ -171,6 +176,11 @@ single update."
 
 ;; TODO: Inherit from a single face to allow certain attributes to be disabled
 ;; (e.g. underline), in case a face inherited from has such attributes.
+
+(defface ematrix-room-list-preview
+  '((t (:inherit font-lock-comment-face)))
+  "Latest messages in the room list."
+  :group 'ematrix-room-list)
 
 (defface ematrix-room-list-direct
   ;; We want to use `font-lock-constant-face' as the base face (because it seems to look
@@ -532,6 +542,22 @@ from recent to non-recent for rooms updated in the past hour."
             'help-echo formatted-ts))
       "")))
 
+(defun ematrix-room-list--latest-message (room)
+  "Return ROOM's latest message event, or nil."
+  (cl-find-if (lambda (event)
+                (member (ematrix-event-type event) '("m.room.message" "m.sticker")))
+              (ematrix-room-timeline room)))
+
+(ematrix-room-list-define-column #("Message" 0 7 (help-echo "Latest message")) (:max-width 40)
+  (pcase-let* ((`[,room ,_session] item))
+    (if-let* ((event (ematrix-room-list--latest-message room))
+              (body (map-elt (ematrix-event-content event) 'body)))
+        (propertize (format "%s: %s"
+                            (ematrix--user-displayname-in room (ematrix-event-sender event))
+                            (replace-regexp-in-string "\n" " " body))
+                    'face 'ematrix-room-list-preview)
+      "")))
+
 (ematrix-room-list-define-column "Topic" (:max-width 35)
   (pcase-let ((`[,(cl-struct ematrix-room topic status) ,_session] item))
     ;; FIXME: Can the status and type unified, or is this inherent to the spec?
@@ -873,6 +899,59 @@ left."
     (null nil)))
 
 (declare-function ematrix-room-goto-fully-read-marker "ematrix-room")
+(declare-function ematrix-room-join "ematrix-room")
+(declare-function ematrix-room-mark-read "ematrix-room")
+
+(defun ematrix-room-list--room-at-point ()
+  "Return [ROOM SESSION] of the room at point, or signal an error."
+  (let ((value (oref (magit-current-section) value)))
+    (unless (vectorp value)
+      (user-error "No room at point"))
+    value))
+
+(defun ematrix-room-list-mark-read ()
+  "Mark the room at point read, up to its latest event."
+  (interactive)
+  (pcase-let ((`[,room ,session] (ematrix-room-list--room-at-point)))
+    (if-let* ((latest (car (ematrix-room-timeline room))))
+        (progn (ematrix-room-mark-read room session :read-event latest :fully-read-event latest)
+               ;; Until the server says so.
+               (setf (ematrix-room-unread-notifications room)
+                     '((notification_count . 0) (highlight_count . 0)))
+               (message "Marked %s read" (ematrix-room-display-name room)))
+      (user-error "No event to mark read"))))
+
+(defun ematrix-room-list-next-highlight ()
+  "Show the next room with highlights (mentions)."
+  (interactive)
+  (when (eobp)
+    (goto-char (point-min)))
+  (unless (cl-loop with starting-line = (line-number-at-pos)
+                   for value = (oref (magit-current-section) value)
+                   if (and (vectorp value)
+                           (let ((count (map-elt (ematrix-room-unread-notifications (elt value 0))
+                                                 'highlight_count)))
+                             (and count (> count 0))))
+                   do (progn
+                        (ematrix-view-room (elt value 0) (elt value 1))
+                        (cl-return t))
+                   else do (forward-line 1)
+                   while (and (not (eobp))
+                              (> (line-number-at-pos) starting-line)))
+    (message "No more rooms with highlights")))
+
+(defun ematrix-room-list-join ()
+  "Join the room at point (accepting an invitation)."
+  (interactive)
+  (pcase-let ((`[,room ,session] (ematrix-room-list--room-at-point)))
+    (ematrix-room-join (ematrix-room-id room) session)))
+
+(defun ematrix-room-list-leave ()
+  "Leave the room at point (declining it if it is an invitation)."
+  (interactive)
+  (pcase-let ((`[,room ,session] (ematrix-room-list--room-at-point)))
+    (ematrix-room-leave room session)))
+
 (defun ematrix-room-list-next-unread ()
   "Show next unread room."
   (interactive)
