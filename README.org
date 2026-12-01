@@ -87,8 +87,6 @@ Note that if global minor mode ~ematrix-room-self-insert-mode~ is enabled (by de
 
 + Show command menu: ~?~
 
-[[images/transient.png]]
-
 *Movement*
 
 + Next event: ~n~
@@ -327,8 +325,6 @@ Forked from Ement.el at =790aee7= (v0.18-pre), renaming ~ement-~ to ~ematrix-~. 
 :PROPERTIES:
 :TOC:      :include this :ignore descendants
 :END:
-
-Bug reports, feature requests, suggestions — /oh my/!
 
 Run the tests and byte-compile offline with ~make check~ (see =scripts/=; it uses the packages installed in Guix Home by default, or a directory of package directories named by ~EMATRIX_SITE_LISP~).  The ~makem.sh~ targets (e.g. ~make test~) build a sandbox from package archives instead.
 
