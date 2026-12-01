@@ -164,6 +164,9 @@ API (recording requests in `admin'), disconnecting (in `disconnected')."
   "A failing function after a sync does not keep the others (syncing again) from running."
   (let* ((ran nil)
          (inhibit-message t)
+         ;; Not debugging: with it, `with-demoted-errors' calls the debugger,
+         ;; which ERT before Emacs 30 sets, as it does `debug-on-error'.
+         (debug-on-error nil)
          (ematrix-test--hook (list (lambda (_) (push 'first ran))
                                    (lambda (_) (error "Broken"))
                                    (lambda (_) (push 'sync-again ran)))))
