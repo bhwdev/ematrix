@@ -6,7 +6,7 @@
 ;; Author: Adam Porter <adam@alphapapa.net>
 ;; Maintainer: Ben H. W. <foss@bhw.name>
 ;; URL: https://github.com/bhwdev/ematrix
-;; Version: 0.2.0
+;; Version: 0.2.1
 ;; Package-Requires: ((emacs "29.1") (map "2.1") (persist "0.5") (plz "0.6") (taxy "0.10") (taxy-magit-section "0.13") (svg-lib "0.2.5") (transient "0.3.7"))
 ;; Keywords: comm
 
