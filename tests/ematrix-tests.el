@@ -485,9 +485,12 @@ the keymap's own single keys, it is the way to them."
                               (key (key-description keys)))
                          (cond ((keymapp binding) (walk binding keys))
                                ((and (commandp binding) (not (member key elsewhere)))
-                                (let ((suffix (ignore-errors ; Signals when not found.
-                                                (transient-get-suffix 'ematrix-room-transient key))))
-                                  (unless (eq binding (plist-get (cdr suffix) :command))
+                                (let* ((suffix (ignore-errors ; Signals when not found.
+                                                 (transient-get-suffix 'ematrix-room-transient key)))
+                                       ;; (CLASS . PLIST) since transient 0.9; (LEVEL CLASS
+                                       ;; PLIST) before, as built into Emacs 29 and 30.
+                                       (props (if (integerp (car suffix)) (nth 2 suffix) (cdr suffix))))
+                                  (unless (eq binding (plist-get props :command))
                                     (push key missing))))))))
                    map)))
       (walk ematrix-room-mode-map []))
