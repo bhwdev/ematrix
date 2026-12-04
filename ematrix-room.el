@@ -8050,6 +8050,7 @@ For use in `completion-at-point-functions'."
               ("M-RET" "Write message (alternative)" ematrix-room-dispatch-new-message-alt)
               ("S-<return>" "Write reply" ematrix-room-dispatch-reply-to-message)
               ("<insert>" "Edit message" ematrix-room-dispatch-edit-message)
+              ("E" "Edit your last message" ematrix-room-edit-last-message)
               ("C-k" "Delete message" ematrix-room-delete-message)
               ("s r" "Send reaction" ematrix-room-send-reaction)
               ("s e" "Send emote" ematrix-room-send-emote)
@@ -8058,10 +8059,22 @@ For use in `completion-at-point-functions'."
               ("s p" "Send poll" ematrix-poll-create)
               ("s l" "Send later" ematrix-room-schedule-message)
               ("D" "Download event media" ematrix-room-download-file)]
+             ["Message at point"
+              ("t" "View thread" ematrix-room-view-thread)
+              ("=" "Edit history" ematrix-room-edit-history)
+              ("^" "Pin/unpin" ematrix-room-toggle-pin)
+              ("f" "Forward" ematrix-room-forward-message)
+              ("o" "Open media externally" ematrix-room-open-media)
+              ("w" "Copy URL" ematrix-room-copy-url)
+              ("W" "Copy link to message" ematrix-room-copy-link)
+              ("X" "Reveal redacted" ematrix-room-reveal-redacted)
+              ("S" "Retry unsent" ematrix-room-retry-send)
+              ("K" "Discard unsent" ematrix-room-discard-unsent)]
              ["Users"
               ("u RET" "Send direct message" ematrix-send-direct-message)
               ("u i" "Invite user" ematrix-invite-user)
               ("u I" "Ignore user" ematrix-ignore-user)
+              ("u a" "View avatar (C-u: room's)" ematrix-room-view-avatar)
               ""
               ("a r" "Report message" ematrix-room-report-content)
               ("a k" "Kick user" ematrix-room-kick-user)
@@ -8079,6 +8092,7 @@ For use in `completion-at-point-functions'."
               ("r i" "Toggle images (C-u: all rooms)" ematrix-room-toggle-images)
               ("r h" "Toggle formatting (C-u: all rooms)" ematrix-room-toggle-html)
               ("r a" "Toggle avatar (C-u: all rooms)" ematrix-room-toggle-avatars)
+              ("T" "Toggle trust marks" ematrix-room-toggle-trust-marks)
               ("r t" "Set topic" ematrix-room-set-topic)
               ("r E" "Set name" ematrix-room-set-name)
               ("r A" "Set avatar" ematrix-room-set-avatar)

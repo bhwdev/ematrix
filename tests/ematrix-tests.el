@@ -470,6 +470,29 @@
     ;; Not an image: no dimensions.
     (should-not (ematrix-room--image-dimensions "/nonexistent.png"))))
 
+(ert-deftest ematrix-room-transient-names-the-room-keys ()
+  "The command menu offers each command the room keymap binds to a key of
+printable characters, under that key: under Evil and the like, which hide
+the keymap's own single keys, it is the way to them."
+  (let ((elsewhere '("n" "p" "N"      ; Movement: TAB and <backtab> there.
+                     "?"))            ; The menu itself.
+        missing)
+    (cl-labels ((walk (map prefix)
+                  (map-keymap
+                   (lambda (event binding)
+                     (when (and (integerp event) (<= ?\s event ?~))
+                       (let* ((keys (vconcat prefix (vector event)))
+                              (key (key-description keys)))
+                         (cond ((keymapp binding) (walk binding keys))
+                               ((and (commandp binding) (not (member key elsewhere)))
+                                (let ((suffix (ignore-errors ; Signals when not found.
+                                                (transient-get-suffix 'ematrix-room-transient key))))
+                                  (unless (eq binding (plist-get (cdr suffix) :command))
+                                    (push key missing))))))))
+                   map)))
+      (walk ematrix-room-mode-map []))
+    (should-not missing)))
+
 (provide 'ematrix-tests)
 
 ;;; ematrix-tests.el ends here

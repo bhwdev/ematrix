@@ -241,6 +241,11 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :TOC:      :depth 0
 :END:
 
+** Unreleased
+
+*Fixes*
++ The command menu (~?~) offers every key of room buffers.  Thread (~t~), edit history (~=~), pin (~^~), forward (~f~), open media (~o~), copy URL / link (~w~ / ~W~), reveal redacted (~X~), retry / discard unsent (~S~ / ~K~), edit your last message (~E~), trust marks (~T~) and avatar (~u a~) were missing from it, and under Evil, whose keys hide those single keys, it was the only way to them.
+
 ** 0.2.1
 
 *Fixes*
