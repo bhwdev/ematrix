@@ -64,7 +64,7 @@
   :link '(url-link "https://github.com/bhwdev/ematrix")
   :prefix "ematrix-e2ee-")
 
-(defconst ematrix-e2ee-binary-version "0.2.1"
+(defconst ematrix-e2ee-binary-version "0.2.2"
   "The version of the ematrix-e2ee proxy this package is made for.
 A binary at least this new is accepted; `ematrix-e2ee-install' gets
 exactly this one.")
@@ -99,8 +99,8 @@ t: download it without asking, or build it where no prebuilt
 binary exists.
 nil: signal an error that points to `ematrix-e2ee-install'."
   :type '(choice (const :tag "Ask" ask)
-                 (const :tag "Install without asking" t)
-                 (const :tag "Signal an error" nil)))
+          (const :tag "Install without asking" t)
+          (const :tag "Signal an error" nil)))
 
 (defcustom ematrix-e2ee-stop-on-disconnect t
   "Whether to stop the proxy when the last session using it disconnects.
@@ -446,12 +446,12 @@ That is the e2ee/ directory of a package installed from Git
         (checkout (ematrix-e2ee--checkout)))
     (mapconcat #'shell-quote-argument
                `(,cargo "install" "--locked" "--root" ,root
-                        ,@(if checkout
-                              (list "--path" checkout)
-                            (list "--git" ematrix-e2ee--repository
-                                  "--tag" (concat "v" ematrix-e2ee-binary-version)
-                                  ;; The repository's package of that name.
-                                  "ematrix-e2ee")))
+                 ,@(if checkout
+                       (list "--path" checkout)
+                     (list "--git" ematrix-e2ee--repository
+                           "--tag" (concat "v" ematrix-e2ee-binary-version)
+                           ;; The repository's package of that name.
+                           "ematrix-e2ee")))
                " ")))
 
 (defun ematrix-e2ee--build (cargo)
@@ -525,9 +525,9 @@ version: older ones refuse to start there."
           (dolist (directory old)
             (delete-directory directory t))
           (ematrix-e2ee--log-note "deleted the binaries of ematrix-e2ee %s"
-                                (mapconcat #'file-name-nondirectory old ", ")))
+                                  (mapconcat #'file-name-nondirectory old ", ")))
       (error (ematrix-e2ee--log-note "could not delete older binaries: %s"
-                                   (error-message-string err))))))
+                                     (error-message-string err))))))
 
 ;;;; Configuration
 
@@ -596,8 +596,8 @@ the log.  And its mode is plain `special-mode', since
 (defun ematrix-e2ee--log-note (format-string &rest args)
   "Note in the log buffer what this package did: FORMAT-STRING with ARGS."
   (ematrix-e2ee--log-insert (format "[ematrix-e2ee.el %s] %s\n"
-                                  (format-time-string "%F %T")
-                                  (apply #'format format-string args))))
+                                    (format-time-string "%F %T")
+                                    (apply #'format format-string args))))
 
 (defun ematrix-e2ee--log-tail (&optional lines)
   "Return the last LINES (default 10) lines of the log buffer."
@@ -620,7 +620,7 @@ the log.  And its mode is plain `special-mode', since
 SUPERVISED means restart it when it dies; otherwise that only
 starts once it has answered."
   (let* ((command `(,program "serve" "--exit-on-stdin-close"
-                             ,@(ematrix-e2ee--config-args) ,@ematrix-e2ee-serve-arguments))
+                    ,@(ematrix-e2ee--config-args) ,@ematrix-e2ee-serve-arguments))
          ;; Standard input is a pipe nobody writes to: when Emacs ends,
          ;; however it ends, the proxy sees end of file and exits.
          (process (make-process :name "ematrix-e2ee" :buffer nil :command command
@@ -636,8 +636,8 @@ starts once it has answered."
           ematrix-e2ee--adopted nil)
     (ematrix-e2ee--cancel-watchdog)
     (ematrix-e2ee--log-note "started %s (pid %d)"
-                          (mapconcat #'shell-quote-argument command " ")
-                          (process-id process))
+                            (mapconcat #'shell-quote-argument command " ")
+                            (process-id process))
     process))
 
 (defun ematrix-e2ee--sentinel (process event)
@@ -1258,7 +1258,7 @@ keep syncing meanwhile."
    (apply #'make-comint-in-buffer "ematrix-e2ee-verify" "*ematrix-e2ee verify*"
           (ematrix-e2ee--program) nil
           (ematrix-e2ee--ctl-args `("verify" ,@(and device (list "--device" device))
-                                  ,@(ematrix-e2ee--user-id-args user-id))))))
+                                    ,@(ematrix-e2ee--user-id-args user-id))))))
 
 ;; Customize can set the mode variable before this file is loaded (as
 ;; `ematrix-e2ee-install' offers); then nothing has turned the mode on.

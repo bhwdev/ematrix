@@ -5010,6 +5010,18 @@ Search from FROM (either `first' or `last')."
 
 ;;;;; Formatting
 
+(defvar ematrix-room--pp-buffer nil
+  "Buffer whose EWOC is printing the event being formatted, or nil.
+Formatters run in a temporary buffer; those that update the event
+later, e.g. when its image is downloaded, use this to find it, as it
+may be printed in a thread's, notifications, search or occur buffer
+rather than in its room's.")
+
+(defun ematrix-room--rendering-buffer (room)
+  "Return the buffer printing the event being formatted.
+That is `ematrix-room--pp-buffer', if set, otherwise ROOM's buffer."
+  (or ematrix-room--pp-buffer (map-elt (ematrix-room-local room) 'buffer)))
+
 (defun ematrix-room--pp-thing (thing)
   "Pretty-print THING.
 To be used as the pretty-printer for `ewoc-create'.  THING may be
@@ -5024,7 +5036,8 @@ seconds."
   ;; specializer is sufficient, I see no reason not to use it.)
   (pcase-exhaustive thing
     ((pred ematrix-event-p)
-     (insert "" (ematrix-room--format-event thing ematrix-room ematrix-session)))
+     (let ((ematrix-room--pp-buffer (current-buffer)))
+       (insert "" (ematrix-room--format-event thing ematrix-room ematrix-session))))
     ((pred ematrix-user-p)
      (insert (propertize (ematrix--format-user thing)
                          'display ematrix-room-username-display-property)))
@@ -7374,14 +7387,12 @@ unauthenticated request to old endpoint."
 When `ematrix-room-images' is non-nil, also download it and then
 show it in the buffer."
   (pcase-let* (((cl-struct ematrix-event (local event-local)) event)
-               ;; HACK: Get the room's buffer from the variable (the current buffer
-               ;; will be a temp formatting buffer when this is called, but it still
-               ;; inherits the `ematrix-room' variable from the room buffer, thankfully).
-               ((cl-struct ematrix-room local) ematrix-room)
-               ((map buffer) local)
+               ;; The current buffer is a temp formatting buffer; the event is printed
+               ;; in this one, which may not be its room's (e.g. a thread's).
+               (buffer (ematrix-room--rendering-buffer ematrix-room))
                ;; TODO: Thumbnail support.
                ((map image) event-local)
-               (then (apply-partially #'ematrix-room--m.image-callback event ematrix-room))
+               (then (apply-partially #'ematrix-room--m.image-callback event buffer))
                (else (lambda (plz-error)
                        "Handle PLZ-ERROR for a failed request to download an image."
                        (pcase-let* (((cl-struct plz-error response
@@ -7487,24 +7498,20 @@ Formats it cannot (e.g. AVIF) are converted to PNG with
 
 (declare-function image-converter--find-converter "image-converter")
 
-(defun ematrix-room--m.image-callback (event room data)
-  "Add downloaded image from DATA to EVENT in ROOM.
-Then invalidate EVENT's node to show the image."
-  (pcase-let* (((cl-struct ematrix-room (local (map buffer))) room))
-    (setf (map-elt (ematrix-event-local event) 'image) (ematrix-room--displayable-image data))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (if-let* ((node (ematrix-room--ewoc-last-matching ematrix-ewoc
-                        (lambda (node-data)
-                          (eq node-data event)))))
-            (ewoc-invalidate ematrix-ewoc node)
-          ;; This shouldn't happen, but very rarely, it can.  I haven't figured out why
-          ;; yet, so checking whether a node is found rather than blindly calling
-          ;; `ewoc-invalidate' prevents an error from aborting event processing.
-          (display-warning 'ematrix-room--m.image-callback
-                           (format "Event %S not found in room %S (a very rare, as-yet unexplained bug, which can be safely ignored; you may disconnect and reconnect if you wish, but it isn't strictly necessary)"
-                                   (ematrix-event-id event)
-                                   (ematrix-room-display-name room))))))))
+(defun ematrix-room--m.image-callback (event buffer data)
+  "Add downloaded image from DATA to EVENT, and show it in BUFFER.
+BUFFER is the one EVENT was printed in (see `ematrix-room--pp-buffer')."
+  (setf (map-elt (ematrix-event-local event) 'image) (ematrix-room--displayable-image data))
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      ;; EVENT's node may be gone since it was printed: replaced by an edit, or by
+      ;; the server's copy of a local echo (either of which fetches the image when
+      ;; printed in turn), or deleted.  Then there is nothing to show.
+      (when-let* ((node (and ematrix-ewoc
+                             (ematrix-room--ewoc-last-matching ematrix-ewoc
+                               (lambda (node-data)
+                                 (eq node-data event))))))
+        (ewoc-invalidate ematrix-ewoc node)))))
 
 (defun ematrix-room--format-m.location (event)
   "Return \"m.location\" EVENT formatted as a string: a link to a map."
@@ -7575,7 +7582,8 @@ SESSION, downloading it first)."
                     (unless (alist-get 'thumbnail-requested (ematrix-event-local event))
                       (setf (alist-get 'thumbnail-requested (ematrix-event-local event)) t)
                       (ematrix--media-request thumbnail session :queue ematrix-images-queue
-                        :then (apply-partially #'ematrix-room--m.image-callback event ematrix-room)
+                        :then (apply-partially #'ematrix-room--m.image-callback event
+                                               (ematrix-room--rendering-buffer ematrix-room))
                         :else #'ignore))
                     nil))))
     (concat (or preview "")

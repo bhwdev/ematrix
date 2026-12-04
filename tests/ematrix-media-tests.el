@@ -134,6 +134,53 @@
       (kill-buffer buffer)
       (when (get-buffer "*Ematrix image*") (kill-buffer "*Ematrix image*")))))
 
+(ert-deftest ematrix-media-image-shown-where-printed ()
+  "A downloaded image is shown in the buffer that printed its event.
+That is a thread's here, while its room has a buffer of its own, which
+shows another copy of the event."
+  (skip-unless (image-type-available-p 'pbm))
+  (let* ((ematrix-room-avatars nil)
+         (ematrix-room-images t)
+         (session (make-ematrix-session :user (make-ematrix-user :id "@me:example.org")
+                                        :events (make-hash-table :test #'equal)))
+         (room (make-ematrix-room :id "!r:example.org" :display-name "Room"))
+         (them (make-ematrix-user :id "@them:example.org" :displayname "Them"))
+         (make (lambda ()
+                 (make-ematrix-event :id "$i" :type "m.room.message" :sender them
+                                     :origin-server-ts 1
+                                     :content '((msgtype . "m.image") (body . "pic.png")
+                                                (url . "mxc://hs/i")))))
+         (in-room (funcall make))
+         (in-thread (funcall make))
+         (room-buffer (ematrix-room--buffer session room "*ematrix image room test*"))
+         (thread-buffer (generate-new-buffer "*ematrix image thread test*"))
+         downloads warnings)
+    (cl-flet ((image-shown-p (buffer)
+                (with-current-buffer buffer
+                  (cl-loop for pos from (point-min) below (point-max)
+                           thereis (eq 'image (car-safe (get-text-property pos 'display)))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'ematrix--media-request)
+                     (lambda (_mxc _session &rest args) (push (plist-get args :then) downloads)))
+                    ((symbol-function 'display-warning)
+                     (lambda (&rest args) (push args warnings))))
+            (with-current-buffer room-buffer
+              (ematrix-room--process-events (list in-room)))
+            (with-current-buffer thread-buffer
+              (ematrix-thread-mode)
+              (setq-local ematrix-room room
+                          ematrix-session session)
+              (ematrix-room--process-events (list in-thread)))
+            (should downloads)
+            (should-not (image-shown-p thread-buffer))
+            ;; The downloads finish.
+            (mapc (lambda (then) (funcall then ematrix-media-tests--pbm)) (reverse downloads))
+            (should-not warnings)
+            (should (image-shown-p room-buffer))
+            (should (image-shown-p thread-buffer)))
+        (kill-buffer room-buffer)
+        (kill-buffer thread-buffer)))))
+
 (ert-deftest ematrix-media-avif-is-converted-once ()
   "AVIF data is shown as PNG where Emacs decodes no AVIF; other data as is."
   (let ((ematrix--avif-conversions (make-hash-table :test #'eq :weakness 'key))

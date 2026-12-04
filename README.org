@@ -241,10 +241,11 @@ After connecting, join your encrypted identity (cross-signing, key backup) with 
 :TOC:      :depth 0
 :END:
 
-** Unreleased
+** 0.2.2
 
 *Fixes*
 + The command menu (~?~) offers every key of room buffers.  Thread (~t~), edit history (~=~), pin (~^~), forward (~f~), open media (~o~), copy URL / link (~w~ / ~W~), reveal redacted (~X~), retry / discard unsent (~S~ / ~K~), edit your last message (~E~), trust marks (~T~) and avatar (~u a~) were missing from it, and under Evil, whose keys hide those single keys, it was the only way to them.
++ Images (and video thumbnails) in thread, notifications, search and occur buffers are shown once downloaded; they were looked for in their room's buffer instead, where, when it was open, each raised the warning "Event … not found in room … (a very rare, as-yet unexplained bug …)".
 
 ** 0.2.1
 

@@ -6,7 +6,7 @@
 ;; Author: Adam Porter <adam@alphapapa.net>
 ;; Maintainer: Ben H. W. <foss@bhw.name>
 ;; URL: https://github.com/bhwdev/ematrix
-;; Version: 0.2.1
+;; Version: 0.2.2
 ;; Package-Requires: ((emacs "29.1") (map "2.1") (persist "0.5") (plz "0.6") (taxy "0.10") (taxy-magit-section "0.13") (svg-lib "0.2.5") (transient "0.3.7"))
 ;; Keywords: comm
 
@@ -123,7 +123,7 @@ are in `ematrix-sessions', which only holds connected sessions.")
 
 (defvar ematrix-sync-callback-hook
   '(ematrix--update-room-buffers ematrix--auto-sync ematrix-tabulated-room-list-auto-update
-                               ematrix-room-list-auto-update)
+    ematrix-room-list-auto-update)
   "Hook run after `ematrix--sync-callback'.
 Hooks are called with one argument, the session that was
 synced.")
@@ -137,7 +137,7 @@ by users; ones who do so should know what they're doing.")
 
 (defvar ematrix-default-sync-filter
   '((room (state (lazy_load_members . t))
-          (timeline (lazy_load_members . t))))
+     (timeline (lazy_load_members . t))))
   "Default filter for sync requests.")
 
 (defvar ematrix-images-queue (make-plz-queue :limit 5)
@@ -199,7 +199,7 @@ might be necessary."
   "Rooms to view after initial sync.
 Alist mapping user IDs to a list of room aliases/IDs to open buffers for."
   :type '(alist :key-type (string :tag "Local user ID")
-                :value-type (repeat (string :tag "Room alias/ID"))))
+          :value-type (repeat (string :tag "Room alias/ID"))))
 
 (defcustom ematrix-disconnect-hook '(ematrix-kill-buffers ematrix--stop-idle-timer)
   ;; FIXME: Put private functions in a private hook.
@@ -285,19 +285,19 @@ the port, e.g.
                                                               (or (system-name) "[unknown system-name]")))
                          (device-id (secure-hash 'sha256 initial-device-display-name)))
                     (make-ematrix-session :user user :server server :transaction-id transaction-id
-                                        :device-id device-id :initial-device-display-name initial-device-display-name
-                                        :events (make-hash-table :test #'equal))))
+                                          :device-id device-id :initial-device-display-name initial-device-display-name
+                                          :events (make-hash-table :test #'equal))))
                 (password-login ()
                   (pcase-let* (((cl-struct ematrix-session user device-id initial-device-display-name) session)
                                ((cl-struct ematrix-user id) user)
                                (data (ematrix-alist "type" "m.login.password"
-                                                  "identifier"
-                                                  (ematrix-alist "type" "m.id.user"
-                                                               "user" id)
-                                                  "password" (or password
-                                                                 (read-passwd (format "Password for %s: " id)))
-                                                  "device_id" device-id
-                                                  "initial_device_display_name" initial-device-display-name)))
+                                                    "identifier"
+                                                    (ematrix-alist "type" "m.id.user"
+                                                                   "user" id)
+                                                    "password" (or password
+                                                                   (read-passwd (format "Password for %s: " id)))
+                                                    "device_id" device-id
+                                                    "initial_device_display_name" initial-device-display-name)))
                     ;; TODO: Clear password in callback (if we decide to hold on to it for retrying login timeouts).
                     (ematrix-api session "login" :method 'post :data (json-encode data)
                       :then (apply-partially #'ematrix--login-callback session))
@@ -316,7 +316,7 @@ the port, e.g.
                                      (data (ematrix-alist
                                             "type" "m.login.token"
                                             "identifier" (ematrix-alist "type" "m.id.user"
-                                                                      "user" id)
+                                                                        "user" id)
                                             "token" token
                                             "device_id" device-id
                                             "initial_device_display_name" initial-device-display-name)))
@@ -501,12 +501,12 @@ To be called from `ematrix-disconnect-hook'."
 (defun ematrix-view-initial-rooms (session)
   "View rooms for SESSION configured in `ematrix-auto-view-rooms'."
   (when-let* ((rooms (alist-get (ematrix-user-id (ematrix-session-user session))
-			      ematrix-auto-view-rooms nil nil #'equal)))
+			        ematrix-auto-view-rooms nil nil #'equal)))
     (dolist (alias/id rooms)
       (when-let* ((room (cl-find-if (lambda (room)
-				    (or (equal alias/id (ematrix-room-canonical-alias room))
-					(equal alias/id (ematrix-room-id room))))
-				  (ematrix-session-rooms session))))
+				      (or (equal alias/id (ematrix-room-canonical-alias room))
+					  (equal alias/id (ematrix-room-id room))))
+				    (ematrix-session-rooms session))))
         (let ((ematrix-view-room-display-buffer-action ematrix-auto-view-room-display-buffer-action))
           (ematrix-view-room room session))))))
 
@@ -567,8 +567,8 @@ If no URI is found, prompt the user for the hostname."
              (fail-prompt)))))
 
 (cl-defun ematrix--sync (session &key force quiet
-                               (timeout 40) ;; Give the server an extra 10 seconds.
-                               (filter ematrix-default-sync-filter))
+                                 (timeout 40) ;; Give the server an extra 10 seconds.
+                                 (filter ematrix-default-sync-filter))
   "Send sync request for SESSION.
 If SESSION has a `next-batch' token, it's used.  If FORCE, first
 delete any outstanding sync processes.  If QUIET, don't show a
@@ -655,7 +655,7 @@ See `ematrix--sync' for QUIET, TIMEOUT and FILTER."
                                       (pcase curl-error
                                         (`(,code . ,message)
                                          (signal 'ematrix-api-error (list (format "Ematrix: Network error: %s: %s" code message)
-                                                                        plz-error)))
+                                                                          plz-error)))
                                         (_ (signal 'ematrix-api-error (list "Ematrix: Unrecognized network error" plz-error)))))))
                           :json-read-fn (lambda ()
                                           "Print a message, then call `ematrix--json-parse-buffer'."
@@ -755,7 +755,7 @@ Runs `ematrix-sync-callback-hook' with SESSION."
     (cl-callf2 append (cl-coerce account-data-events 'list) (ematrix-session-account-data session))
     ;; Process invited and joined rooms.
     (ematrix-with-progress-reporter (:when (ematrix--sync-messages-p session)
-                                         :reporter ("Ematrix: Reading events..." 0 num-events))
+                                     :reporter ("Ematrix: Reading events..." 0 num-events))
       (cl-flet ((push-each (push rooms)
                   (dolist (room rooms)
                     (ematrix-with-room-errors-demoted (car room)
@@ -1002,15 +1002,15 @@ Adds sender to `ematrix-users' when necessary."
                                     ematrix-users))))
     ;; MAYBE: Handle other keys in the event, such as "room_id" in "invite" events.
     (make-ematrix-event :id id :sender sender :type type :content content :state-key state-key
-                      :origin-server-ts ts :unsigned unsigned
-                      ;; Since very few events will be redactions and have this key, we
-                      ;; record it in the local slot alist rather than as another slot on
-                      ;; the struct.
-                      :local (when-let* ((redacts (or redacts
-                                                      ;; Room versions 11 and later.
-                                                      (and (equal type "m.room.redaction")
-                                                           (map-elt content 'redacts)))))
-                               (ematrix-alist 'redacts redacts)))))
+                        :origin-server-ts ts :unsigned unsigned
+                        ;; Since very few events will be redactions and have this key, we
+                        ;; record it in the local slot alist rather than as another slot on
+                        ;; the struct.
+                        :local (when-let* ((redacts (or redacts
+                                                        ;; Room versions 11 and later.
+                                                        (and (equal type "m.room.redaction")
+                                                             (map-elt content 'redacts)))))
+                                 (ematrix-alist 'redacts redacts)))))
 
 (defun ematrix--put-event (event _room session)
   "Put EVENT on SESSION's events table."
@@ -1036,7 +1036,7 @@ Returns nil if unable to read `ematrix-sessions-file'."
                              (user (apply #'make-ematrix-user user-data))
                              (server (apply #'make-ematrix-server server-data))
                              (session (make-ematrix-session :user user :server server
-                                                          :token token :transaction-id transaction-id)))
+                                                            :token token :transaction-id transaction-id)))
                   (setf (ematrix-session-events session) (make-hash-table :test #'equal))
                   session)))
     (when (file-exists-p ematrix-sessions-file)
@@ -1097,9 +1097,9 @@ is garbage-collected."
                ((cl-struct ematrix-user (id user-id) username) user)
                ((cl-struct ematrix-server (name server-name) uri-prefix) server))
     (make-ematrix-session :user (make-ematrix-user :id user-id :username username)
-                        :server (make-ematrix-server :name server-name :uri-prefix uri-prefix)
-                        :token token
-                        :transaction-id transaction-id)))
+                          :server (make-ematrix-server :name server-name :uri-prefix uri-prefix)
+                          :token token
+                          :transaction-id transaction-id)))
 
 (defun ematrix--load-saved-sessions ()
   "Read `ematrix-sessions-file' into `ematrix--saved-sessions' once.
@@ -1112,7 +1112,7 @@ Sessions that are already connected or saved are not replaced."
                       (alist-get id ematrix--saved-sessions nil nil #'equal))
             (push (cons id session) ematrix--saved-sessions)))
       (error (display-warning 'ematrix (format "Unable to read session data from disk (%s)"
-                                             (error-message-string err)))))))
+                                               (error-message-string err)))))))
 
 (defun ematrix--reconnectable-sessions ()
   "Return alist of saved sessions that are not connected."
@@ -1195,7 +1195,7 @@ and `session' to the session.  Adds function to
                        (if (not image)
                            (progn
                              (display-warning 'ematrix (format "Room avatar seems unreadable:  ROOM-ID:%S  AVATAR-URL:%S"
-                                                             (ematrix-room-id room) (ematrix--mxc-to-url url session)))
+                                                               (ematrix-room-id room) (ematrix--mxc-to-url url session)))
                              (setf (ematrix-room-avatar room) nil
                                    (alist-get 'room-list-avatar (ematrix-room-local room)) nil))
                          (when (fboundp 'imagemagick-types)
